@@ -64,18 +64,26 @@ impl TerminalSession {
                 let cursor = crate::shell_integration::cursor_position(term);
                 let start = crate::shell_integration::prompt_block_start_line(term, cursor.line);
                 let prompt = capture_prompt.then(|| {
+                    use oxideterm_terminal_engine::screen::cell::Flags;
                     let grid = term.grid();
                     let row = &grid[grid.cursor.point.line];
                     let mut text = zeroize::Zeroizing::new(String::new());
                     for cell in row.iter().take(cursor.column) {
-                        text.push(cell.c);
+                        if cell.flags.intersects(
+                            Flags::WIDE_CHAR_SPACER
+                                | Flags::LEADING_WIDE_CHAR_SPACER
+                                | Flags::MULTI_SPACER,
+                        ) {
+                            continue;
+                        }
+                        text.push(if cell.c == '\0' { ' ' } else { cell.c });
                         text.extend(cell.zerowidth().into_iter().flatten().copied());
                     }
                     if row
                         .iter()
                         .skip(cursor.column)
                         .take(2)
-                        .any(|cell| !cell.c.is_whitespace())
+                        .any(|cell| !cell.c.is_whitespace() && cell.c != '\0')
                     {
                         text.clear();
                     }
@@ -120,8 +128,14 @@ impl TerminalSession {
                 let mut echo = zeroize::Zeroizing::new(
                     crate::shell_integration::text_between_positions(term, start, end, None),
                 );
-                if let Some(prefix) = echo.trim_end().strip_suffix(command) {
-                    let len = prefix.trim_end().len();
+                let prefix_len = if let Some(prefix) = echo.trim_end().strip_suffix(command) {
+                    Some(prefix.trim_end().len())
+                } else {
+                    strip_right_aligned_prompt_suffix(&echo, term, end)
+                        .and_then(|trimmed| trimmed.strip_suffix(command))
+                        .map(|prefix| prefix.trim_end().len())
+                };
+                if let Some(len) = prefix_len {
                     echo.truncate(len);
                     result = Some(echo);
                 }
@@ -215,4 +229,52 @@ impl TerminalSession {
             }))?;
         result
     }
+}
+
+fn strip_right_aligned_prompt_suffix<'a>(
+    echo: &'a str,
+    term: &Term<LocalEventListener>,
+    end: crate::TerminalCommandPosition,
+) -> Option<&'a str> {
+    use oxideterm_terminal_engine::grid::Dimensions;
+    use oxideterm_terminal_engine::index::Line;
+    let trimmed = echo.trim_end();
+    if trimmed.is_empty() || term.columns() < 4 {
+        return None;
+    }
+    let scrollback = term.total_lines().saturating_sub(term.screen_lines());
+    let last_line = end
+        .line
+        .saturating_sub(usize::from(end.column == 0))
+        .min(term.total_lines().saturating_sub(1));
+    let row = &term.grid()[Line(last_line as i32 - scrollback as i32)];
+    // Right prompts (fish_right_prompt / RPROMPT) sit flush against the right edge
+    // (or one column shy to avoid auto-wrap), separated from command text by >= 2 spaces.
+    let last_occupied_col = row
+        .iter()
+        .enumerate()
+        .take(term.columns())
+        .rev()
+        .find(|(_, cell)| cell.c != '\0' && !cell.c.is_whitespace())
+        .map(|(col, _)| col)?;
+    if last_occupied_col + 1 < term.columns().saturating_sub(1) {
+        return None;
+    }
+    let line_start = trimmed.rfind('\n').map_or(0, |idx| idx + 1);
+    let bytes = &trimmed.as_bytes()[line_start..];
+    let mut i = bytes.len();
+    while i > 0 {
+        if bytes[i - 1] == b' ' {
+            let gap_end = i;
+            while i > 0 && bytes[i - 1] == b' ' {
+                i -= 1;
+            }
+            if gap_end - i >= 2 && gap_end < bytes.len() {
+                return Some(trimmed[..line_start + i].trim_end());
+            }
+        } else {
+            i -= 1;
+        }
+    }
+    None
 }

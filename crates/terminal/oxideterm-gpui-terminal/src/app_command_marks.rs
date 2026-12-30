@@ -74,7 +74,11 @@ impl TerminalPane {
             start.line = start.line.checked_sub(lines)?;
             Some(start)
         });
+        self.last_shell_prompt_start_line = self
+            .last_shell_prompt_start_line
+            .and_then(|line| line.checked_sub(lines));
         if let Some(prompt) = &mut self.ai_command_prompt {
+            prompt.prompt_start_line = prompt.prompt_start_line.saturating_sub(lines);
             prompt.start_line = prompt.start_line.saturating_sub(lines);
         }
         self.command_fact_ledger.trim_history(lines);
@@ -369,13 +373,19 @@ impl TerminalPane {
             finished_at: None,
         };
         let command_id = mark.command_id.clone();
+        let prompt_start_line = self
+            .last_shell_prompt_start_line
+            .filter(|&line| line <= command_line)
+            .map_or(start_line, |line| start_line.min(line));
         // Retain only the current AI command's prompt, independently of the exit ledger.
         self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
+                prompt_start_line,
                 start_line: command_line,
                 start_output_generation: self.terminal_output_generation,
                 prompt,
+                shell_prompt_returned: false,
             })
         } else {
             None
@@ -727,11 +737,22 @@ impl TerminalPane {
         }
         let submitted = candidate.command.as_deref()?.trim();
         if let Some(command) = mark.command.as_deref() {
-            return (!submitted.is_empty() && submitted == command.trim())
-                .then_some((index, candidate.detection_source));
+            let extracted = command.trim();
+            if !submitted.is_empty() && submitted == extracted {
+                return Some((index, candidate.detection_source));
+            }
+            // Right prompts (e.g. fish_right_prompt / RPROMPT) sit on the same row
+            // between OSC 133 B and C, appending >= 2 spaces and the right prompt.
+            let has_right_prompt_padding = !submitted.is_empty()
+                && extracted
+                    .strip_prefix(submitted)
+                    .is_some_and(|rest| rest.starts_with("  ") && !rest.contains('\n'));
+            if !has_right_prompt_padding {
+                return None;
+            }
         }
-        // Some shells emit OSC 133 C without B. Neither timing nor a nearby
-        // line alone proves that this boundary belongs to the AI submission.
+        // Some shells emit OSC 133 C without B (or capture a right prompt between B and C).
+        // Neither timing nor a nearby line alone proves that this boundary belongs to the AI submission.
         let prompt = self.ai_command_prompt.as_ref()?;
         if candidate.detection_source != TerminalCommandMarkDetectionSource::Ai
             || candidate.command_id != prompt.command_id
@@ -803,7 +824,10 @@ impl TerminalPane {
             }
             if let Some(old) = submissions.get(mark.command_id.as_str()) {
                 mark.submitted_by = old.submitted_by;
-                if mark.command.is_none() {
+                if (mark.submitted_by == Some(TerminalCommandMarkDetectionSource::Ai)
+                    && old.command.is_some())
+                    || mark.command.is_none()
+                {
                     mark.command = old.command.clone();
                 }
             }
@@ -829,6 +853,7 @@ impl TerminalPane {
                 .iter()
                 .find(|mark| mark.command_id == prompt.command_id)
         {
+            prompt.prompt_start_line = mark.start_line;
             prompt.start_line = mark.command_line;
         }
         self.command_marks = marks;
@@ -1543,9 +1568,11 @@ mod input_tracker_tests {
 // A returned prompt is evidence that input is available, not an exit status.
 struct AiCommandPrompt {
     command_id: String,
+    prompt_start_line: usize,
     start_line: usize,
     start_output_generation: u64,
     prompt: Option<zeroize::Zeroizing<String>>,
+    shell_prompt_returned: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1555,10 +1582,193 @@ enum PromptIdentity<'a> {
     DistinctGlyph(char),
 }
 
+fn parse_ascii_digits_range(bytes: &[u8], max_value: u32) -> Option<u32> {
+    let mut value = 0u32;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + u32::from(byte - b'0');
+    }
+    (value <= max_value).then_some(value)
+}
+
+fn parse_time_core(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let hour_len = if bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit() {
+        2
+    } else if !bytes.is_empty() && bytes[0].is_ascii_digit() {
+        1
+    } else {
+        return None;
+    };
+    let hour = parse_ascii_digits_range(&bytes[..hour_len], 23)?;
+    let mut pos = hour_len;
+    if bytes.get(pos) != Some(&b':') || bytes.len() < pos + 3 {
+        return None;
+    }
+    pos += 1;
+    parse_ascii_digits_range(&bytes[pos..pos + 2], 59)?;
+    pos += 2;
+    if bytes.get(pos) == Some(&b':') {
+        if bytes.len() < pos + 3 {
+            return None;
+        }
+        pos += 1;
+        parse_ascii_digits_range(&bytes[pos..pos + 2], 60)?;
+        pos += 2;
+        if bytes.get(pos) == Some(&b'.') {
+            let frac_start = pos + 1;
+            let mut frac_end = frac_start;
+            while frac_end < bytes.len()
+                && frac_end - frac_start < 9
+                && bytes[frac_end].is_ascii_digit()
+            {
+                frac_end += 1;
+            }
+            if frac_end == frac_start {
+                return None;
+            }
+            pos = frac_end;
+        }
+    }
+    // Reject longer colon-separated tuples (IPv6, MAC addresses) and overlong numbers.
+    if bytes
+        .get(pos)
+        .is_some_and(|byte| byte.is_ascii_digit() || *byte == b':')
+    {
+        return None;
+    }
+    let meridian_start = if bytes.get(pos) == Some(&b' ') {
+        pos + 1
+    } else {
+        pos
+    };
+    let rest = &text[meridian_start..];
+    let meridian_len = ["a.m.", "p.m.", "am", "pm"]
+        .iter()
+        .find_map(|tag| {
+            rest.get(..tag.len())
+                .filter(|slice| slice.eq_ignore_ascii_case(tag))
+                .map(|_| tag.len())
+        })
+        .filter(|&len| {
+            (1..=12).contains(&hour)
+                && !rest
+                    .as_bytes()
+                    .get(len)
+                    .is_some_and(u8::is_ascii_alphanumeric)
+        });
+    if let Some(len) = meridian_len {
+        return Some(meridian_start + len);
+    }
+    if bytes.get(pos).is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    Some(pos)
+}
+
+fn parse_date_prefix(text: &str, allow_short: bool) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.len() >= 11
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && matches!(bytes[4], b'-' | b'/')
+        && bytes[7] == bytes[4]
+        && matches!(bytes[10], b' ' | b'T' | b't')
+    {
+        let month = parse_ascii_digits_range(&bytes[5..7], 12)?;
+        let day = parse_ascii_digits_range(&bytes[8..10], 31)?;
+        if month >= 1 && day >= 1 {
+            return Some(11);
+        }
+    }
+    if allow_short && bytes.len() >= 6 && matches!(bytes[2], b'-' | b'/') && bytes[5] == b' ' {
+        let month = parse_ascii_digits_range(&bytes[..2], 12)?;
+        let day = parse_ascii_digits_range(&bytes[3..5], 31)?;
+        if month >= 1 && day >= 1 {
+            return Some(6);
+        }
+    }
+    None
+}
+
+fn parse_prompt_clock_at(text: &str, at: usize) -> Option<usize> {
+    let tail = text.get(at..)?;
+    let first = tail.chars().next()?;
+    if matches!(first, '[' | '(') {
+        let close = if first == '[' { ']' } else { ')' };
+        let close_offset = tail[1..].find(close)?;
+        let inner = tail[1..1 + close_offset].trim();
+        if inner.is_empty() || inner.contains('@') {
+            return None;
+        }
+        let matched_full = parse_time_core(inner) == Some(inner.len())
+            || parse_date_prefix(inner, true).is_some_and(|date_len| {
+                let after_date = inner[date_len..].trim_start();
+                parse_time_core(after_date) == Some(after_date.len())
+            });
+        return matched_full.then_some(at + 1 + close_offset + 1);
+    }
+    if first.is_ascii_digit() {
+        if let Some(prev) = text[..at].chars().next_back()
+            && (prev.is_ascii_alphanumeric() || matches!(prev, ':' | '.' | '/'))
+        {
+            return None;
+        }
+        if let Some(date_len) = parse_date_prefix(tail, false)
+            && let Some(time_len) = parse_time_core(&tail[date_len..])
+        {
+            return Some(at + date_len + time_len);
+        }
+        return parse_time_core(tail).map(|len| at + len);
+    }
+    None
+}
+
+fn is_prompt_duration_token(token: &str) -> bool {
+    let inner = token
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .or_else(|| {
+            token
+                .strip_prefix('(')
+                .and_then(|rest| rest.strip_suffix(')'))
+        })
+        .unwrap_or(token);
+    if inner.is_empty() || !inner.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let rest = inner
+        .strip_suffix("ms")
+        .or_else(|| inner.strip_suffix(['s', 'm', 'h']));
+    let Some(number) = rest else {
+        return false;
+    };
+    if number.is_empty() {
+        return false;
+    }
+    let mut saw_dot = false;
+    number.bytes().all(|b| {
+        if b == b'.' && !saw_dot {
+            saw_dot = true;
+            true
+        } else {
+            b.is_ascii_digit()
+        }
+    })
+}
+
 fn strip_leading_prompt_prefixes(mut text: &str) -> &str {
     loop {
         let trimmed = text.trim_start();
-        // Strip virtual-env / conda prefixes like `(base) ` or `(.venv) `.
+        // Strip leading clock tokens like `[14:23:05] `, `(14:23:05) `, `14:23:05 `, `[02:23:05 PM] `.
+        if let Some(end) = parse_prompt_clock_at(trimmed, 0)
+            && trimmed[end..].starts_with(char::is_whitespace)
+        {
+            text = trimmed[end..].trim_start();
+            continue;
+        }
+        // Strip virtual-env / conda / status prefixes like `(base) `, `(.venv) `, `(1) `.
         if let Some(rest) = trimmed.strip_prefix('(')
             && let Some((env_name, after)) = rest.split_once(')')
             && !env_name.is_empty()
@@ -1568,17 +1778,24 @@ fn strip_leading_prompt_prefixes(mut text: &str) -> &str {
             text = after.trim_start();
             continue;
         }
-        // Strip leading timestamp badges like `[14:23:05] `.
+        // Strip short vi-mode (`[I]`, `[N]`, `[V]`) or numeric exit-status (`[1]`, `[127]`) badges.
         if let Some(rest) = trimmed.strip_prefix('[')
             && let Some((badge, after)) = rest.split_once(']')
-            && badge.contains(':')
-            && !badge.contains('@')
-            && badge
-                .chars()
-                .all(|ch| ch.is_ascii_digit() || matches!(ch, ':' | '.' | '-' | ' '))
+            && !badge.is_empty()
+            && badge.len() <= 3
+            && (badge.bytes().all(|b| b.is_ascii_uppercase())
+                || badge.bytes().all(|b| b.is_ascii_digit()))
             && after.starts_with(char::is_whitespace)
         {
             text = after.trim_start();
+            continue;
+        }
+        // Strip leading command-duration badges like `1.2s ` or `[450ms] `.
+        if let Some(token) = trimmed.split_whitespace().next()
+            && is_prompt_duration_token(token)
+            && trimmed[token.len()..].starts_with(char::is_whitespace)
+        {
+            text = trimmed[token.len()..].trim_start();
             continue;
         }
         return trimmed;
@@ -1642,25 +1859,97 @@ const AI_PROMPT_QUIET: Duration = Duration::from_millis(750);
 
 // Preserve both sides so that a changing clock cannot hide a different command or host.
 fn split_prompt_clock(text: &str) -> Option<(&str, &str)> {
-    for (at, ch) in text.char_indices() {
-        if ch == '[' {
-            if let Some((time, tail)) = text[at + 1..].split_once(']')
-                && time.parse::<chrono::NaiveTime>().is_ok()
-            {
-                return Some((&text[..at], tail));
-            }
-        } else if ch.is_ascii_digit() && (at == 0 || text[..at].ends_with(char::is_whitespace)) {
-            let token = text[at..].split_whitespace().next()?;
-            if token.parse::<chrono::NaiveTime>().is_ok() {
-                return Some((&text[..at], &text[at + token.len()..]));
-            }
+    for (at, _) in text.char_indices() {
+        if let Some(end) = parse_prompt_clock_at(text, at) {
+            return Some((&text[..at], &text[end..]));
         }
     }
     None
 }
 
+fn normalize_prompt_clocks(text: &str) -> (String, bool) {
+    let mut normalized = String::with_capacity(text.len());
+    let mut had_clock = false;
+    let mut at = 0;
+    while at < text.len() {
+        if let Some(end) = parse_prompt_clock_at(text, at) {
+            normalized.push('\x1f');
+            had_clock = true;
+            at = end;
+        } else if let Some(ch) = text[at..].chars().next() {
+            normalized.push(ch);
+            at += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (normalized, had_clock)
+}
+
 fn same_prompt_except_clock(expected: &str, current: &str) -> bool {
-    split_prompt_clock(expected).is_some_and(|parts| Some(parts) == split_prompt_clock(current))
+    let (expected_norm, expected_clock) = normalize_prompt_clocks(expected);
+    let (current_norm, current_clock) = normalize_prompt_clocks(current);
+    expected_clock && current_clock && expected_norm == current_norm
+}
+
+fn is_valid_prompt_user_host(host: &str) -> bool {
+    if let Some((user, machine)) = host.split_once('@') {
+        !user.is_empty()
+            && !machine.is_empty()
+            && !machine.contains('@')
+            && host
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || "@._-".contains(ch))
+    } else {
+        false
+    }
+}
+
+fn is_prompt_trailing_meta(mut meta: &str) -> bool {
+    meta = meta.trim();
+    while !meta.is_empty() {
+        if let Some(end) = parse_prompt_clock_at(meta, 0) {
+            meta = meta[end..].trim_start();
+            continue;
+        }
+        // Parenthesized/bracketed git branch or status badges like `(main)`, `(main*)`,
+        // `(main|MERGING)`, `[main]`, or `git:(main)`.
+        let group = meta.strip_prefix("git:").unwrap_or(meta);
+        if let Some(first) = group.chars().next()
+            && matches!(first, '(' | '[')
+        {
+            let close = if first == '(' { ')' } else { ']' };
+            let Some(close_offset) = group[1..].find(close) else {
+                return false;
+            };
+            let inside = &group[1..1 + close_offset];
+            if inside.is_empty() || inside.contains(['$', '#', '%', '>', '<', ';', '&']) {
+                return false;
+            }
+            meta = group[1 + close_offset + 1..].trim_start();
+            continue;
+        }
+        let token = meta.split_whitespace().next().unwrap_or_default();
+        if is_prompt_duration_token(token) {
+            meta = meta[token.len()..].trim_start();
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn is_shell_prompt_path_and_meta(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let (path, meta) = trimmed
+        .split_once(char::is_whitespace)
+        .unwrap_or((trimmed, ""));
+    (path == "~" || path.starts_with("~/") || path.starts_with('/'))
+        && !path.contains(['$', '#', '%', '>', '<', ';', '|', '&'])
+        && is_prompt_trailing_meta(meta)
 }
 
 // Match a shell identity, not a particular shell's theme. Keep this separate
@@ -1670,8 +1959,25 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
     let suffix = body.chars().last()?;
     if body.contains('@') && matches!(suffix, '>' | '$' | '#' | '%' | '›' | '»') {
         let prefix = body.strip_suffix(suffix)?.trim_end();
-        // A clock may precede the host, sit directly after it, or follow the path.
+        // Bracketed `[user@host path]>` / `$` / `#` / `%` with optional trailing clock.
         let (left, right) = split_prompt_clock(prefix).unwrap_or((prefix, ""));
+        let bracketed = if left.is_empty() {
+            right.trim()
+        } else if right.trim().is_empty() {
+            left.trim()
+        } else {
+            ""
+        };
+        if let Some(inside) = bracketed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            && let Some((host, rest)) = inside.split_once([':', ' ', '\t'])
+            && is_valid_prompt_user_host(host)
+            && is_shell_prompt_path_and_meta(rest)
+        {
+            return Some(PromptIdentity::UserHost { host, suffix });
+        }
+        // A clock may precede the host, sit directly after it, or follow the path.
         let (host_path, trailing) = if left.is_empty() {
             (right.trim_start(), "")
         } else {
@@ -1680,26 +1986,40 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
         let (host, rest) = host_path
             .split_once([':', ' ', '\t'])
             .unwrap_or((host_path, ""));
-        let path = match (rest.trim(), trailing) {
-            ("", path) => path.strip_prefix(':').unwrap_or(path).trim_start(),
-            (path, "") => path,
-            _ => return prompt_identity(prompt),
+        let valid_path = match (rest.trim(), trailing) {
+            ("", path) => {
+                let path = path.strip_prefix(':').unwrap_or(path).trim_start();
+                is_shell_prompt_path_and_meta(path)
+            }
+            (path, "") => is_shell_prompt_path_and_meta(path),
+            (path, meta) => is_shell_prompt_path_and_meta(path) && is_prompt_trailing_meta(meta),
         };
-        if let Some((user, machine)) = host.split_once('@')
-            && !user.is_empty()
-            && !machine.is_empty()
-            && !machine.contains('@')
-            && host
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || "@._-".contains(ch))
-            && (path == "~" || path.starts_with("~/") || path.starts_with('/'))
-            && !path.contains(['$', '#', '%', '>', '<', ';', '|', '&'])
-            && !path.contains(char::is_whitespace)
-        {
+        if is_valid_prompt_user_host(host) && valid_path {
             return Some(PromptIdentity::UserHost { host, suffix });
         }
     }
     prompt_identity(prompt)
+}
+
+fn ai_path_prompt_identity(prompt: &str) -> Option<(char, bool)> {
+    let (_, has_clock) = normalize_prompt_clocks(prompt);
+    let body = strip_leading_prompt_prefixes(prompt);
+    let suffix = body.chars().last()?;
+    if !matches!(suffix, '>' | '$' | '#' | '%' | '❯' | '➜' | 'λ' | '›' | '»') {
+        return None;
+    }
+    let prefix = body.strip_suffix(suffix)?.trim_end();
+    let (left, right) = split_prompt_clock(prefix).unwrap_or((prefix, ""));
+    let path_and_meta = if left.trim().is_empty() {
+        right.trim()
+    } else if right.trim().is_empty() {
+        left.trim()
+    } else if is_prompt_trailing_meta(right) {
+        left.trim()
+    } else {
+        return None;
+    };
+    is_shell_prompt_path_and_meta(path_and_meta).then_some((suffix, has_clock))
 }
 
 fn ai_prompt_matches(expected: &str, current: &str) -> bool {
@@ -1709,10 +2029,12 @@ fn ai_prompt_matches(expected: &str, current: &str) -> bool {
     if let Some(identity) = ai_prompt_identity(expected) {
         return Some(identity) == ai_prompt_identity(current);
     }
-    // A changing clock alone cannot turn a menu or continuation into a shell.
-    (expected.ends_with(['$', '#', '%', '❯', '➜', 'λ', '›', '»'])
-        || (expected.ends_with('>')
-            && strip_leading_prompt_prefixes(expected).starts_with(['~', '/'])))
+    if let Some(path_identity) = ai_path_prompt_identity(expected) {
+        return Some(path_identity) == ai_path_prompt_identity(current);
+    }
+    // A changing clock alone cannot turn a credential/menu prompt into a shell.
+    !ssh_history_secret_prompt(expected)
+        && expected.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
         && same_prompt_except_clock(expected, current)
 }
 
@@ -1735,6 +2057,12 @@ impl AiCommandPrompt {
         if line <= self.start_line && output_generation == self.start_output_generation {
             return false;
         }
+        if self.shell_prompt_returned
+            && snapshot.display_offset == 0
+            && !cursor_has_adjacent_text(snapshot)
+        {
+            return true;
+        }
         let Some(current) = ai_idle_prompt(snapshot) else {
             return false;
         };
@@ -1747,26 +2075,36 @@ impl AiCommandPrompt {
     }
 }
 
-fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<String>> {
-    if snapshot.display_offset != 0 || snapshot.cursor_col == 0 {
-        return None;
-    }
-    let row = snapshot.lines.get(snapshot.cursor_row)?;
+fn cursor_has_adjacent_text(snapshot: &TerminalSnapshot) -> bool {
+    let Some(row) = snapshot.lines.get(snapshot.cursor_row) else {
+        return true;
+    };
     // Reject mid-line editing or inline ghost suggestions adjacent to the cursor,
     // while allowing right-aligned prompts (RPROMPT / Starship / p10k) separated by spaces.
     let mut leading_spaces = 0usize;
     for cell in row.cells.iter().skip(snapshot.cursor_col) {
-        if cell.ch.is_whitespace() {
+        if cell.ch.is_whitespace() || cell.ch == '\0' {
             leading_spaces += 1;
         } else {
-            if leading_spaces < 2 {
-                return None;
-            }
-            break;
+            return leading_spaces < 2;
         }
     }
+    false
+}
+
+fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<String>> {
+    if snapshot.display_offset != 0
+        || snapshot.cursor_col == 0
+        || cursor_has_adjacent_text(snapshot)
+    {
+        return None;
+    }
+    let row = snapshot.lines.get(snapshot.cursor_row)?;
     let mut text = zeroize::Zeroizing::new(String::new());
-    for cell in row.cells.iter().take(snapshot.cursor_col) {
+    for (_, cell) in row
+        .text_cells()
+        .take_while(|&(col, _)| col < snapshot.cursor_col)
+    {
         text.push(cell.ch);
         text.push_str(cell.zerowidth());
     }
@@ -1836,19 +2174,28 @@ impl TerminalPane {
     /// Quiet output can be collected before a prompt is stable. Keep observing
     /// a candidate until the input guard can make the same decision.
     pub fn ai_command_prompt_settling(&self, command_id: &str) -> bool {
-        self.last_terminal_activity.elapsed() < AI_PROMPT_QUIET
-            && self
-                .ai_command_prompt
-                .as_ref()
-                .is_some_and(|p| p.command_id == command_id)
-            && !self.ai_waiting_for_secret()
-            && !self.ai_screen_is_alternate_buffer()
-            && ai_idle_prompt(&self.terminal.lock().snapshot_with_display_offset(
-                0,
-                self.snapshot.rows,
-                Some(&self.snapshot),
-            ))
-            .is_some()
+        let Some(prompt) = self
+            .ai_command_prompt
+            .as_ref()
+            .filter(|p| p.command_id == command_id)
+        else {
+            return false;
+        };
+        if self.last_terminal_activity.elapsed() >= AI_PROMPT_QUIET
+            || self.ai_waiting_for_secret()
+            || self.ai_screen_is_alternate_buffer()
+        {
+            return false;
+        }
+        let snapshot = self.terminal.lock().snapshot_with_display_offset(
+            0,
+            self.snapshot.rows,
+            Some(&self.snapshot),
+        );
+        (prompt.shell_prompt_returned
+            && snapshot.display_offset == 0
+            && !cursor_has_adjacent_text(&snapshot))
+            || ai_idle_prompt(&snapshot).is_some()
     }
 
     pub fn ai_command_prompt_returned(&self, command_id: &str) -> bool {
@@ -1952,9 +2299,11 @@ mod ai_prompt_return_tests {
         let quiet = Duration::from_secs(60);
         let tracker = |text: &str| AiCommandPrompt {
             command_id: "cmd".into(),
+            prompt_start_line: 12,
             start_line: 12,
             start_output_generation: 1,
             prompt: ai_idle_prompt(&snapshot(text)),
+            shell_prompt_returned: false,
         };
         for (before, after) in [
             ("dev@box[15:45:34] ~ > ", "dev@box[15:45:35] ~ > "),
@@ -2001,9 +2350,11 @@ mod ai_prompt_return_tests {
         let conda_end = snapshot_with_row("(base) gpu@node01:/tmp$ ", 24, 15);
         let tracker = AiCommandPrompt {
             command_id: "cmd-1".into(),
+            prompt_start_line: 10,
             start_line: 10,
             start_output_generation: 1,
             prompt: ai_idle_prompt(&conda_start),
+            shell_prompt_returned: false,
         };
         assert!(tracker.returned(&conda_end, 2, Duration::from_secs(1), false));
 
@@ -2012,9 +2363,11 @@ mod ai_prompt_return_tests {
         let rhel_end = snapshot_with_row("[root@gpu-01 /var]$ ", 20, 10_000);
         let rhel_tracker = AiCommandPrompt {
             command_id: "cmd-2".into(),
+            prompt_start_line: 10_000,
             start_line: 10_000,
             start_output_generation: 5,
             prompt: ai_idle_prompt(&rhel_start),
+            shell_prompt_returned: false,
         };
         assert!(!rhel_tracker.returned(&rhel_end, 5, Duration::from_secs(1), false));
         assert!(rhel_tracker.returned(&rhel_end, 6, Duration::from_secs(1), false));
@@ -2032,9 +2385,11 @@ mod ai_prompt_return_tests {
         // while interactive REPL / question prompts stay blocked.
         let unknown_start = AiCommandPrompt {
             command_id: "cmd-3".into(),
+            prompt_start_line: 10,
             start_line: 10,
             start_output_generation: 1,
             prompt: None,
+            shell_prompt_returned: false,
         };
         let ps_prompt = snapshot_with_row(r"PS C:\Users\dev> ", 17, 14);
         assert!(unknown_start.returned(&ps_prompt, 2, Duration::from_secs(1), false));
@@ -2057,5 +2412,136 @@ mod ai_prompt_return_tests {
             12,
             0
         )));
+    }
+
+    #[test]
+    fn fish_dynamic_timestamp_prompts_recover_without_matching_timestamped_logs() {
+        let snapshot = |text: &str| snapshot_with_row(text, text.chars().count(), 12);
+        let quiet = Duration::from_secs(60);
+        let tracker = |text: &str| AiCommandPrompt {
+            command_id: "cmd".into(),
+            prompt_start_line: 12,
+            start_line: 12,
+            start_output_generation: 1,
+            prompt: ai_idle_prompt(&snapshot(text)),
+            shell_prompt_returned: false,
+        };
+
+        for (before, after) in [
+            (
+                "[14:05:01] user@host ~/repo (main)> ",
+                "[14:05:02] user@host ~/repo (main)> ",
+            ),
+            (
+                "[14:05:01] user@host ~/repo (main)> ",
+                "[14:05:03] user@host ~/repo (dev*)> ",
+            ),
+            (
+                "dev@box[15:45:34] ~/repo (main) > ",
+                "dev@box[15:45:35] ~/repo (main) > ",
+            ),
+            ("14:05:01 ~> ", "14:05:02 ~> "),
+            ("14:05:01 ~> ", "14:05:03 /tmp> "),
+            ("[14:05:01] ~> ", "[14:05:02] /tmp> "),
+            ("[14:05:01] ~> ", "[14:05:03] ~/src (main)> "),
+            ("(14:05:01) user@host ~> ", "(14:05:02) user@host /var> "),
+            (
+                "[02:05:01 PM] user@host ~> ",
+                "[02:05:02 PM] user@host /tmp> ",
+            ),
+            (
+                "[2026-04-12 14:05:01] fish > ",
+                "[2026-04-12 14:05:02] fish > ",
+            ),
+            (
+                "[I] [14:05:01] user@host ~> ",
+                "[I] [14:05:02] [1] user@host ~> ",
+            ),
+            (
+                "[14:05:01] [user@host ~]> ",
+                "[14:05:02] [user@host /tmp]> ",
+            ),
+            ("⏱14:05:01 mybox > ", "⏱14:05:02 mybox > "),
+        ] {
+            let command = tracker(before);
+            let current = snapshot(after);
+            assert!(
+                command.returned(&current, 2, quiet, false),
+                "expected `{before}` -> `{after}` to match"
+            );
+        }
+
+        // Timestamped command output lines must never trigger false early completion.
+        let fish_repo = tracker("[14:05:01] user@host ~/repo (main)> ");
+        for log_or_other in [
+            "[14:05:02] INFO starting server",
+            "[14:05:02] INFO processing > ",
+            "[14:05:02] WARN redirect > ",
+            "2026-04-12 14:05:02 INFO done > ",
+            "[14:05:02] other@host ~/repo (main)> ",
+            "[14:05:02] user@host Password > ",
+            "[14:05:02] user@host ~/repo (main)> echo > ",
+            ">>> ",
+            "> ",
+        ] {
+            assert!(
+                !fish_repo.returned(&snapshot(log_or_other), 2, quiet, false),
+                "must not match `{log_or_other}`"
+            );
+        }
+
+        let fish_path = tracker("[14:05:01] ~> ");
+        for log_or_other in [
+            "[14:05:02] INFO processing > ",
+            "[14:05:02] /var/log/app.log error > ",
+            "~/output> ",
+            "Select [14:05:02] > ",
+            ">>> ",
+            "> ",
+        ] {
+            assert!(
+                !fish_path.returned(&snapshot(log_or_other), 2, quiet, false),
+                "must not match `{log_or_other}` for path prompt"
+            );
+        }
+
+        // Wide glyphs and leading wrap padding store spacer cells in TerminalSnapshot;
+        // ai_idle_prompt must filter both via Row::text_cells() to match grid extraction.
+        let mut wide_snapshot = snapshot_with_row("🐟 [14:05:01] ~> ", 17, 12);
+        let mut wide_cells = wide_snapshot.lines[0].cells.as_ref().clone();
+        wide_cells[0].wide = true;
+        wide_cells.insert(
+            1,
+            TerminalCell::new(
+                ' ',
+                TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                TerminalAttrs::default(),
+                Default::default(),
+            ),
+        );
+        wide_cells.insert(
+            0,
+            TerminalCell::new(
+                ' ',
+                TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                TerminalAttrs::default(),
+                oxideterm_terminal::TerminalStyleOrigin::default().with_leading_wide_spacer(),
+            ),
+        );
+        wide_snapshot.cursor_col = wide_cells.len();
+        wide_snapshot.cols = wide_cells.len() + 1;
+        wide_snapshot.lines = vec![TerminalRow {
+            cells: Arc::new(wide_cells),
+            ..wide_snapshot.lines[0].clone()
+        }]
+        .into();
+        assert_eq!(
+            ai_idle_prompt(&wide_snapshot)
+                .as_deref()
+                .map(String::as_str),
+            Some("🐟 [14:05:01] ~>")
+        );
     }
 }
