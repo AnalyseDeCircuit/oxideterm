@@ -2136,7 +2136,10 @@
       "engine": "Mesin & PRAGMA",
       "no_tables": "Basis data ini belum memiliki tabel.",
       "integrity_check": "Pemeriksaan Integritas",
+      "journal_mode": "Mode jurnal",
       "foreign_keys": "Kunci asing",
+      "page_size": "Ukuran halaman",
+      "page_count": "Jumlah halaman",
       "encoding": "Pengodean",
       "busy_timeout": "Batas tunggu",
       "schema_version": "Versi skema"

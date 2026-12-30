@@ -2174,7 +2174,10 @@
       "engine": "Рушій і PRAGMA",
       "no_tables": "У цій базі даних ще немає таблиць.",
       "integrity_check": "Перевірка цілісності",
+      "journal_mode": "Режим журналу",
       "foreign_keys": "Зовнішні ключі",
+      "page_size": "Розмір сторінки",
+      "page_count": "Кількість сторінок",
       "encoding": "Кодування",
       "busy_timeout": "Тайм-аут очікування",
       "schema_version": "Версія схеми"
