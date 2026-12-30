@@ -92,6 +92,8 @@ pub struct CommandGrid {
     // Only the parser owns a running ID. Once it closes, a queued UI
     // "running" copy must not read through to the next prompt.
     running: Option<std::sync::Weak<str>>,
+    // Explicit OSC command text must never be shortened as display padding.
+    pub(crate) reported_command: bool,
 }
 
 impl PartialEq for CommandGrid {
@@ -111,6 +113,20 @@ impl CommandGrid {
             .as_ref()
             .is_some_and(|id| id.strong_count() == 0)
     }
+
+    pub(crate) fn covers<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        end: TerminalCommandPosition,
+    ) -> bool {
+        self.identity == term.history_identity()
+            && self.resize == term.resize_generation()
+            && self.evicted == term.primary_scrolled_out_lines()
+            && term
+                .primary_grid()
+                .history_prefix_preserved(self.cleared, end.line, end.column)
+    }
+
     pub(crate) fn capture<T: EventListener>(term: &Term<T>) -> Self {
         Self {
             identity: term.history_identity(),
@@ -118,6 +134,7 @@ impl CommandGrid {
             cleared: term.primary_grid().history_cleared(),
             evicted: term.primary_scrolled_out_lines(),
             running: None,
+            reported_command: false,
         }
     }
 }
@@ -166,6 +183,8 @@ pub enum TerminalCommandMarkEvent {
     Reflowed {
         cols: usize,
         rows: usize,
+        prompt_start: Option<TerminalCommandPosition>,
+        input_start: Option<TerminalCommandPosition>,
         marks: Vec<TerminalCommandMark>,
     },
     /// The terminal cleared saved history, so existing visual line coordinates are invalid.
@@ -1018,6 +1037,8 @@ impl TerminalShellIntegration {
                 );
                 let active = std::sync::Arc::from(mark.command_id.as_str());
                 if let Some(grid) = &mut mark.grid {
+                    grid.reported_command =
+                        event.command.is_some() || self.state.pending_command_text_from_protocol;
                     grid.running = Some(std::sync::Arc::downgrade(&active));
                 }
                 self.store_mark(&mark);
@@ -1458,6 +1479,128 @@ pub(crate) fn cursor_position<T: EventListener>(term: &Term<T>) -> TerminalComma
         // A pending wrap leaves the emulator cursor on the last occupied cell.
         // Semantic boundaries sit after that cell until the next write wraps.
         column: content.cursor.point.column.0 + usize::from(term.grid().cursor.input_needs_wrap),
+    }
+}
+
+/// Resolve against the live grid even when the cursor is outside the viewport.
+pub(crate) fn provisional_output_end<T: EventListener>(
+    term: &Term<T>,
+    mark: &TerminalCommandMark,
+) -> usize {
+    let history = term.grid().history_size() as i32;
+    mark.provisional_end(
+        cursor_position(term).line,
+        None,
+        |line| {
+            term.grid()[Line(line as i32 - history)]
+                .cell(oxideterm_terminal_engine::index::Column(term.columns() - 1))
+                .flags
+                .contains(Flags::WRAPLINE)
+        },
+        |line| Some(line_text(term, line)),
+    )
+}
+
+impl TerminalCommandMark {
+    /// Exclusive end for highlighting a provisional mark. Use the same evidence
+    /// as copy, without locking the live terminal on the render path.
+    pub fn provisional_snapshot_end(
+        &self,
+        snapshot: &crate::TerminalSnapshot,
+        origin: usize,
+        submitted_prompt: Option<&str>,
+    ) -> usize {
+        let top = snapshot
+            .scrollback_lines
+            .saturating_sub(snapshot.display_offset)
+            + origin;
+        let row = |line: usize| snapshot.lines.get(line.checked_sub(top)?);
+        self.provisional_end(
+            top + snapshot.cursor_row,
+            submitted_prompt,
+            |line| row(line).is_some_and(|row| row.wrapped),
+            |line| {
+                let mut text = String::new();
+                for (_, cell) in row(line)?.text_cells() {
+                    text.push(if cell.ch == '\0' { ' ' } else { cell.ch });
+                    text.push_str(cell.zerowidth());
+                }
+                text.truncate(text.trim_end().len());
+                Some(text)
+            },
+        )
+        .saturating_sub(origin)
+    }
+
+    fn provisional_end(
+        &self,
+        cursor: usize,
+        submitted_prompt: Option<&str>,
+        wrapped: impl Fn(usize) -> bool,
+        text_at: impl Fn(usize) -> Option<String>,
+    ) -> usize {
+        let start = self.output_start_line();
+        if cursor < start {
+            return start;
+        }
+        let mut first = cursor;
+        while first > start && wrapped(first - 1) {
+            first -= 1;
+        }
+        // A logical line can begin with entire rows of spaces. Keep its original
+        // boundary, but check the first visible text before classifying it.
+        let Some(text) = (first..=cursor)
+            .filter_map(&text_at)
+            .find(|line| !line.is_empty())
+            .map(Zeroizing::new)
+        else {
+            return first;
+        };
+        if self.command_line_clipped {
+            return cursor + 1;
+        }
+        let echo = text_at(self.command_line).map(Zeroizing::new);
+        let prefix = match echo.as_deref() {
+            Some(echo) => self.echo_prompt_prefix(echo),
+            // The grid can still retain the input row after it leaves the viewport.
+            None => submitted_prompt,
+        };
+        if !prefix.is_some_and(|prefix| {
+            !prefix.trim().is_empty()
+                && (text.starts_with(prefix) || text.as_str() == prefix.trim_end())
+        }) {
+            return cursor + 1;
+        }
+
+        // Never infer a preamble from command output. Only remove an intact
+        // repeat of the header captured above this command's input row.
+        let height = self.command_line.saturating_sub(self.start_line);
+        if height == 0 || height > first - start {
+            return first;
+        }
+        let header = first - height;
+        for offset in 0..height {
+            let Some(saved) = text_at(self.start_line + offset) else {
+                return first;
+            };
+            if saved.is_empty() || text_at(header + offset).as_ref() != Some(&saved) {
+                return first;
+            }
+        }
+        header
+    }
+
+    // Without a reliable command suffix, require a prompt token with its
+    // original separator so "$42" is not mistaken for "$ " plus input.
+    pub fn echo_prompt_prefix<'a>(&self, echo: &'a str) -> Option<&'a str> {
+        self.command
+            .as_deref()
+            .and_then(|command| echo.trim_end().strip_suffix(command))
+            .or_else(|| {
+                echo.split_inclusive(' ')
+                    .next()
+                    .filter(|token| token.ends_with(' ') && is_likely_prompt_input_line(token))
+            })
     }
 }
 

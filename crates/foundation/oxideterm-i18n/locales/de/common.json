@@ -1806,7 +1806,8 @@
       "empty": "Keine Tabellen vorhanden",
       "tables_count": "Tabellen: {{count}}",
       "relations_count": "Beziehungen: {{count}}",
-      "double_click_hint": "Tabelle per Doppelklick öffnen"
+      "double_click_hint": "Tabelle per Doppelklick öffnen",
+      "auto_layout": "Auto-Layout"
     },
     "search": {
       "title": "Globale Suche",
@@ -2155,7 +2156,10 @@
       "engine": "Engine & PRAGMA",
       "no_tables": "Diese Datenbank enthält noch keine Tabellen.",
       "integrity_check": "Integritätsprüfung",
+      "journal_mode": "Journalmodus",
       "foreign_keys": "Fremdschlüssel",
+      "page_size": "Seitengröße",
+      "page_count": "Seitenanzahl",
       "encoding": "Kodierung",
       "busy_timeout": "Busy-Timeout",
       "schema_version": "Schemaversion"

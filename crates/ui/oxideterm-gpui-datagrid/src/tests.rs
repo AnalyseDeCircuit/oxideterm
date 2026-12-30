@@ -403,11 +403,11 @@ fn editing_and_copy_respect_nulls_hidden_columns_and_focus(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAppContext) {
+    use crate::view::{GRID_HEADER_HEIGHT, GRID_ROW_HEIGHT};
     use gpui::{MouseButton, point};
-    use oxideterm_gpui_ui::{TauriTableMetrics, surface::color_with_alpha};
+    use oxideterm_gpui_ui::surface::color_with_alpha;
 
     let tokens = oxideterm_theme::default_tokens();
-    let metrics = TauriTableMetrics::from_tokens(&tokens);
     let ui = tokens.ui;
     let hover = gpui::Background::from(color_with_alpha(ui.accent, 0x99));
     let active = gpui::Background::from(gpui::rgb(ui.accent));
@@ -485,10 +485,7 @@ fn resize_guide_spans_the_grid_and_keeps_the_editor_active(cx: &mut gpui::TestAp
             })
         };
         assert!(tinted(95., 124.));
-        assert!(!tinted(
-            95.,
-            metrics.header_min_height + metrics.row_min_height * 0.5
-        ));
+        assert!(!tinted(95., GRID_HEADER_HEIGHT + GRID_ROW_HEIGHT * 0.5));
         assert!(!tinted(22., 124.) && !tinted(200., 124.));
     });
     cx.simulate_mouse_up(target, MouseButton::Left, Default::default());

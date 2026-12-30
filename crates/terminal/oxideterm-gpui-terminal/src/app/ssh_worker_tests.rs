@@ -618,6 +618,8 @@ fn command_block_copy_menu_uses_the_selected_ssh_block_even_when_folded(cx: &mut
             config,
             TerminalUiPreferences {
                 command_folding_enabled: true,
+                padding_horizontal: 0.0,
+                padding_vertical: 0.0,
                 cursor_blink: false,
                 ..Default::default()
             },
@@ -648,7 +650,9 @@ fn command_block_copy_menu_uses_the_selected_ssh_block_even_when_folded(cx: &mut
     cx.run_until_parked();
     let activity = pane.read_with(cx, |pane, _| pane.terminal.lock().activity_receiver());
     let grid = pane.read_with(cx, |pane, _| pane.last_pty_resize.unwrap());
-    let stream = "\x1b]133;A\x07$ \x1b]133;B\x07seq 3\r\n\x1b]133;C\x071\r\n2\r\n3\r\n\x1b]133;D;0\x07$ next";
+    let stream = "\x1b]133;A\x07$ \x1b]133;B\x07true\r\n\x1b]133;C\x07\x1b]133;D;0\x07\
+                  \x1b]133;A\x07$ \x1b]133;B\x07seq 3\r\n\x1b]133;C\x071\r\n2\r\n3\r\n   \r\x1b]133;D;0\x07\
+                  \r\x1b[J\x1b]133;A\x07$ \x1b]133;B\x07next";
     peer.runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !pane.read_with(cx, |pane, _| {
@@ -676,22 +680,62 @@ fn command_block_copy_menu_uses_the_selected_ssh_block_even_when_folded(cx: &mut
     });
     cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
     cx.run_until_parked();
-    pane.update(cx, |pane, cx| {
+    let gutter = pane.update(cx, |pane, cx| {
         pane.tick(cx);
         pane.theme.tokens.motion.enabled = false;
         let id = pane.command_marks.last().unwrap().command_id.clone();
-        pane.select_command_mark_by_id(Some(id.clone()), cx);
-        pane.toggle_command_fold(&id, cx);
-        assert!(pane.collapsed_command_ids().contains(&id));
+        pane.select_command_mark_by_id(Some(id), cx);
+        // Click beside the second output row, away from the command header.
+        point(
+            pane.metrics.cell_width * 0.5,
+            pane.metrics.line_height * 3.5,
+        )
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let primary = cx.debug_bounds("command-copy-output").unwrap().center();
-    cx.simulate_click(primary, Default::default());
+    cx.simulate_click(gutter, Default::default());
+    pane.read_with(cx, |pane, _| {
+        let id = &pane.command_marks.last().unwrap().command_id;
+        assert!(pane.collapsed_command_ids().contains(id));
+    });
+    cx.simulate_accessibility_activation();
+    let assert_feedback = |cx: &mut gpui::VisualTestContext, label: &str| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tree: serde_json::Value =
+                serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap();
+            let buttons: Vec<_> = tree["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .filter(|node| node["aria"]["role"] == "Button")
+                .filter_map(|node| node["aria"]["label"].as_str())
+                .collect();
+            assert!(
+                buttons.contains(&label),
+                "expected {label}, got {buttons:?}"
+            );
+        });
+    };
+    assert_feedback(cx, "Copy output");
+    let primary = cx.debug_bounds("command-copy-output").unwrap();
+    cx.simulate_click(primary.center(), Default::default());
+    assert_feedback(cx, "Copied");
+    assert_eq!(cx.debug_bounds("command-copy-output").unwrap(), primary);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
             .as_deref(),
         Some("1\n2\n3")
     );
+
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    cx.run_until_parked();
+    cx.simulate_click(primary.center(), Default::default());
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    cx.run_until_parked();
+    assert_feedback(cx, "Copied");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_feedback(cx, "Copy output");
 
     let close_delay = pane.read_with(cx, |pane, _| {
         oxideterm_gpui_ui::motion::exit_settle_duration(
@@ -736,6 +780,142 @@ fn command_block_copy_menu_uses_the_selected_ssh_block_even_when_folded(cx: &mut
             cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
                 .as_deref(),
             Some(expected.unwrap_or("keep"))
+        );
+        if expected.is_some() {
+            assert_feedback(cx, "Copied");
+        } else {
+            // Clicking a disabled item leaves the menu open over the next block.
+            pane.update(cx, |pane, cx| pane.dismiss_terminal_context_menu(cx));
+        }
+    }
+    cx.run_until_parked();
+    cx.executor().advance_clock(close_delay);
+    cx.run_until_parked();
+    pane.update(cx, |pane, cx| {
+        let id = pane.command_marks[0].command_id.clone();
+        pane.select_command_mark_by_id(Some(id), cx);
+    });
+    assert_feedback(cx, "Copy output");
+    let empty = cx.debug_bounds("command-copy-output").unwrap();
+    cx.simulate_click(empty.center(), Default::default());
+    assert_feedback(cx, "No output");
+    pane.update(cx, |pane, cx| {
+        let id = pane.command_marks[0].command_id.clone();
+        pane.select_command_mark_by_id(Some(id), cx);
+    });
+    assert_feedback(cx, "No output");
+    assert_eq!(cx.debug_bounds("command-copy-output").unwrap(), empty);
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+            .as_deref(),
+        Some("keep")
+    );
+
+    let arrow = cx.debug_bounds("command-copy-options").unwrap().center();
+    cx.simulate_click(arrow, Default::default());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let menu = cx.debug_bounds("terminal-context-menu").unwrap();
+    cx.simulate_click(
+        point(
+            menu.center().x,
+            menu.origin.y + menu.size.height * (2.5 / 3.),
+        ),
+        Default::default(),
+    );
+    assert_feedback(cx, "Copied");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+            .as_deref(),
+        Some("true")
+    );
+
+    // A provisional mark without a grid cannot supply output, even after retry.
+    cx.executor().advance_clock(close_delay);
+    cx.run_until_parked();
+    pane.update(cx, |pane, _| pane.command_marks[0].grid = None);
+    cx.simulate_click(empty.center(), Default::default());
+    assert_feedback(cx, "Copy failed");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+            .as_deref(),
+        Some("true")
+    );
+    // Without OSC boundaries the pending input on the following prompt must stay out.
+    pane.update(cx, |pane, cx| {
+        let id = pane.command_marks.last().unwrap().command_id.clone();
+        pane.toggle_command_fold(&id, cx);
+        let mark = pane.command_marks.last_mut().unwrap();
+        mark.detection_source = TerminalCommandMarkDetectionSource::UserInputObserved;
+        mark.output_start = None;
+        mark.output_end = None;
+        mark.end_line = None;
+        mark.is_closed = false;
+        mark.closed_by = None;
+        pane.command_marks_changed();
+        pane.select_command_mark_by_id(Some(id), cx);
+    });
+    assert_feedback(cx, "Copy output");
+    let output = cx.debug_bounds("command-copy-output").unwrap().center();
+    cx.simulate_click(output, Default::default());
+    assert_feedback(cx, "Copied");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+            .as_deref(),
+        Some("1\n2\n3")
+    );
+    // A locally observed command can supply the full echo prefix again.
+    pane.update(cx, |pane, _| {
+        pane.command_marks.last_mut().unwrap().command = Some("seq 3".into());
+    });
+    // Without a closing OSC the cursor can still be on unfinished output.
+    // A subsequent prompt can span multiple physical rows before submission.
+    for (bytes, tail, expected) in [
+        (
+            "\r\x1b[2Kprogress".to_owned(),
+            "progress",
+            "1\n2\n3\nprogress",
+        ),
+        (
+            "\r\x1b[2K# progress".to_owned(),
+            "# progress",
+            "1\n2\n3\n# progress",
+        ),
+        ("\r\x1b[2K$42".to_owned(), "$42", "1\n2\n3\n$42"),
+        (
+            "\r\x1b[2K> result".to_owned(),
+            "> result",
+            "1\n2\n3\n> result",
+        ),
+        (
+            format!("\r\n$ {}pending", "x".repeat(grid.0)),
+            "pending",
+            "1\n2\n3\n> result",
+        ),
+    ] {
+        peer.runtime.block_on(async {
+            sender.data(channel, bytes.into_bytes()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !pane.read_with(cx, |pane, _| {
+                    pane.terminal.lock().buffer_text().contains(tail)
+                }) {
+                    assert!(activity.notified().await);
+                }
+            })
+            .await
+            .expect("provisional command update did not reach the grid");
+        });
+        pane.update(cx, |pane, cx| {
+            pane.tick(cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let output = cx.debug_bounds("command-copy-output").unwrap().center();
+        cx.simulate_click(output, Default::default());
+        assert_feedback(cx, "Copied");
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+                .as_deref(),
+            Some(expected)
         );
     }
     pane.update(cx, |pane, _| pane.terminal.lock().shutdown());

@@ -74,6 +74,367 @@ pub(crate) fn relationships(tables: &[Arc<SqliteTableStructure>]) -> Vec<ErEdge>
 const WIDTH: f32 = 230.;
 const HEADER: f32 = 36.;
 const ROW: f32 = 22.;
+const ORIGIN_X: f32 = 40.;
+const ORIGIN_Y: f32 = 40.;
+const LAYER_GAP_X: f32 = 128.;
+const ISOLATED_GAP_X: f32 = 64.;
+const CARD_GAP_Y: f32 = 32.;
+const COMPONENT_GAP_Y: f32 = 64.;
+
+/// Computes a deterministic Sugiyama-style left-to-right layered layout for an
+/// ER diagram: connected components are layered parent-left to child-right with
+/// barycenter crossing minimization and vertical compaction, while isolated
+/// tables are grouped cleanly in rows underneath.
+pub fn auto_layout_er_graph(graph: &mut ErGraph) {
+    let n = graph.nodes.len();
+    if n == 0 {
+        return;
+    }
+
+    for node in &mut graph.nodes {
+        node.width = WIDTH;
+        node.height = HEADER + ROW * node.columns.len().max(1) as f32;
+    }
+
+    let by_name: HashMap<String, usize> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.name.to_ascii_lowercase(), i))
+        .collect();
+
+    // Parent -> Child directed edges for left-to-right flow (self-loops skipped for layering).
+    let mut directed: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut undirected: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in &graph.edges {
+        let (Some(&child), Some(&parent)) = (
+            by_name.get(&edge.from_table.to_ascii_lowercase()),
+            by_name.get(&edge.to_table.to_ascii_lowercase()),
+        ) else {
+            continue;
+        };
+        if parent == child {
+            continue;
+        }
+        if !directed[parent].contains(&child) {
+            directed[parent].push(child);
+        }
+        if !undirected[parent].contains(&child) {
+            undirected[parent].push(child);
+        }
+        if !undirected[child].contains(&parent) {
+            undirected[child].push(parent);
+        }
+    }
+
+    // Partition into connected components (size >= 2) and isolated tables (size == 1).
+    let mut visited = vec![false; n];
+    let mut components: Vec<Vec<usize>> = Vec::new();
+    let mut isolated: Vec<usize> = Vec::new();
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut stack = vec![start];
+        visited[start] = true;
+        while let Some(u) = stack.pop() {
+            comp.push(u);
+            for &v in &undirected[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        comp.sort_by(|&a, &b| graph.nodes[a].name.cmp(&graph.nodes[b].name));
+        if comp.len() == 1 {
+            isolated.push(comp[0]);
+        } else {
+            components.push(comp);
+        }
+    }
+    components.sort_by(|a, b| {
+        b.len()
+            .cmp(&a.len())
+            .then_with(|| graph.nodes[a[0]].name.cmp(&graph.nodes[b[0]].name))
+    });
+    isolated.sort_by(|&a, &b| graph.nodes[a].name.cmp(&graph.nodes[b].name));
+
+    let mut cursor_y = ORIGIN_Y;
+    let mut max_connected_width = 0_f32;
+
+    for comp in &components {
+        let m = comp.len();
+        let mut local_of = HashMap::with_capacity(m);
+        for (li, &gi) in comp.iter().enumerate() {
+            local_of.insert(gi, li);
+        }
+
+        // Build component-local directed adjacency and compute initial degrees.
+        let mut raw_out: Vec<Vec<usize>> = vec![Vec::new(); m];
+        let mut in_deg = vec![0usize; m];
+        for (lu, &gu) in comp.iter().enumerate() {
+            for &gv in &directed[gu] {
+                if let Some(&lv) = local_of.get(&gv) {
+                    raw_out[lu].push(lv);
+                    in_deg[lv] += 1;
+                }
+            }
+        }
+
+        // Step 1: Break cycles via DFS starting from roots (lowest in-degree first).
+        let mut dfs_order: Vec<usize> = (0..m).collect();
+        dfs_order.sort_by(|&a, &b| {
+            in_deg[a]
+                .cmp(&in_deg[b])
+                .then_with(|| raw_out[b].len().cmp(&raw_out[a].len()))
+                .then_with(|| graph.nodes[comp[a]].name.cmp(&graph.nodes[comp[b]].name))
+        });
+
+        let mut state = vec![0u8; m]; // 0 = unvisited, 1 = visiting, 2 = done
+        let mut dag_out: Vec<Vec<usize>> = vec![Vec::new(); m];
+        let mut dag_in: Vec<Vec<usize>> = vec![Vec::new(); m];
+
+        fn break_cycles(
+            u: usize,
+            raw_out: &[Vec<usize>],
+            state: &mut [u8],
+            dag_out: &mut [Vec<usize>],
+            dag_in: &mut [Vec<usize>],
+        ) {
+            state[u] = 1;
+            for &v in &raw_out[u] {
+                if state[v] == 1 {
+                    // Flip back-edge for acyclic layering without mutating actual FK edges.
+                    if !dag_out[v].contains(&u) {
+                        dag_out[v].push(u);
+                        dag_in[u].push(v);
+                    }
+                } else {
+                    if !dag_out[u].contains(&v) {
+                        dag_out[u].push(v);
+                        dag_in[v].push(u);
+                    }
+                    if state[v] == 0 {
+                        break_cycles(v, raw_out, state, dag_out, dag_in);
+                    }
+                }
+            }
+            state[u] = 2;
+        }
+
+        for start in dfs_order {
+            if state[start] == 0 {
+                break_cycles(start, &raw_out, &mut state, &mut dag_out, &mut dag_in);
+            }
+        }
+
+        // Step 2: Longest-path layering via Kahn topological sort.
+        let mut rem_in: Vec<usize> = dag_in.iter().map(Vec::len).collect();
+        let mut queue: Vec<usize> = (0..m).filter(|&i| rem_in[i] == 0).collect();
+        let mut layer = vec![0usize; m];
+        let mut head = 0;
+        while head < queue.len() {
+            let u = queue[head];
+            head += 1;
+            for &v in &dag_out[u] {
+                layer[v] = layer[v].max(layer[u] + 1);
+                rem_in[v] = rem_in[v].saturating_sub(1);
+                if rem_in[v] == 0 {
+                    queue.push(v);
+                }
+            }
+        }
+
+        // Pull pure-source tables adjacent to their nearest child so lookup tables
+        // aren't stranded several columns away from the tables referencing them.
+        for u in 0..m {
+            if dag_in[u].is_empty() && !dag_out[u].is_empty() {
+                let min_child = dag_out[u].iter().map(|&v| layer[v]).min().unwrap_or(1);
+                layer[u] = min_child.saturating_sub(1);
+            }
+        }
+        let min_layer = layer.iter().copied().min().unwrap_or(0);
+        for l in &mut layer {
+            *l -= min_layer;
+        }
+        let num_layers = layer.iter().copied().max().unwrap_or(0) + 1;
+
+        let mut layers: Vec<Vec<usize>> = vec![Vec::new(); num_layers];
+        for (lu, &l) in layer.iter().enumerate() {
+            layers[l].push(lu);
+        }
+        for col in &mut layers {
+            col.sort_by(|&a, &b| graph.nodes[comp[a]].name.cmp(&graph.nodes[comp[b]].name));
+        }
+
+        // Step 3: Barycenter crossing minimization (6 forward/backward sweeps).
+        let mut pos_in_layer = vec![0_f32; m];
+        let update_pos = |layers: &[Vec<usize>], pos: &mut [f32]| {
+            for col in layers {
+                for (idx, &u) in col.iter().enumerate() {
+                    pos[u] = idx as f32;
+                }
+            }
+        };
+        update_pos(&layers, &mut pos_in_layer);
+
+        for _ in 0..6 {
+            for l in 1..num_layers {
+                let keys: Vec<(usize, f32)> = layers[l]
+                    .iter()
+                    .map(|&u| {
+                        let mut sum = 0_f32;
+                        let mut cnt = 0usize;
+                        for &p in &dag_in[u] {
+                            if layer[p] + 1 == l {
+                                sum += pos_in_layer[p];
+                                cnt += 1;
+                            }
+                        }
+                        let weight = if cnt > 0 {
+                            sum / cnt as f32
+                        } else {
+                            pos_in_layer[u]
+                        };
+                        (u, weight)
+                    })
+                    .collect();
+                let weight_of: HashMap<usize, f32> = keys.into_iter().collect();
+                layers[l].sort_by(|&a, &b| {
+                    weight_of[&a]
+                        .total_cmp(&weight_of[&b])
+                        .then_with(|| graph.nodes[comp[a]].name.cmp(&graph.nodes[comp[b]].name))
+                });
+                update_pos(&layers, &mut pos_in_layer);
+            }
+            for l in (0..num_layers.saturating_sub(1)).rev() {
+                let keys: Vec<(usize, f32)> = layers[l]
+                    .iter()
+                    .map(|&u| {
+                        let mut sum = 0_f32;
+                        let mut cnt = 0usize;
+                        for &c in &dag_out[u] {
+                            if layer[c] == l + 1 {
+                                sum += pos_in_layer[c];
+                                cnt += 1;
+                            }
+                        }
+                        let weight = if cnt > 0 {
+                            sum / cnt as f32
+                        } else {
+                            pos_in_layer[u]
+                        };
+                        (u, weight)
+                    })
+                    .collect();
+                let weight_of: HashMap<usize, f32> = keys.into_iter().collect();
+                layers[l].sort_by(|&a, &b| {
+                    weight_of[&a]
+                        .total_cmp(&weight_of[&b])
+                        .then_with(|| graph.nodes[comp[a]].name.cmp(&graph.nodes[comp[b]].name))
+                });
+                update_pos(&layers, &mut pos_in_layer);
+            }
+        }
+
+        // Step 4: Compact vertical stacking, column centering, and neighbor-center alignment.
+        let mut y_local = vec![0_f32; m];
+        let mut col_heights = vec![0_f32; num_layers];
+        for (l, col) in layers.iter().enumerate() {
+            let mut y = 0_f32;
+            for &u in col {
+                y_local[u] = y;
+                y += graph.nodes[comp[u]].height + CARD_GAP_Y;
+            }
+            col_heights[l] = (y - CARD_GAP_Y).max(0.0);
+        }
+        let max_col_h = col_heights.iter().copied().fold(0_f32, f32::max);
+        for (l, col) in layers.iter().enumerate() {
+            let shift = (max_col_h - col_heights[l]) * 0.5;
+            for &u in col {
+                y_local[u] += shift;
+            }
+        }
+
+        // Two gentle neighbor-center passes keeping strict non-overlap within each column.
+        for pass in 0..2 {
+            let iter_layers: Vec<usize> = if pass == 0 {
+                (1..num_layers).collect()
+            } else {
+                (0..num_layers.saturating_sub(1)).rev().collect()
+            };
+            for l in iter_layers {
+                let col = &layers[l];
+                let mut desired: Vec<f32> = Vec::with_capacity(col.len());
+                for &u in col {
+                    let neighbors = if pass == 0 { &dag_in[u] } else { &dag_out[u] };
+                    let mut sum = 0_f32;
+                    let mut cnt = 0usize;
+                    for &nb in neighbors {
+                        sum += y_local[nb] + graph.nodes[comp[nb]].height * 0.5;
+                        cnt += 1;
+                    }
+                    let target = if cnt > 0 {
+                        sum / cnt as f32 - graph.nodes[comp[u]].height * 0.5
+                    } else {
+                        y_local[u]
+                    };
+                    desired.push(target);
+                }
+                for i in 1..col.len() {
+                    let min_y = desired[i - 1] + graph.nodes[comp[col[i - 1]]].height + CARD_GAP_Y;
+                    if desired[i] < min_y {
+                        desired[i] = min_y;
+                    }
+                }
+                for (i, &u) in col.iter().enumerate() {
+                    y_local[u] = desired[i];
+                }
+            }
+        }
+
+        let comp_min_y = y_local.iter().copied().fold(f32::INFINITY, f32::min);
+        let mut comp_max_y = 0_f32;
+        for (l, col) in layers.iter().enumerate() {
+            let x = ORIGIN_X + l as f32 * (WIDTH + LAYER_GAP_X);
+            for &u in col {
+                let y = cursor_y + (y_local[u] - comp_min_y);
+                let node = &mut graph.nodes[comp[u]];
+                node.x = x;
+                node.y = y;
+                comp_max_y = comp_max_y.max(y + node.height);
+            }
+        }
+        let comp_width =
+            num_layers as f32 * WIDTH + num_layers.saturating_sub(1) as f32 * LAYER_GAP_X;
+        max_connected_width = max_connected_width.max(comp_width);
+        cursor_y = comp_max_y + COMPONENT_GAP_Y;
+    }
+
+    // Place isolated tables cleanly in compact rows underneath connected components.
+    if !isolated.is_empty() {
+        let across = if max_connected_width > 0.0 {
+            (((max_connected_width + ISOLATED_GAP_X) / (WIDTH + ISOLATED_GAP_X)).floor() as usize)
+                .max(3)
+        } else {
+            (isolated.len() as f32).sqrt().ceil().max(1.0) as usize
+        };
+        let mut y = cursor_y;
+        for row in isolated.chunks(across.max(1)) {
+            let mut tallest = 0_f32;
+            for (i, &gi) in row.iter().enumerate() {
+                let node = &mut graph.nodes[gi];
+                node.x = ORIGIN_X + i as f32 * (WIDTH + ISOLATED_GAP_X);
+                node.y = y;
+                tallest = tallest.max(node.height);
+            }
+            y += tallest + CARD_GAP_Y;
+        }
+    }
+}
+
 impl SqliteDatabase {
     pub fn build_er_graph(&self) -> Result<ErGraph> {
         let tables = self
@@ -84,21 +445,14 @@ impl SqliteDatabase {
             .collect::<Result<Vec<_>>>()?;
         let mut graph = ErGraph {
             edges: relationships(&tables),
-            nodes: Vec::with_capacity(tables.len()),
-        };
-        let across = (tables.len() as f32).sqrt().ceil() as usize;
-        let mut y = 40.;
-        for row in tables.chunks(across.max(1)) {
-            let mut tallest = 0_f32;
-            for (i, table) in row.iter().enumerate() {
-                let height = HEADER + ROW * table.columns.len() as f32;
-                tallest = tallest.max(height);
-                graph.nodes.push(ErTableNode {
+            nodes: tables
+                .iter()
+                .map(|table| ErTableNode {
                     name: table.name.clone(),
-                    x: 40. + i as f32 * (WIDTH + 96.),
-                    y,
+                    x: 0.0,
+                    y: 0.0,
                     width: WIDTH,
-                    height,
+                    height: HEADER + ROW * table.columns.len().max(1) as f32,
                     columns: table
                         .columns
                         .iter()
@@ -110,10 +464,10 @@ impl SqliteDatabase {
                             not_null: c.not_null,
                         })
                         .collect(),
-                });
-            }
-            y += tallest + 56.;
-        }
+                })
+                .collect(),
+        };
+        auto_layout_er_graph(&mut graph);
         Ok(graph)
     }
 }
@@ -143,19 +497,33 @@ pub fn export_er_svg(graph: &ErGraph) -> String {
 <defs><marker id="arrow" orient="auto" markerWidth="7" markerHeight="8" refX="7" refY="4"><path d="M0 0L7 4L0 8Z" fill="#4977aa"/></marker></defs>
 <rect x="{left}" y="{top}" width="{w}" height="{h}" fill="#f1f5f9"/>"##
     );
-    for edge in &graph.edges {
+    for (edge_idx, edge) in graph.edges.iter().enumerate() {
         let (Some(a), Some(b)) = (nodes.get(&edge.from_table), nodes.get(&edge.to_table)) else {
             continue;
         };
         let (y, v) = (anchor(a, &edge.from_column), anchor(b, &edge.to_column));
-        let (x, u, dx, du) = if a.x + a.width <= b.x {
-            (a.x + a.width, b.x, 48., -48.)
+        let stagger = ((edge_idx % 5) as f32 - 2.0) * 8.0;
+        let same_table = edge.from_table.eq_ignore_ascii_case(&edge.to_table);
+        let (x, u, dx, du) = if same_table {
+            let loop_dx = 52.0 + (edge_idx % 3) as f32 * 10.0;
+            (a.x + a.width, b.x + b.width, loop_dx, loop_dx)
+        } else if a.x + a.width <= b.x {
+            let span = ((b.x - (a.x + a.width)) * 0.44).clamp(36.0, 96.0);
+            (a.x + a.width, b.x, span + stagger, -(span - stagger))
         } else if b.x + b.width <= a.x {
-            (a.x, b.x + b.width, -48., 48.)
+            let span = ((a.x - (b.x + b.width)) * 0.44).clamp(36.0, 96.0);
+            (a.x, b.x + b.width, -(span + stagger), span - stagger)
         } else {
-            (a.x + a.width, b.x + b.width, 62., 62.)
+            let bow = 56.0 + (edge_idx % 4) as f32 * 10.0;
+            (a.x + a.width, b.x + b.width, bow, bow)
         };
-        let bend = if y == v && x == u { 36. } else { 0. };
+        let bend = if same_table && (y - v).abs() < 4.0 {
+            28.
+        } else if y == v && x == u {
+            36.
+        } else {
+            0.
+        };
         let _ = writeln!(
             out,
             r##"<path d="M{x} {y} C{} {}, {} {}, {u} {v}" stroke="#4977aa" stroke-width="1.7" fill="none" marker-end="url(#arrow)"><title>{}.{} → {}.{} · ON DELETE {}</title></path>"##,

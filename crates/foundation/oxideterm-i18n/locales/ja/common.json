@@ -1787,7 +1787,8 @@
       "empty": "表示するテーブルがありません",
       "tables_count": "テーブル数：{{count}}",
       "relations_count": "リレーション数：{{count}}",
-      "double_click_hint": "テーブルをダブルクリックすると開きます"
+      "double_click_hint": "テーブルをダブルクリックすると開きます",
+      "auto_layout": "自動整列"
     },
     "search": {
       "title": "データベース内を検索",
@@ -2136,7 +2137,10 @@
       "engine": "エンジンと PRAGMA",
       "no_tables": "このデータベースにはまだテーブルがありません。",
       "integrity_check": "整合性チェック",
+      "journal_mode": "ジャーナルモード",
       "foreign_keys": "外部キー",
+      "page_size": "ページサイズ",
+      "page_count": "ページ数",
       "encoding": "エンコーディング",
       "busy_timeout": "ビジータイムアウト",
       "schema_version": "スキーマバージョン"

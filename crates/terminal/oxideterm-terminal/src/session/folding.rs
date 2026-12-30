@@ -99,6 +99,24 @@ impl TerminalSession {
         result
     }
 
+    /// A redraw can change the clear stamp without erasing the submission.
+    pub fn submission_grid_covers(
+        &self,
+        submitted: &crate::CommandGrid,
+        mark: &TerminalCommandMark,
+    ) -> bool {
+        let (Some(grid), Some(end)) = (&mark.grid, mark.output_start) else {
+            return false;
+        };
+        let mut retained = false;
+        self.backend
+            .try_fold_access(FoldAccess(&mut |term, _, _, _| {
+                retained = grid.covers(term, end) && submitted.covers(term, end);
+            }))
+            .is_some()
+            && retained
+    }
+
     /// OSC 133 C without B has no command text. Verify the echo against the
     /// submitted command and return only the prompt preceding it.
     pub fn try_command_echo_prompt(
@@ -106,17 +124,29 @@ impl TerminalSession {
         mark: &TerminalCommandMark,
         command: &str,
     ) -> Option<zeroize::Zeroizing<String>> {
+        self.try_command_echo_with_right_prompt(mark, command, |_| false)
+    }
+
+    pub fn try_command_echo_with_right_prompt(
+        &self,
+        mark: &TerminalCommandMark,
+        command: &str,
+        is_right_prompt: impl Fn(&str) -> bool,
+    ) -> Option<zeroize::Zeroizing<String>> {
         let end = mark.output_start?;
         let grid = mark.grid.as_ref()?;
+        if grid.reported_command && mark.command.as_deref().map(str::trim) != Some(command) {
+            return None;
+        }
         let mut result = None;
         self.backend
             .try_fold_access(FoldAccess(&mut |term, _, _, _| {
                 if term
                     .mode()
                     .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
-                    || *grid != crate::CommandGrid::capture(term)
                     || end.line > term.total_lines()
                     || end.column > term.columns()
+                    || !grid.covers(term, end)
                     || end.line.saturating_sub(mark.command_line) > command.len() + 1
                 {
                     return;
@@ -131,7 +161,7 @@ impl TerminalSession {
                 let prefix_len = if let Some(prefix) = echo.trim_end().strip_suffix(command) {
                     Some(prefix.trim_end().len())
                 } else {
-                    strip_right_aligned_prompt_suffix(&echo, term, end)
+                    strip_right_aligned_prompt_suffix(&echo, term, end, &is_right_prompt)
                         .and_then(|trimmed| trimmed.strip_suffix(command))
                         .map(|prefix| prefix.trim_end().len())
                 };
@@ -235,6 +265,7 @@ fn strip_right_aligned_prompt_suffix<'a>(
     echo: &'a str,
     term: &Term<LocalEventListener>,
     end: crate::TerminalCommandPosition,
+    is_right_prompt: &impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
     use oxideterm_terminal_engine::grid::Dimensions;
     use oxideterm_terminal_engine::index::Line;
@@ -269,7 +300,7 @@ fn strip_right_aligned_prompt_suffix<'a>(
             while i > 0 && bytes[i - 1] == b' ' {
                 i -= 1;
             }
-            if gap_end - i >= 2 && gap_end < bytes.len() {
+            if gap_end - i >= 2 && is_right_prompt(&trimmed[line_start + gap_end..]) {
                 return Some(trimmed[..line_start + i].trim_end());
             }
         } else {

@@ -1787,7 +1787,8 @@
       "empty": "沒有可顯示的資料表",
       "tables_count": "{{count}} 個資料表",
       "relations_count": "{{count}} 個關聯",
-      "double_click_hint": "按兩下即可開啟資料表"
+      "double_click_hint": "按兩下即可開啟資料表",
+      "auto_layout": "自動整理"
     },
     "search": {
       "title": "全庫搜尋",
@@ -2136,7 +2137,10 @@
       "engine": "引擎與 PRAGMA",
       "no_tables": "目前資料庫尚無資料表。",
       "integrity_check": "完整性檢查",
+      "journal_mode": "日誌模式",
       "foreign_keys": "外鍵約束",
+      "page_size": "頁面大小",
+      "page_count": "總頁數",
       "encoding": "文字編碼",
       "busy_timeout": "鎖定逾時",
       "schema_version": "結構版本"

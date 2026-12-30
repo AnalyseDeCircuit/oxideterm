@@ -1204,22 +1204,12 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
-        let config = LocalPtyConfig {
-            current_directory_shell_integration: preferences.current_directory_awareness_enabled,
-            unicode_width_policy: preferences.unicode_width_policy,
-            ..LocalPtyConfig::default()
-        };
-        let terminal = Arc::new(Mutex::new(
-            TerminalSession::local_with_config_graphics_and_encoding(
-                DEFAULT_COLS,
-                DEFAULT_ROWS,
-                config,
-                graphics_options_from_preferences(&preferences),
-                preferences.terminal_encoding,
-                preferences.scrollback_lines,
-            )?,
-        ));
-        Self::from_session(terminal, preferences, window, cx)
+        Self::new_local_with_config_and_preferences(
+            LocalPtyConfig::default(),
+            preferences,
+            window,
+            cx,
+        )
     }
 
     pub fn new_local_with_config_and_preferences(
@@ -1249,6 +1239,7 @@ impl TerminalPane {
         grid: Option<(usize, usize)>,
     ) -> impl FnOnce(LocalPtyConfig) -> Result<SharedTerminalSession> + Send + 'static {
         let awareness = preferences.current_directory_awareness_enabled;
+        let command_integration = preferences.command_integration_enabled();
         let width = preferences.unicode_width_policy;
         let graphics = graphics_options_from_preferences(preferences);
         let encoding = preferences.terminal_encoding;
@@ -1256,6 +1247,7 @@ impl TerminalPane {
         let (cols, rows) = grid.unwrap_or((DEFAULT_COLS, DEFAULT_ROWS));
         move |mut config| {
             config.current_directory_shell_integration = awareness;
+            config.command_integration_enabled = command_integration;
             config.unicode_width_policy = width;
             Ok(Arc::new(Mutex::new(
                 TerminalSession::local_with_previous_pty(
@@ -1279,6 +1271,7 @@ impl TerminalPane {
     ) -> Result<SharedTerminalSession> {
         config.current_directory_shell_integration =
             preferences.current_directory_awareness_enabled;
+        config.command_integration_enabled = preferences.command_integration_enabled();
         config.unicode_width_policy = preferences.unicode_width_policy;
         Ok(Arc::new(Mutex::new(
             TerminalSession::local_with_previous_pty(
@@ -5329,7 +5322,7 @@ impl TerminalPane {
 
         // Command mark selection overlays belong to the normal scrollback UI.
         // TUI applications own the active screen and mouse surface instead.
-        self.selected_command_mark_id = None;
+        self.set_selected_command_mark(None);
         self.hovered_command_mark_id = None;
         true
     }
@@ -5598,6 +5591,8 @@ impl TerminalPane {
         if id == self.mux_focus {
             return;
         }
+        self.mark_window.pending_copy = None;
+        self.mark_window.copy_feedback = None;
         let mut previous = PaneShell::default();
         self.swap_shell(&mut previous);
         self.mux_shells.insert(self.mux_focus, previous);
@@ -6072,27 +6067,18 @@ impl TerminalPane {
                         self.last_shell_prompt_start_line = None;
                     }
                 }
-                if let Some(prompt) = &mut self.ai_command_prompt {
-                    match event.kind {
-                        oxideterm_terminal::ShellIntegrationEventKind::OutputStart => {
-                            prompt.shell_prompt_returned = false;
-                        }
-                        oxideterm_terminal::ShellIntegrationEventKind::PromptStart
-                        | oxideterm_terminal::ShellIntegrationEventKind::CommandStart => {
-                            if self
-                                .command_fact_ledger
-                                .ai_command_status(&prompt.command_id)
-                                == Some(crate::TerminalCommandFactStatus::Open)
-                                && (event.line > prompt.start_line
-                                    || (event.line < prompt.prompt_start_line
-                                        && self.terminal_output_generation
-                                            != prompt.start_output_generation))
-                            {
-                                prompt.shell_prompt_returned = true;
-                            }
-                        }
-                        oxideterm_terminal::ShellIntegrationEventKind::CommandEnd => {}
-                    }
+                if let Some(prompt) = &mut self.ai_command_prompt
+                    && self
+                        .command_fact_ledger
+                        .ai_command_status(&prompt.command_id)
+                        == Some(crate::TerminalCommandFactStatus::Open)
+                {
+                    prompt.observe_boundary(
+                        &event,
+                        self.last_shell_prompt_start_line,
+                        self.terminal_output_generation,
+                        self.command_reflow_pending,
+                    );
                 }
                 self.shell_integration_status = ShellIntegrationStatus {
                     detected: true,
@@ -6220,9 +6206,28 @@ impl TerminalPane {
                         self.advance_command_origin(lines);
                         return TerminalEventEffect::notify();
                     }
-                    TerminalCommandMarkEvent::Reflowed { cols, rows, marks } => {
-                        self.autosuggest_input_start = None;
-                        self.last_shell_prompt_start_line = None;
+                    TerminalCommandMarkEvent::Reflowed {
+                        cols,
+                        rows,
+                        prompt_start,
+                        input_start,
+                        marks,
+                    } => {
+                        self.autosuggest_input_start = input_start;
+                        self.last_shell_prompt_start_line = prompt_start.map(|point| point.line);
+                        if let Some(prompt) = &mut self.ai_command_prompt {
+                            prompt.observation = PromptObservation::Unknown;
+                            if let Some(input) = input_start {
+                                prompt.start_line = input.line;
+                            } else if let (Some(old), Some(new)) =
+                                (prompt.prompt_start_line, self.last_shell_prompt_start_line)
+                            {
+                                // A-only producers have no separate input anchor.
+                                prompt.start_line =
+                                    new.saturating_add(prompt.start_line.saturating_sub(old));
+                            }
+                            prompt.prompt_start_line = self.last_shell_prompt_start_line;
+                        }
                         self.apply_reflowed_command_marks(cols, rows, marks);
                     }
                 }
@@ -6232,7 +6237,7 @@ impl TerminalPane {
                         .iter()
                         .any(|mark| mark.command_id == *selected_id)
                 {
-                    self.selected_command_mark_id = None;
+                    self.set_selected_command_mark(None);
                 }
                 if let Some(hovered_id) = &self.hovered_command_mark_id
                     && !self
@@ -7173,7 +7178,10 @@ impl TerminalPane {
             self.last_pixel_area = measured.area();
             if grid_changed {
                 self.autosuggest_input_start = None;
-                self.last_shell_prompt_start_line = None;
+                // The parser publishes the rebased prompt and input together.
+                if let Some(prompt) = &mut self.ai_command_prompt {
+                    prompt.observation = PromptObservation::Unknown;
+                }
                 // Keep collapse identities while the parser publishes rebased boundaries.
                 self.command_reflow_pending = true;
             }
@@ -9351,9 +9359,21 @@ mod tests {
                 pane.ai_command_input_pending(),
                 "quiet progress output must not free input"
             );
+            // The command echo is now outside the four-row viewport. A draft
+            // belongs to the prompt, not to the open mark's selectable range.
             pane.terminal
                 .lock()
-                .feed_recording_output(b"\r\ninner@host:~$");
+                .feed_recording_output(b"\r\none\r\ntwo\r\nthree\r\ninner@host:~$ draft");
+            pane.tick(cx);
+            let snapshot = pane.terminal.lock().snapshot();
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            let mark = pane.mark_by_id(&id).unwrap();
+            let cursor = pane.absolute_cursor_line();
+            assert!(mark.command_line < pane.snapshot.scrollback_lines);
+            assert_eq!(pane.selectable_command_mark_end_line(mark), cursor - 1);
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\x1b[2Kinner@host:~$");
             pane.tick(cx);
             // Recording injection bypasses the live PTY drain's activity clock.
             pane.last_terminal_activity = Instant::now();
@@ -9461,7 +9481,9 @@ mod tests {
             pane.tick(cx);
             let second = pane.send_ai_command_line("echo right", cx).unwrap().unwrap();
             let right_padded = format!(
-                "echo right{:>width$}\r\n\x1b]133;C\x07right\r\n\x1b]133;D;0\x07",
+                // Erasing a transient redraw below the command changes the
+                // clear stamp, but preserves the entire command prefix.
+                "echo right{:>width$}\r\ntemp\r\x1b[J\x1b]133;C\x07right\r\n\x1b]133;D;0\x07",
                 "[14:05:04]",
                 width = 80 - "dev@box ~> echo right".len()
             );
@@ -9512,6 +9534,8 @@ mod tests {
                 TerminalEvent::CommandMark(TerminalCommandMarkEvent::Reflowed {
                     cols: 80,
                     rows: 6,
+                    prompt_start: None,
+                    input_start: None,
                     marks: reflow_marks,
                 }),
                 cx,
@@ -9572,6 +9596,23 @@ mod tests {
                 .unwrap();
             assert_eq!(rejected_args_record.exit_code, None);
 
+            // A real draft can also be flush with the last column. Neither
+            // a padded command nor an explicit differing OSC command is ours.
+            for boundary in ["\x1b]133;C\x07", "\x1b]133;C;cmdline_url=false%20%20%5B14%3A05%3A06%5D\x07"] {
+                pane.terminal.lock().feed_recording_output(
+                    b"\x1b]133;A\x07dev@box ~> \x1b]133;B\x07",
+                );
+                pane.tick(cx);
+                let id = pane.send_ai_command_line("false", cx).unwrap().unwrap();
+                let suffix = if boundary.contains("cmdline_url") { "[14:05:06]" } else { "|| echo other" };
+                let wire = format!("false{suffix:>width$}\r\n{boundary}\x1b]133;D;0\x07",
+                    width = 80 - "dev@box ~> false".len());
+                pane.terminal.lock().feed_recording_output(wire.as_bytes());
+                pane.tick(cx);
+                let record = pane.ai_command_records().into_iter().find(|r| r.command_id == id).unwrap();
+                assert_eq!((record.command.as_str(), record.exit_code), ("false", None));
+            }
+
             pane.terminal
                 .lock()
                 .feed_recording_output(b"\x1b]133;A\x07(14:05:06) dev@box ~> ");
@@ -9628,18 +9669,30 @@ mod tests {
                 (fourth_record.status, fourth_record.exit_code),
                 (crate::TerminalCommandFactStatus::Open, None)
             );
+            // The old A marker cannot authorize a write over a later draft.
+            pane.terminal.lock().feed_recording_output(b"draft");
+            pane.tick(cx);
+            pane.last_terminal_activity = Instant::now() - Duration::from_secs(1);
+            assert_eq!(pane.ai_pending_command_id(), Some(fourth.as_str()));
 
             // Scenario D: A 2-line prompt whose OSC 133;A sits on row N-1 repainting as a
-            // transient prompt without OSC 133;C must NOT prematurely set shell_prompt_returned.
+            // transient prompt without OSC 133;C must not free input, even after a resize.
             pane.terminal.lock().feed_recording_output(
                 b"\r\n\x1b]133;A\x07[14:05:10] dev@box ~/repo\r\ncustom-fish :: ",
             );
             pane.tick(cx);
+            pane.terminal.lock().resize_with_cell_size(96, 6, 8, 16).unwrap();
+            pane.tick(cx);
             let fifth = pane.send_ai_command_line("sleep 10", cx).unwrap().unwrap();
+            pane.terminal.lock().resize_with_cell_size(90, 6, 8, 16).unwrap();
+            pane.tick(cx);
+            assert_eq!(pane.ai_command_status(&fifth), Some(crate::TerminalCommandFactStatus::Open));
             // Repaint jumps up to row N-1 (the prompt's own start line) and emits OSC 133;A.
             pane.terminal.lock().feed_recording_output(
-                b"\x1b[A\r\x1b[K\x1b]133;A\x07[14:05:11] custom-fish :: sleep 10\x1b[B\r\x1b[K",
+                b"\x1b[A\r\x1b[K\x1b]133;A\x07[14:05:11] dev@box ~/repo\x1b[B\r\x1b[Kcustom-fish :: ",
             );
+            // Playback does not increment the live drain counter.
+            pane.terminal_output_generation += 1;
             pane.tick(cx);
             pane.last_terminal_activity = Instant::now() - Duration::from_secs(1);
             assert!(
@@ -9656,6 +9709,16 @@ mod tests {
             pane.last_terminal_activity = Instant::now() - Duration::from_secs(1);
             assert!(pane.ai_command_prompt_returned(&fifth));
             assert_eq!(pane.ai_pending_command_id(), None);
+
+            let clear = pane.send_ai_command_line("clear", cx).unwrap().unwrap();
+            pane.terminal.lock().feed_recording_output(
+                b"\x1b[H\x1b[J\x1b]133;A\x07[14:05:13] dev@box ~/repo\r\ncustom-fish :: ",
+            );
+            pane.terminal_output_generation += 1;
+            pane.tick(cx);
+            pane.last_terminal_activity = Instant::now() - Duration::from_secs(1);
+            assert!(pane.ai_command_prompt_returned(&clear));
+            assert_eq!(pane.ai_command_status(&clear), Some(crate::TerminalCommandFactStatus::Open));
         });
     }
 

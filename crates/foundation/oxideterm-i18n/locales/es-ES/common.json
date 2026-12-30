@@ -1806,7 +1806,8 @@
       "empty": "No hay tablas que mostrar",
       "tables_count": "Tablas: {{count}}",
       "relations_count": "Relaciones: {{count}}",
-      "double_click_hint": "Haz doble clic en una tabla para abrirla"
+      "double_click_hint": "Haz doble clic en una tabla para abrirla",
+      "auto_layout": "Organizar"
     },
     "search": {
       "title": "Búsqueda global",
@@ -2155,7 +2156,10 @@
       "engine": "Motor y PRAGMA",
       "no_tables": "Esta base de datos aún no tiene tablas.",
       "integrity_check": "Comprobar integridad",
+      "journal_mode": "Modo de registro",
       "foreign_keys": "Claves foráneas",
+      "page_size": "Tamaño de página",
+      "page_count": "Páginas",
       "encoding": "Codificación",
       "busy_timeout": "Tiempo de espera",
       "schema_version": "Versión del esquema"

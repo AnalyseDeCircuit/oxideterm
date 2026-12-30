@@ -1787,7 +1787,8 @@
       "empty": "Tidak ada tabel untuk ditampilkan",
       "tables_count": "{{count}} tabel",
       "relations_count": "{{count}} relasi",
-      "double_click_hint": "Klik dua kali untuk membuka tabel"
+      "double_click_hint": "Klik dua kali untuk membuka tabel",
+      "auto_layout": "Tata otomatis"
     },
     "search": {
       "title": "Pencarian global",
@@ -2136,7 +2137,10 @@
       "engine": "Mesin & PRAGMA",
       "no_tables": "Basis data ini belum memiliki tabel.",
       "integrity_check": "Pemeriksaan Integritas",
+      "journal_mode": "Mode jurnal",
       "foreign_keys": "Kunci asing",
+      "page_size": "Ukuran halaman",
+      "page_count": "Jumlah halaman",
       "encoding": "Pengodean",
       "busy_timeout": "Batas tunggu",
       "schema_version": "Versi skema"

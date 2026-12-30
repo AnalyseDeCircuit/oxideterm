@@ -1787,7 +1787,8 @@
       "empty": "표시할 테이블이 없습니다",
       "tables_count": "테이블 {{count}}개",
       "relations_count": "관계 {{count}}개",
-      "double_click_hint": "테이블을 두 번 클릭하면 열립니다"
+      "double_click_hint": "테이블을 두 번 클릭하면 열립니다",
+      "auto_layout": "자동 정렬"
     },
     "search": {
       "title": "전체 검색",
@@ -2136,7 +2137,10 @@
       "engine": "엔진 및 PRAGMA",
       "no_tables": "이 데이터베이스에는 아직 테이블이 없습니다.",
       "integrity_check": "무결성 검사",
+      "journal_mode": "저널 모드",
       "foreign_keys": "외래 키",
+      "page_size": "페이지 크기",
+      "page_count": "페이지 수",
       "encoding": "인코딩",
       "busy_timeout": "대기 시간 제한",
       "schema_version": "스키마 버전"

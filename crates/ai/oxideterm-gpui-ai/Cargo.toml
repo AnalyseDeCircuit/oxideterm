@@ -49,6 +49,7 @@ oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+which = "8"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }

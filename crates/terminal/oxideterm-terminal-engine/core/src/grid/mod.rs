@@ -2,6 +2,7 @@
 //! A specialized 2D grid implementation optimized for use in a terminal.
 
 use std::cmp::{max, min};
+use std::collections::VecDeque;
 use std::ops::{Bound, Deref, Index, IndexMut, Range, RangeBounds};
 
 #[cfg(feature = "serde")]
@@ -153,6 +154,9 @@ pub struct Grid<T: GridCell> {
     // Appending screen rows preserves the historical prefix; direct edits do not.
     history_edits: u64,
     history_cleared: u64,
+    // Each exclusive prefix survived every ED 0 since the associated clear stamp.
+    // Positions include evicted rows, so scrolling does not require rebasing.
+    preserved_prefixes: VecDeque<((usize, usize), u64)>,
 }
 
 #[cfg(feature = "serde")]
@@ -184,6 +188,7 @@ impl<'de, T: GridCell + Default + Deserialize<'de>> Deserialize<'de> for Grid<T>
             history_revision: 0,
             history_edits: 0,
             history_cleared: 0,
+            preserved_prefixes: VecDeque::new(),
         })
     }
 }
@@ -199,6 +204,7 @@ impl<T: GridCell + Default> Grid<T> {
             history_revision: 0,
             history_edits: 0,
             history_cleared: 0,
+            preserved_prefixes: VecDeque::new(),
             display_offset: 0,
             saved_cursor: Cursor::default(),
             cursor: Cursor::default(),
@@ -270,7 +276,7 @@ impl<T: GridCell + Default> Grid<T> {
         self.history_revision = self.history_revision.wrapping_add(1);
         if positions != 0 {
             // Downward rotation discards the region's bottom rows instead of retaining them.
-            self.history_cleared = self.history_cleared.wrapping_add(1);
+            self.invalidate_history_prefixes();
         }
         // When rotating the entire region, just reset everything.
         if region.end - region.start <= positions {
@@ -368,7 +374,7 @@ impl<T: GridCell + Default> Grid<T> {
     where T: ResetDiscriminant<D>, D: PartialEq {
         if positions != 0 && region.start != 0 {
             // A partial region cannot move its discarded top rows into scrollback.
-            self.history_cleared = self.history_cleared.wrapping_add(1);
+            self.invalidate_history_prefixes();
         }
         // When rotating the entire region with fixed lines at the top, just reset everything.
         if region.end - region.start <= positions && region.start != 0 {
@@ -471,7 +477,7 @@ impl<T: GridCell + Default> Grid<T> {
         positions
     }
 
-    pub(crate) fn erase_rows<D>(&mut self, lines: Range<Line>)
+    pub(crate) fn erase_rows<D>(&mut self, lines: Range<Line>) -> bool
     where
         T: ResetDiscriminant<D>,
         D: PartialEq,
@@ -483,6 +489,7 @@ impl<T: GridCell + Default> Grid<T> {
         if changed {
             self.history_revision = self.history_revision.wrapping_add(1);
         }
+        changed
     }
 
     /// Completely reset the grid state.
@@ -507,6 +514,36 @@ impl<T: GridCell + Default> Grid<T> {
 }
 
 impl Grid<crate::screen::cell::Cell> {
+    pub(crate) fn erase_below(&mut self, line: Line, start: usize) {
+        // Zsh writes padding spaces and erases the blank tail before each prompt.
+        // Only discarded content should invalidate previously captured command ranges.
+        let row = &self.raw[line];
+        let first = row
+            .iter()
+            .take(row.occupied_len())
+            .skip(start)
+            .position(|cell| !cell.is_empty());
+        self.erase_cells(line, start..self.columns);
+        let erased_rows = self.erase_rows((line + 1)..Line(self.lines as i32));
+        let absolute = self.scrolled_out_lines + self.history_size() + line.0 as usize;
+        let prefix = match first {
+            Some(offset) => (absolute, start + offset),
+            None if erased_rows => (absolute + 1, 0),
+            None => return,
+        };
+
+        // A shorter surviving prefix subsumes all longer ones from earlier clears.
+        let mut since = self.history_cleared;
+        while self.preserved_prefixes.back().is_some_and(|&(end, _)| end >= prefix) {
+            since = self.preserved_prefixes.pop_back().unwrap().1;
+        }
+        while self.preserved_prefixes.front().is_some_and(|&((row, _), _)| row < self.scrolled_out_lines) {
+            self.preserved_prefixes.pop_front();
+        }
+        self.preserved_prefixes.push_back((prefix, since));
+        self.history_cleared = self.history_cleared.wrapping_add(1);
+    }
+
     /// Avoid invalidating history captures for an erase on an already blank tail.
     pub(crate) fn erase_cells(&mut self, line: Line, columns: Range<usize>) {
         debug_assert!(line.0 >= 0);
@@ -573,6 +610,21 @@ impl<T: GridCell> Grid<T> {
         self.history_cleared
     }
 
+    fn invalidate_history_prefixes(&mut self) {
+        self.preserved_prefixes.clear();
+        self.history_cleared = self.history_cleared.wrapping_add(1);
+    }
+
+    /// Whether an exclusive end in retained grid coordinates precedes every erase since capture.
+    pub fn history_prefix_preserved(&self, since: u64, line: usize, column: usize) -> bool {
+        if since == self.history_cleared {
+            return true;
+        }
+        let end = (self.scrolled_out_lines + line, column);
+        let index = self.preserved_prefixes.partition_point(|&(prefix, _)| prefix < end);
+        self.preserved_prefixes.get(index).is_some_and(|&(_, oldest)| since >= oldest)
+    }
+
     pub fn scrolled_out_lines(&self) -> usize {
         self.scrolled_out_lines
     }
@@ -583,7 +635,7 @@ impl<T: GridCell> Grid<T> {
         T: ResetDiscriminant<D> + GridCell + Default,
         D: PartialEq,
     {
-        self.history_cleared = self.history_cleared.wrapping_add(1);
+        self.invalidate_history_prefixes();
         let start = match bounds.start_bound() {
             Bound::Included(line) => *line,
             Bound::Excluded(line) => *line + 1,
@@ -605,7 +657,7 @@ impl<T: GridCell> Grid<T> {
     #[inline]
     pub fn clear_history(&mut self) {
         self.history_revision = self.history_revision.wrapping_add(1);
-        self.history_cleared = self.history_cleared.wrapping_add(1);
+        self.invalidate_history_prefixes();
         // Explicitly purge all lines from history.
         self.archive = None;
         self.drafts = None;

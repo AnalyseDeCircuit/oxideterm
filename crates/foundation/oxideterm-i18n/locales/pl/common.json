@@ -1825,7 +1825,8 @@
       "empty": "Brak tabel do wyświetlenia",
       "tables_count": "Liczba tabel: {{count}}",
       "relations_count": "Liczba relacji: {{count}}",
-      "double_click_hint": "Kliknij tabelę dwukrotnie, aby ją otworzyć"
+      "double_click_hint": "Kliknij tabelę dwukrotnie, aby ją otworzyć",
+      "auto_layout": "Auto układ"
     },
     "search": {
       "title": "Wyszukiwanie globalne",
@@ -2174,7 +2175,10 @@
       "engine": "Silnik i PRAGMA",
       "no_tables": "Ta baza danych nie ma jeszcze żadnych tabel.",
       "integrity_check": "Sprawdź integralność",
+      "journal_mode": "Tryb dziennika",
       "foreign_keys": "Klucze obce",
+      "page_size": "Rozmiar strony",
+      "page_count": "Liczba stron",
       "encoding": "Kodowanie",
       "busy_timeout": "Limit oczekiwania",
       "schema_version": "Wersja schematu"

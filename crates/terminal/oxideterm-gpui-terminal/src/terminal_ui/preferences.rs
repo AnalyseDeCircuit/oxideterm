@@ -422,6 +422,9 @@ impl TerminalUiPreferences {
                 copy_all: i18n.t("settings_view.keybindings.actions.terminal.copyAll"),
                 copy_all_shortcut,
                 copy_title: i18n.t("terminal.command_selection.copy_title"),
+                copied: i18n.t("terminal.command_selection.copied"),
+                no_output: i18n.t("terminal.command_selection.no_output"),
+                copy_failed: i18n.t("terminal.command_selection.copy_failed"),
                 copy_command: i18n.t("terminal.command_selection.copy_command"),
                 copy_command_and_output: i18n
                     .t("terminal.command_selection.copy_command_and_output"),

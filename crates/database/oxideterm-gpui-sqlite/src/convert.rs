@@ -318,7 +318,7 @@ pub fn result_set_to_snapshot(
                     .filter(|t| !t.is_empty())
                     .map(|t| t.to_string().into()),
                 width,
-                min_width: 72.0,
+                min_width: 56.0,
                 max_width: 560.0,
                 align,
                 sortable,
@@ -520,6 +520,6 @@ fn estimate_column_width(
         })
         .max()
         .unwrap_or(0);
-    let chars = header_chars.max(sample_chars).clamp(8, 38);
-    (chars as f32 * 8.2 + 28.0 + extra_header_px).clamp(90.0, 320.0)
+    let chars = header_chars.max(sample_chars).clamp(5, 34);
+    (chars as f32 * 7.2 + 18.0 + extra_header_px).clamp(64.0, 260.0)
 }

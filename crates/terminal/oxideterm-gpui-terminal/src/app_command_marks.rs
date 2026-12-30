@@ -5,7 +5,10 @@ struct CommandMarkWindow {
     origin: usize,
     index: std::cell::OnceCell<Vec<(usize, usize)>>,
     rendered: Option<(Range<usize>, usize, usize)>,
+    // Only the open provisional mark needs evidence outside the viewport.
+    provisional_prompt: Option<(String, Zeroizing<String>)>,
     pending_copy: Option<(String, render::CommandBlockCopy)>,
+    copy_feedback: Option<(render::CommandCopyFeedback, gpui::Task<()>)>,
 }
 
 impl TerminalPane {
@@ -78,7 +81,15 @@ impl TerminalPane {
             .last_shell_prompt_start_line
             .and_then(|line| line.checked_sub(lines));
         if let Some(prompt) = &mut self.ai_command_prompt {
-            prompt.prompt_start_line = prompt.prompt_start_line.saturating_sub(lines);
+            prompt.prompt_start_line = prompt
+                .prompt_start_line
+                .and_then(|line| line.checked_sub(lines));
+            if let PromptObservation::Returned { line, column } = prompt.observation {
+                prompt.observation = match line.checked_sub(lines) {
+                    Some(line) => PromptObservation::Returned { line, column },
+                    None => PromptObservation::Unknown,
+                };
+            }
             prompt.start_line = prompt.start_line.saturating_sub(lines);
         }
         self.command_fact_ledger.trim_history(lines);
@@ -92,7 +103,7 @@ impl TerminalPane {
             .as_deref()
             .is_some_and(|id| self.mark_by_id(id).is_none())
         {
-            self.selected_command_mark_id = None;
+            self.set_selected_command_mark(None);
         }
         if self
             .hovered_command_mark_id
@@ -326,14 +337,12 @@ impl TerminalPane {
                 return None;
             }
             (
-                terminal.try_command_boundary(source == TerminalCommandMarkDetectionSource::Ai),
+                terminal.try_command_boundary(true),
                 terminal.audit_context(),
             )
         };
         let (grid, start_line, command_line, prompt) = match boundary {
-            Some((grid, start, line, prompt)) => {
-                (Some(grid), start, line, prompt.and_then(checked_ai_prompt))
-            }
+            Some((grid, start, line, prompt)) => (Some(grid), start, line, prompt),
             None => {
                 // A busy producer must not delay dispatch. This provisional
                 // position is display-only until the shell supplies an anchor.
@@ -373,19 +382,36 @@ impl TerminalPane {
             finished_at: None,
         };
         let command_id = mark.command_id.clone();
-        let prompt_start_line = self
-            .last_shell_prompt_start_line
-            .filter(|&line| line <= command_line)
-            .map_or(start_line, |line| start_line.min(line));
+        // User submissions can already be echoed; injected commands may still
+        // be at the bare prompt. Never retain the command row or a pending draft.
+        self.mark_window.provisional_prompt = prompt.as_deref().and_then(|row| {
+            let prefix = mark.echo_prompt_prefix(row).or_else(|| {
+                (source != TerminalCommandMarkDetectionSource::UserInputObserved
+                    && is_prompt_candidate(row.trim_end()))
+                .then_some(row.as_str())
+            })?;
+            (!prefix.trim().is_empty() && prefix.len() <= MAX_PROMPT_BYTES)
+                .then(|| (command_id.clone(), Zeroizing::new(prefix.to_owned())))
+        });
         // Retain only the current AI command's prompt, independently of the exit ledger.
         self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
+            let prompt_start_line = self
+                .last_shell_prompt_start_line
+                .filter(|&line| !self.command_reflow_pending && line <= command_line);
+            let prompt =
+                prompt.and_then(|text| captured_ai_prompt(text, prompt_start_line.is_some()));
+            let target_path = prompt.as_deref().and_then(|text| {
+                let path = path_prompt(text)?.0;
+                cd_prompt_target(command, path)
+            });
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
                 prompt_start_line,
                 start_line: command_line,
                 start_output_generation: self.terminal_output_generation,
                 prompt,
-                shell_prompt_returned: false,
+                target_path,
+                observation: PromptObservation::Unknown,
             })
         } else {
             None
@@ -441,11 +467,16 @@ impl TerminalPane {
         if let Some(end_line) = mark.end_line {
             return end_line.saturating_sub(self.mark_window.origin).max(start);
         }
-        let cursor = self.absolute_cursor_line();
         if mark.output_start.is_some() {
-            return cursor.max(start);
+            return self.absolute_cursor_line().max(start);
         }
-        self.prompt_block_start_line(cursor)
+        let prefix = self
+            .mark_window
+            .provisional_prompt
+            .as_ref()
+            .filter(|(id, _)| id == &mark.command_id)
+            .map(|(_, prefix)| prefix.as_str());
+        mark.provisional_snapshot_end(&self.snapshot, self.mark_window.origin, prefix)
             .saturating_sub(1)
             .max(start)
     }
@@ -551,17 +582,26 @@ impl TerminalPane {
         }
     }
 
+    fn set_selected_command_mark(&mut self, selected: Option<String>) -> bool {
+        if self.selected_command_mark_id == selected {
+            return false;
+        }
+        // The retry and its feedback timer belong to this selection only.
+        self.mark_window.pending_copy = None;
+        self.mark_window.copy_feedback = None;
+        self.selected_command_mark_id = selected;
+        true
+    }
+
     pub(crate) fn select_command_mark_by_id(
         &mut self,
         command_mark_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let selected = command_mark_id.filter(|id| self.mark_by_id(id).is_some());
-        if self.selected_command_mark_id == selected {
-            return;
+        if self.set_selected_command_mark(selected) {
+            cx.notify();
         }
-        self.selected_command_mark_id = selected;
-        cx.notify();
     }
 
     pub(crate) fn jump_to_command_mark_from_context_menu(
@@ -584,7 +624,7 @@ impl TerminalPane {
         let Some(target_line) = self.command_mark_start_line(&target_id) else {
             return;
         };
-        self.selected_command_mark_id = Some(target_id);
+        self.set_selected_command_mark(Some(target_id));
         self.scroll_to_absolute_line(target_line, cx);
     }
 
@@ -727,27 +767,31 @@ impl TerminalPane {
             || mark.confidence != TerminalCommandMarkConfidence::High
             || mark.start_line.abs_diff(candidate.start_line) > COMMAND_MARK_DEDUP_LINE_DISTANCE
             || mark.started_at.abs_diff(candidate.started_at) > COMMAND_MARK_DEDUP_WINDOW_MS
-            || candidate
-                .grid
-                .as_ref()
-                .zip(mark.grid.as_ref())
-                .is_some_and(|(a, b)| a != b)
         {
             return None;
         }
         let submitted = candidate.command.as_deref()?.trim();
+        if submitted.is_empty() {
+            return None;
+        }
+        if let (Some(before), Some(after)) = (&candidate.grid, &mark.grid)
+            && before != after
+            && !self
+                .terminal
+                .try_lock()?
+                .submission_grid_covers(before, mark)
+        {
+            return None;
+        }
         if let Some(command) = mark.command.as_deref() {
             let extracted = command.trim();
-            if !submitted.is_empty() && submitted == extracted {
+            if submitted == extracted {
                 return Some((index, candidate.detection_source));
             }
             // Right prompts (e.g. fish_right_prompt / RPROMPT) sit on the same row
             // between OSC 133 B and C, appending >= 2 spaces and the right prompt.
-            let has_right_prompt_padding = !submitted.is_empty()
-                && extracted
-                    .strip_prefix(submitted)
-                    .is_some_and(|rest| rest.starts_with("  ") && !rest.contains('\n'));
-            if !has_right_prompt_padding {
+            let rest = extracted.strip_prefix(submitted)?;
+            if !rest.starts_with("  ") || !right_prompt_clock(rest.trim_start_matches(' ')) {
                 return None;
             }
         }
@@ -764,8 +808,8 @@ impl TerminalPane {
         let expected = prompt.prompt.as_deref()?;
         let echoed = self
             .terminal
-            .lock()
-            .try_command_echo_prompt(mark, submitted)?;
+            .try_lock()?
+            .try_command_echo_with_right_prompt(mark, submitted, right_prompt_clock)?;
         (expected.as_str() == echoed.as_str() || same_prompt_except_clock(expected, &echoed))
             .then_some((index, candidate.detection_source))
     }
@@ -784,7 +828,7 @@ impl TerminalPane {
                     .retain(|_, id| id != &removed.command_id);
             }
             if self.selected_command_mark_id.as_ref() == Some(&removed.command_id) {
-                self.selected_command_mark_id = None;
+                self.set_selected_command_mark(None);
             }
             if self.hovered_command_mark_id.as_ref() == Some(&removed.command_id) {
                 self.hovered_command_mark_id = None;
@@ -837,8 +881,21 @@ impl TerminalPane {
         let retained: HashSet<&str> = marks.iter().map(|mark| mark.command_id.as_str()).collect();
         self.command_mark_id_aliases
             .retain(|_, id| retained.contains(id.as_str()));
+        let mut pending = None;
         for old in &mut self.command_marks {
             if !old.is_closed && !retained.contains(old.command_id.as_str()) {
+                if self
+                    .ai_command_prompt
+                    .as_ref()
+                    .is_some_and(|p| p.command_id == old.command_id)
+                {
+                    // Losing the visual range is not evidence that the process exited.
+                    // Keep the fact open until a real boundary or reset retires it.
+                    old.stale = true;
+                    old.grid = None;
+                    pending = Some(old.clone());
+                    continue;
+                }
                 old.is_closed = true;
                 old.stale = true;
                 old.closed_by = Some(TerminalCommandMarkClosedBy::TerminalReset);
@@ -853,9 +910,10 @@ impl TerminalPane {
                 .iter()
                 .find(|mark| mark.command_id == prompt.command_id)
         {
-            prompt.prompt_start_line = mark.start_line;
+            prompt.prompt_start_line = Some(mark.start_line);
             prompt.start_line = mark.command_line;
         }
+        marks.extend(pending);
         self.command_marks = marks;
         self.command_reflow_pending =
             self.last_pty_resize
@@ -1241,6 +1299,11 @@ pub(super) fn cwd_after_simple_cd_command(
     command: &str,
     current_cwd: Option<&str>,
 ) -> Option<String> {
+    let target = simple_cd_target(command)?;
+    resolve_cd_target(current_cwd, &target.value, !target.quoted)
+}
+
+fn simple_cd_target(command: &str) -> Option<SimpleCdWord> {
     let words = split_simple_cd_words(command.trim())?;
     let [program, args @ ..] = words.as_slice() else {
         return None;
@@ -1254,7 +1317,7 @@ pub(super) fn cwd_after_simple_cd_command(
         [flag, target] if flag.value == "--" && !flag.quoted => target.clone(),
         _ => return None,
     };
-    resolve_cd_target(current_cwd, &target.value, !target.quoted)
+    Some(target)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1568,11 +1631,20 @@ mod input_tracker_tests {
 // A returned prompt is evidence that input is available, not an exit status.
 struct AiCommandPrompt {
     command_id: String,
-    prompt_start_line: usize,
+    prompt_start_line: Option<usize>,
     start_line: usize,
     start_output_generation: u64,
     prompt: Option<zeroize::Zeroizing<String>>,
-    shell_prompt_returned: bool,
+    target_path: Option<Zeroizing<String>>,
+    observation: PromptObservation,
+}
+
+#[derive(Clone, Copy)]
+enum PromptObservation {
+    Unknown,
+    Repaint,
+    // A identifies the prompt row, B also confirms the exact input column.
+    Returned { line: usize, column: Option<usize> },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1867,29 +1939,26 @@ fn split_prompt_clock(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn normalize_prompt_clocks(text: &str) -> (String, bool) {
-    let mut normalized = String::with_capacity(text.len());
-    let mut had_clock = false;
-    let mut at = 0;
-    while at < text.len() {
-        if let Some(end) = parse_prompt_clock_at(text, at) {
-            normalized.push('\x1f');
-            had_clock = true;
-            at = end;
-        } else if let Some(ch) = text[at..].chars().next() {
-            normalized.push(ch);
-            at += ch.len_utf8();
-        } else {
-            break;
+// Compare borrowed spans, keeping every non-clock byte significant. No
+// additional copies of terminal text survive even on a rejected candidate.
+fn same_prompt_except_clock(mut expected: &str, mut current: &str) -> bool {
+    let mut changed = false;
+    while let Some((left, rest)) = split_prompt_clock(expected) {
+        let Some((other, tail)) = split_prompt_clock(current) else {
+            return false;
+        };
+        if left != other {
+            return false;
         }
+        expected = rest;
+        current = tail;
+        changed = true;
     }
-    (normalized, had_clock)
+    changed && expected == current
 }
 
-fn same_prompt_except_clock(expected: &str, current: &str) -> bool {
-    let (expected_norm, expected_clock) = normalize_prompt_clocks(expected);
-    let (current_norm, current_clock) = normalize_prompt_clocks(current);
-    expected_clock && current_clock && expected_norm == current_norm
+fn right_prompt_clock(text: &str) -> bool {
+    !text.is_empty() && parse_prompt_clock_at(text, 0) == Some(text.len())
 }
 
 fn is_valid_prompt_user_host(host: &str) -> bool {
@@ -1998,47 +2067,124 @@ fn ai_prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
             return Some(PromptIdentity::UserHost { host, suffix });
         }
     }
+    // The generic directory detector also accepts arbitrary text following
+    // a colon. Do not treat a draft ending in another sigil as an idle prompt.
+    if body.contains('@') && !body.starts_with('[') {
+        return None;
+    }
+    if body.strip_suffix(suffix)?.contains(suffix) {
+        return None;
+    }
     prompt_identity(prompt)
 }
 
-fn ai_path_prompt_identity(prompt: &str) -> Option<(char, bool)> {
-    let (_, has_clock) = normalize_prompt_clocks(prompt);
+// A path by itself does not identify a shell. Only an observed, simple cd
+// can predict a different displayed path without a protocol boundary.
+fn path_prompt(prompt: &str) -> Option<(&str, char)> {
     let body = strip_leading_prompt_prefixes(prompt);
     let suffix = body.chars().last()?;
     if !matches!(suffix, '>' | '$' | '#' | '%' | '❯' | '➜' | 'λ' | '›' | '»') {
         return None;
     }
     let prefix = body.strip_suffix(suffix)?.trim_end();
-    let (left, right) = split_prompt_clock(prefix).unwrap_or((prefix, ""));
-    let path_and_meta = if left.trim().is_empty() {
-        right.trim()
-    } else if right.trim().is_empty() {
-        left.trim()
-    } else if is_prompt_trailing_meta(right) {
-        left.trim()
-    } else {
+    if !is_shell_prompt_path_and_meta(prefix) {
         return None;
-    };
-    is_shell_prompt_path_and_meta(path_and_meta).then_some((suffix, has_clock))
+    }
+    Some((prefix.split_whitespace().next()?, suffix))
 }
 
-fn ai_prompt_matches(expected: &str, current: &str) -> bool {
-    if expected == current {
-        return true;
+fn cd_prompt_target(command: &str, path: &str) -> Option<Zeroizing<String>> {
+    // Resolve home-relative display paths without turning them into confirmed cwd.
+    if !command.starts_with("cd") {
+        return None;
+    }
+    let target = simple_cd_target(command)?;
+    let value = target.value.as_str();
+    if !target.quoted && (value == "~" || value.starts_with("~/")) {
+        return normalize_posix_display_path(value).map(Zeroizing::new);
+    }
+    if path.starts_with('~') && !value.starts_with(['/', '~']) && !matches!(value, "" | "-" | "--")
+    {
+        let joined = Zeroizing::new(format!("{path}/{value}"));
+        return normalize_posix_display_path(&joined).map(Zeroizing::new);
+    }
+    resolve_cd_target(Some(path), value, !target.quoted).map(Zeroizing::new)
+}
+
+fn ai_prompt_matches(
+    expected: &str,
+    current: &str,
+    target_path: Option<&str>,
+    boundary: bool,
+) -> bool {
+    if ssh_history_secret_prompt(expected) {
+        return false;
+    }
+    if let Some((path, suffix)) = path_prompt(expected) {
+        let Some((actual, ending)) = path_prompt(current) else {
+            return false;
+        };
+        return suffix == ending
+            && (boundary
+                || (path == actual
+                    && (expected == current || same_prompt_except_clock(expected, current)))
+                || (target_path == Some(actual) && path != actual));
     }
     if let Some(identity) = ai_prompt_identity(expected) {
         return Some(identity) == ai_prompt_identity(current);
     }
-    if let Some(path_identity) = ai_path_prompt_identity(expected) {
-        return Some(path_identity) == ai_path_prompt_identity(current);
+    // An arbitrary changing "label >" can just as easily be an interactive
+    // menu. For unstructured prompts require an independent shell boundary.
+    if !boundary && (!is_prompt_candidate(expected) || expected.ends_with('>')) {
+        return false;
     }
-    // A changing clock alone cannot turn a credential/menu prompt into a shell.
-    !ssh_history_secret_prompt(expected)
-        && expected.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
-        && same_prompt_except_clock(expected, current)
+    expected == current || same_prompt_except_clock(expected, current)
 }
 
 impl AiCommandPrompt {
+    fn observe_boundary(
+        &mut self,
+        event: &oxideterm_terminal::ShellIntegrationEvent,
+        prompt_start: Option<usize>,
+        generation: u64,
+        resizing: bool,
+    ) {
+        use oxideterm_terminal::ShellIntegrationEventKind::{CommandStart, PromptStart};
+        self.observation = PromptObservation::Unknown;
+        if !matches!(event.kind, PromptStart | CommandStart) {
+            return;
+        }
+        self.observation = PromptObservation::Repaint;
+        if resizing {
+            return;
+        }
+        let first = prompt_start.unwrap_or(event.line);
+        // A repaint may jump to the first row of a multi-line prompt. A
+        // clear can move above it, but only a known anchor proves that.
+        let new_input = event.kind == CommandStart && event.line > self.start_line;
+        if !new_input
+            && first <= self.start_line
+            && !(self.prompt_start_line.is_some_and(|old| first < old)
+                && generation != self.start_output_generation)
+        {
+            return;
+        }
+        self.observation = if event.kind == CommandStart {
+            PromptObservation::Returned {
+                line: event.line,
+                column: Some(event.col),
+            }
+        } else {
+            let height = self
+                .start_line
+                .saturating_sub(self.prompt_start_line.unwrap_or(self.start_line));
+            PromptObservation::Returned {
+                line: first.saturating_add(height),
+                column: None,
+            }
+        };
+    }
+
     fn returned(
         &self,
         snapshot: &TerminalSnapshot,
@@ -2057,21 +2203,40 @@ impl AiCommandPrompt {
         if line <= self.start_line && output_generation == self.start_output_generation {
             return false;
         }
-        if self.shell_prompt_returned
-            && snapshot.display_offset == 0
-            && !cursor_has_adjacent_text(snapshot)
-        {
-            return true;
-        }
-        let Some(current) = ai_idle_prompt(snapshot) else {
+        self.matches_input(snapshot)
+    }
+
+    fn matches_input(&self, snapshot: &TerminalSnapshot) -> bool {
+        let line = snapshot
+            .scrollback_lines
+            .saturating_add(snapshot.cursor_row);
+        let boundary = match self.observation {
+            PromptObservation::Returned { line: row, column } => {
+                if row != line || column.is_some_and(|col| col != snapshot.cursor_col) {
+                    return false;
+                }
+                true
+            }
+            PromptObservation::Repaint if line <= self.start_line => return false,
+            _ => false,
+        };
+        let Some(current) = idle_input_line(snapshot) else {
             return false;
         };
+        if ssh_history_secret_prompt(&current) {
+            return false;
+        }
         let Some(expected) = self.prompt.as_deref() else {
             // If the starting prompt could not be captured (for example due to an
             // unrecognized preamble), allow recovery only on a structured shell prompt.
-            return ai_prompt_identity(&current).is_some();
+            return is_prompt_candidate(&current) && ai_prompt_identity(&current).is_some();
         };
-        ai_prompt_matches(expected, &current)
+        ai_prompt_matches(
+            expected,
+            &current,
+            self.target_path.as_deref().map(String::as_str),
+            boundary,
+        )
     }
 }
 
@@ -2079,20 +2244,34 @@ fn cursor_has_adjacent_text(snapshot: &TerminalSnapshot) -> bool {
     let Some(row) = snapshot.lines.get(snapshot.cursor_row) else {
         return true;
     };
-    // Reject mid-line editing or inline ghost suggestions adjacent to the cursor,
-    // while allowing right-aligned prompts (RPROMPT / Starship / p10k) separated by spaces.
-    let mut leading_spaces = 0usize;
-    for cell in row.cells.iter().skip(snapshot.cursor_col) {
-        if cell.ch.is_whitespace() || cell.ch == '\0' {
-            leading_spaces += 1;
-        } else {
-            return leading_spaces < 2;
-        }
+    let mut cells = row.cells.iter().enumerate().skip(snapshot.cursor_col);
+    let Some((first, _)) =
+        cells.find(|(_, c)| (c.ch != '\0' && !c.ch.is_whitespace()) || !c.zerowidth().is_empty())
+    else {
+        return false;
+    };
+    if first - snapshot.cursor_col < 2 {
+        return true;
     }
-    false
+    // A gap by itself is not proof of RPROMPT. Never ignore a padded draft.
+    let end = row
+        .cells
+        .iter()
+        .rposition(|c| (c.ch != '\0' && !c.ch.is_whitespace()) || !c.zerowidth().is_empty())
+        .unwrap()
+        + 1;
+    if end < snapshot.cols.saturating_sub(1) || end - first > MAX_PROMPT_BYTES {
+        return true;
+    }
+    let mut right = Zeroizing::new(String::with_capacity(end - first));
+    for cell in &row.cells[first..end] {
+        right.push(if cell.ch == '\0' { ' ' } else { cell.ch });
+        right.push_str(cell.zerowidth());
+    }
+    !right_prompt_clock(&right)
 }
 
-fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<String>> {
+fn idle_input_line(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<String>> {
     if snapshot.display_offset != 0
         || snapshot.cursor_col == 0
         || cursor_has_adjacent_text(snapshot)
@@ -2100,15 +2279,25 @@ fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<Stri
         return None;
     }
     let row = snapshot.lines.get(snapshot.cursor_row)?;
+    if row.wrapped {
+        return None;
+    }
     let mut text = zeroize::Zeroizing::new(String::new());
     for (_, cell) in row
         .text_cells()
         .take_while(|&(col, _)| col < snapshot.cursor_col)
     {
-        text.push(cell.ch);
+        text.push(if cell.ch == '\0' { ' ' } else { cell.ch });
         text.push_str(cell.zerowidth());
+        if text.len() > MAX_PROMPT_BYTES {
+            return None;
+        }
     }
-    checked_ai_prompt(text)
+    captured_ai_prompt(text, true)
+}
+
+fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<Zeroizing<String>> {
+    idle_input_line(snapshot).filter(|text| is_prompt_candidate(text))
 }
 
 fn empty_ssh_directory_prompt(snapshot: &TerminalSnapshot) -> bool {
@@ -2156,18 +2345,23 @@ fn empty_ssh_directory_prompt(snapshot: &TerminalSnapshot) -> bool {
         .is_some_and(|path| path.starts_with(['/', '~']))
 }
 
-fn checked_ai_prompt(mut text: zeroize::Zeroizing<String>) -> Option<zeroize::Zeroizing<String>> {
+const MAX_PROMPT_BYTES: usize = 512;
+
+fn is_prompt_candidate(text: &str) -> bool {
+    // Do not mistake continuation prompts or credential/menu questions for a shell.
+    text != ">"
+        && text.len() <= MAX_PROMPT_BYTES
+        && text.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
+}
+
+fn captured_ai_prompt(mut text: Zeroizing<String>, boundary: bool) -> Option<Zeroizing<String>> {
     let len = text.trim_end().len();
     text.truncate(len);
-    // Do not mistake continuation prompts or credential/menu questions for a shell.
-    if text.is_empty()
-        || text.as_str() == ">"
-        || text.len() > 512
-        || !text.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
-    {
-        return None;
-    }
-    Some(text)
+    (!text.is_empty()
+        && text.len() <= MAX_PROMPT_BYTES
+        && text.as_str() != ">"
+        && (boundary || is_prompt_candidate(&text)))
+    .then_some(text)
 }
 
 impl TerminalPane {
@@ -2182,6 +2376,7 @@ impl TerminalPane {
             return false;
         };
         if self.last_terminal_activity.elapsed() >= AI_PROMPT_QUIET
+            || self.command_reflow_pending
             || self.ai_waiting_for_secret()
             || self.ai_screen_is_alternate_buffer()
         {
@@ -2192,10 +2387,7 @@ impl TerminalPane {
             self.snapshot.rows,
             Some(&self.snapshot),
         );
-        (prompt.shell_prompt_returned
-            && snapshot.display_offset == 0
-            && !cursor_has_adjacent_text(&snapshot))
-            || ai_idle_prompt(&snapshot).is_some()
+        prompt.matches_input(&snapshot)
     }
 
     pub fn ai_command_prompt_returned(&self, command_id: &str) -> bool {
@@ -2209,7 +2401,8 @@ impl TerminalPane {
         if self.last_terminal_activity.elapsed() < AI_PROMPT_QUIET {
             return false;
         }
-        let blocked = self.ai_waiting_for_secret()
+        let blocked = self.command_reflow_pending
+            || self.ai_waiting_for_secret()
             || self.ai_screen_is_alternate_buffer()
             || !self.ai_accepts_input();
         // Rendering may defer its snapshot while the pane is hidden; observe the live emulator.
@@ -2299,11 +2492,12 @@ mod ai_prompt_return_tests {
         let quiet = Duration::from_secs(60);
         let tracker = |text: &str| AiCommandPrompt {
             command_id: "cmd".into(),
-            prompt_start_line: 12,
+            prompt_start_line: Some(12),
             start_line: 12,
             start_output_generation: 1,
             prompt: ai_idle_prompt(&snapshot(text)),
-            shell_prompt_returned: false,
+            target_path: None,
+            observation: PromptObservation::Unknown,
         };
         for (before, after) in [
             ("dev@box[15:45:34] ~ > ", "dev@box[15:45:35] ~ > "),
@@ -2350,11 +2544,12 @@ mod ai_prompt_return_tests {
         let conda_end = snapshot_with_row("(base) gpu@node01:/tmp$ ", 24, 15);
         let tracker = AiCommandPrompt {
             command_id: "cmd-1".into(),
-            prompt_start_line: 10,
+            prompt_start_line: Some(10),
             start_line: 10,
             start_output_generation: 1,
             prompt: ai_idle_prompt(&conda_start),
-            shell_prompt_returned: false,
+            target_path: None,
+            observation: PromptObservation::Unknown,
         };
         assert!(tracker.returned(&conda_end, 2, Duration::from_secs(1), false));
 
@@ -2363,11 +2558,12 @@ mod ai_prompt_return_tests {
         let rhel_end = snapshot_with_row("[root@gpu-01 /var]$ ", 20, 10_000);
         let rhel_tracker = AiCommandPrompt {
             command_id: "cmd-2".into(),
-            prompt_start_line: 10_000,
+            prompt_start_line: Some(10_000),
             start_line: 10_000,
             start_output_generation: 5,
             prompt: ai_idle_prompt(&rhel_start),
-            shell_prompt_returned: false,
+            target_path: None,
+            observation: PromptObservation::Unknown,
         };
         assert!(!rhel_tracker.returned(&rhel_end, 5, Duration::from_secs(1), false));
         assert!(rhel_tracker.returned(&rhel_end, 6, Duration::from_secs(1), false));
@@ -2380,16 +2576,19 @@ mod ai_prompt_return_tests {
         );
         let mid_line = snapshot_with_row("~/project ❯ nvidia-smi", 12, 20);
         assert!(ai_idle_prompt(&mid_line).is_none());
+        let padded_draft = snapshot_with_row("~/project ❯     || echo other", 12, 20);
+        assert!(ai_idle_prompt(&padded_draft).is_none());
 
         // When starting prompt could not be sampled, structured shell prompts still recover,
         // while interactive REPL / question prompts stay blocked.
         let unknown_start = AiCommandPrompt {
             command_id: "cmd-3".into(),
-            prompt_start_line: 10,
+            prompt_start_line: Some(10),
             start_line: 10,
             start_output_generation: 1,
             prompt: None,
-            shell_prompt_returned: false,
+            target_path: None,
+            observation: PromptObservation::Unknown,
         };
         let ps_prompt = snapshot_with_row(r"PS C:\Users\dev> ", 17, 14);
         assert!(unknown_start.returned(&ps_prompt, 2, Duration::from_secs(1), false));
@@ -2420,11 +2619,12 @@ mod ai_prompt_return_tests {
         let quiet = Duration::from_secs(60);
         let tracker = |text: &str| AiCommandPrompt {
             command_id: "cmd".into(),
-            prompt_start_line: 12,
+            prompt_start_line: Some(12),
             start_line: 12,
             start_output_generation: 1,
             prompt: ai_idle_prompt(&snapshot(text)),
-            shell_prompt_returned: false,
+            target_path: None,
+            observation: PromptObservation::Unknown,
         };
 
         for (before, after) in [
@@ -2441,17 +2641,10 @@ mod ai_prompt_return_tests {
                 "dev@box[15:45:35] ~/repo (main) > ",
             ),
             ("14:05:01 ~> ", "14:05:02 ~> "),
-            ("14:05:01 ~> ", "14:05:03 /tmp> "),
-            ("[14:05:01] ~> ", "[14:05:02] /tmp> "),
-            ("[14:05:01] ~> ", "[14:05:03] ~/src (main)> "),
             ("(14:05:01) user@host ~> ", "(14:05:02) user@host /var> "),
             (
                 "[02:05:01 PM] user@host ~> ",
                 "[02:05:02 PM] user@host /tmp> ",
-            ),
-            (
-                "[2026-04-12 14:05:01] fish > ",
-                "[2026-04-12 14:05:02] fish > ",
             ),
             (
                 "[I] [14:05:01] user@host ~> ",
@@ -2461,7 +2654,6 @@ mod ai_prompt_return_tests {
                 "[14:05:01] [user@host ~]> ",
                 "[14:05:02] [user@host /tmp]> ",
             ),
-            ("⏱14:05:01 mybox > ", "⏱14:05:02 mybox > "),
         ] {
             let command = tracker(before);
             let current = snapshot(after);
@@ -2471,6 +2663,51 @@ mod ai_prompt_return_tests {
             );
         }
 
+        // Without a host, only a simple submitted cd predicts a new directory.
+        for (before, submitted, after) in [
+            ("14:05:01 ~> ", "cd /tmp", "14:05:03 /tmp> "),
+            ("[14:05:01] ~> ", "cd -- /tmp", "[14:05:02] /tmp> "),
+            ("[14:05:01] ~> ", "cd src", "[14:05:03] ~/src (main)> "),
+        ] {
+            let mut command = tracker(before);
+            assert!(!command.returned(&snapshot(after), 2, quiet, false));
+            command.target_path = cd_prompt_target(submitted, "~");
+            assert!(
+                command.returned(&snapshot(after), 2, quiet, false),
+                "{after}"
+            );
+            assert!(!command.returned(
+                &snapshot("[14:05:04] /var/log/app.log > "),
+                2,
+                quiet,
+                false
+            ));
+        }
+        // Custom labels and a menu can have identical syntax. An OSC input
+        // boundary must corroborate the custom label, including the cursor.
+        for (before, after) in [
+            (
+                "[2026-04-12 14:05:01] fish > ",
+                "[2026-04-12 14:05:02] fish > ",
+            ),
+            ("⏱14:05:01 mybox > ", "⏱14:05:02 mybox > "),
+        ] {
+            let mut command = tracker(before);
+            let current = snapshot(after);
+            assert!(!command.returned(&current, 2, quiet, false));
+            command.observation = PromptObservation::Returned {
+                line: 12,
+                column: Some(current.cursor_col),
+            };
+            assert!(command.returned(&current, 2, quiet, false));
+            assert!(!command.returned(&snapshot(&format!("{after}draft")), 2, quiet, false));
+        }
+        assert!(!tracker("Select [14:05:01] > ").returned(
+            &snapshot("Select [14:05:02] > "),
+            2,
+            quiet,
+            false
+        ));
         // Timestamped command output lines must never trigger false early completion.
         let fish_repo = tracker("[14:05:01] user@host ~/repo (main)> ");
         for log_or_other in [
@@ -2494,6 +2731,8 @@ mod ai_prompt_return_tests {
         for log_or_other in [
             "[14:05:02] INFO processing > ",
             "[14:05:02] /var/log/app.log error > ",
+            "[14:05:02] /var/log/app.log > ",
+            "[14:05:02] /var/log/app.log [INFO] > ",
             "~/output> ",
             "Select [14:05:02] > ",
             ">>> ",

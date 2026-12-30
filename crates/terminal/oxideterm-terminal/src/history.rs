@@ -313,6 +313,14 @@ mod tests {
                 ["one", "", "two", "three", "five", "six"],
             ),
             (&b"\x1b[6T"[..], ["", "", "", "", "", ""]),
+            (
+                &b"\x1b[5;5H\x1b[J"[..],
+                ["one", "two", "three", "four", "five", ""],
+            ),
+            (
+                &b"\x1b[6;2H\x1b[J"[..],
+                ["one", "two", "three", "four", "five", "s"],
+            ),
         ] {
             let mut term = Term::new(Config::default(), &Size(20, 6), VoidListener);
             let mut parser = TerminalParser::new();

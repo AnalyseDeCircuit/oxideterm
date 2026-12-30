@@ -51,6 +51,13 @@ pub(super) enum CommandBlockCopy {
     CommandAndOutput,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CommandCopyFeedback {
+    Copied,
+    NoOutput,
+    Failed,
+}
+
 // Bound stale frames under continuous output when the parser repeatedly wins the lock.
 const MAX_SNAPSHOT_DEFER_DURATION: std::time::Duration = std::time::Duration::from_millis(32);
 
@@ -523,7 +530,13 @@ impl Render for TerminalPane {
             self.render_snapshot_for_smooth_scroll();
         self.refresh_visible_command_marks(&snapshot);
         if let Some((id, part)) = self.mark_window.pending_copy.take() {
-            self.try_copy_command_block(&id, part, cx);
+            self.copy_command_block(&id, part, true, cx);
+        } else if self.mark_window.copy_feedback.is_some()
+            && self
+                .command_copy_target(self.selected_command_mark_id.as_deref())
+                .is_none()
+        {
+            self.mark_window.copy_feedback = None;
         }
         if let Some(settled) = dilation_settle_row {
             let next = settled.saturating_add(super::THEME_DILATION_SETTLE_ROWS_PER_FRAME);
@@ -5022,6 +5035,27 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         };
         let output_id = mark.command_id.clone();
         let menu_id = mark.command_id.clone();
+        let feedback = self
+            .mark_window
+            .copy_feedback
+            .as_ref()
+            .map(|(status, _)| *status);
+        let (icon, title, feedback_color) = match feedback {
+            Some(CommandCopyFeedback::Copied) => {
+                ("lucide/check.svg", &labels.copied, Some(theme.success))
+            }
+            Some(CommandCopyFeedback::NoOutput) => (
+                "lucide/minus.svg",
+                &labels.no_output,
+                Some(theme.text_muted),
+            ),
+            Some(CommandCopyFeedback::Failed) => (
+                "lucide/alert-circle.svg",
+                &labels.copy_failed,
+                Some(theme.error),
+            ),
+            None => ("lucide/copy.svg", &labels.copy_title, None),
+        };
         let hover = if modern {
             oxideterm_gpui_ui::control_soft_hover_color(tokens)
         } else {
@@ -5032,7 +5066,7 @@ edit:Some(self.render_terminal_context_submenu_trigger(
             .debug_selector(|| "command-copy-output".into())
             .id("command-copy-output")
             .role(gpui::Role::Button)
-            .aria_label(labels.copy_title.clone())
+            .aria_label(title.clone())
             .h_full()
             .px(px(7.0))
             .rounded_l(px(inner_radius))
@@ -5043,13 +5077,13 @@ edit:Some(self.render_terminal_context_submenu_trigger(
             .whitespace_nowrap()
             .text_size(px(11.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme.text))
+            .text_color(rgb(feedback_color.unwrap_or(theme.text)))
             .hover(move |button| button.bg(hover))
             .child(
                 gpui::svg()
-                    .path("lucide/copy.svg")
+                    .path(icon)
                     .size(px(11.5))
-                    .text_color(rgb(theme.text_muted)),
+                    .text_color(rgb(feedback_color.unwrap_or(theme.text_muted))),
             )
             .child(labels.copy.clone())
             .on_mouse_down(
@@ -5057,7 +5091,7 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                 cx.listener(move |this, _, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.copy_command_block(&output_id, CommandBlockCopy::Output, cx);
+                    this.copy_command_block(&output_id, CommandBlockCopy::Output, false, cx);
                 }),
             );
         let options = div()
@@ -5150,7 +5184,7 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                     move |this, _, _, cx| {
                         this.dismiss_terminal_context_menu(cx);
                         if let Some(id) = id.as_deref() {
-                            this.copy_command_block(id, part, cx);
+                            this.copy_command_block(id, part, false, cx);
                         }
                     },
                     cx,
@@ -5239,57 +5273,81 @@ edit:Some(self.render_terminal_context_submenu_trigger(
         })
     }
 
-    fn copy_command_block(&mut self, id: &str, part: CommandBlockCopy, cx: &mut Context<Self>) {
+    fn copy_command_block(
+        &mut self,
+        id: &str,
+        part: CommandBlockCopy,
+        retry: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.mark_window.pending_copy = None;
-        if !self.try_copy_command_block(id, part, cx) {
-            // Resolve the same ID once more after queued trim/close events.
-            self.mark_window.pending_copy = Some((id.to_owned(), part));
+        self.mark_window.copy_feedback = None;
+        let Some(mark) = self.command_copy_target(Some(id)) else {
+            return;
+        };
+        let status = match self.try_copy_command_block(mark, part, cx) {
+            Some(status) => status,
+            None if !retry => {
+                // Resolve the same ID once more after queued trim/close events.
+                self.mark_window.pending_copy = Some((id.to_owned(), part));
+                cx.notify();
+                return;
+            }
+            None => CommandCopyFeedback::Failed,
+        };
+        let timer = cx.spawn(async move |pane, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1500))
+                .await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.mark_window.copy_feedback = None;
+                cx.notify();
+            });
+        });
+        self.mark_window.copy_feedback = Some((status, timer));
+        if !retry {
             cx.notify();
         }
     }
 
     fn try_copy_command_block(
         &self,
-        id: &str,
+        mark: &TerminalCommandMark,
         part: CommandBlockCopy,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Option<CommandCopyFeedback> {
         // Resolve the physical range at click time, including output that
         // arrived or was reflowed while the menu was open.
-        let Some(mark) = self.command_copy_target(Some(id)) else {
-            return true;
-        };
         let command = if part == CommandBlockCopy::Output {
             None
         } else {
             let Some(command) = mark.copyable_command() else {
-                return true;
+                return Some(CommandCopyFeedback::Failed);
             };
             if part == CommandBlockCopy::Command {
                 cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
-                return true;
+                return Some(CommandCopyFeedback::Copied);
             }
             Some(command)
         };
         let mut adjusted;
-        let mark = if self.mark_window.origin == 0 {
-            mark
-        } else {
+        let mark = if self.mark_window.origin != 0 {
             adjusted = mark.clone();
             if !adjusted.trim_history(self.mark_window.origin) {
-                return true;
+                return Some(CommandCopyFeedback::Failed);
             }
             &adjusted
-        };
-        if let Some(text) = self
-            .try_render_session()
-            .and_then(|session| session.try_command_output(mark, command))
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            true
         } else {
-            false
+            mark
+        };
+        let text = self
+            .try_render_session()?
+            .try_command_output(mark, command)?;
+        if text.is_empty() {
+            return Some(CommandCopyFeedback::NoOutput);
         }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        Some(CommandCopyFeedback::Copied)
     }
 
     fn render_kitty_file_transmission_confirm(

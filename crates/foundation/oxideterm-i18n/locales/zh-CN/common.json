@@ -1787,7 +1787,8 @@
       "empty": "暂无可显示的表",
       "tables_count": "{{count}} 张表",
       "relations_count": "{{count}} 个关联",
-      "double_click_hint": "双击表即可打开"
+      "double_click_hint": "双击表即可打开",
+      "auto_layout": "自动整理"
     },
     "search": {
       "title": "全库搜索",
@@ -2136,7 +2137,10 @@
       "engine": "引擎与 PRAGMA",
       "no_tables": "当前数据库还没有数据表。",
       "integrity_check": "完整性检查",
+      "journal_mode": "日志模式",
       "foreign_keys": "外键约束",
+      "page_size": "页大小",
+      "page_count": "总页数",
       "encoding": "文本编码",
       "busy_timeout": "锁等待超时",
       "schema_version": "架构版本"

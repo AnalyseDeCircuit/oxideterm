@@ -104,6 +104,7 @@ impl WorkspaceApp {
                     oxideterm_terminal::UnicodeWidthPolicy::Grapheme
                 }
             },
+            ..LocalPtyConfig::default()
         }
     }
 

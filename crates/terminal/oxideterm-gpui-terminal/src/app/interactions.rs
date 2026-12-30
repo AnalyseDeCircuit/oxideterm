@@ -2322,8 +2322,11 @@ impl TerminalPane {
             self.set_selection(None);
             self.selecting = false;
             self.selection_autoscroll_position = None;
-            self.selected_command_mark_id = self
-                .command_mark_id_at_absolute_line(self.absolute_line_for_position(event.position));
+            self.set_selected_command_mark(
+                self.command_mark_id_at_absolute_line(
+                    self.absolute_line_for_position(event.position),
+                ),
+            );
             cx.notify();
             return;
         }
@@ -3292,17 +3295,10 @@ impl TerminalPane {
             return;
         }
         let absolute_line = self.absolute_line_for_position(position);
-        let selected = self.command_mark_id_at_absolute_line(absolute_line);
-        if self.selected_command_mark_id == selected {
-            if selected.is_some() {
-                self.selected_command_mark_id = None;
-                cx.notify();
-            }
-            return;
-        }
-
-        if self.selected_command_mark_id != selected {
-            self.selected_command_mark_id = selected;
+        let selected = self
+            .command_mark_id_at_absolute_line(absolute_line)
+            .filter(|id| self.selected_command_mark_id.as_ref() != Some(id));
+        if self.set_selected_command_mark(selected) {
             cx.notify();
         }
     }
@@ -6861,6 +6857,80 @@ mod tests {
             .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
             .map(|directory| directory.join(name))
             .find(|candidate| candidate.is_file())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_zsh_command_copy_follows_independent_pane_preferences() {
+        use oxideterm_terminal::TerminalCommandMarkEvent;
+
+        let Some(zsh) = find_real_pty_shell("zsh") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".zshrc"),
+            "PROMPT='%F{green}probe>%f '\nbindkey -e\nalias ll='print -r -- listing'\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("probe-file"), "").unwrap();
+        let config = LocalPtyConfig {
+            shell: Some(ShellInfo::new("zsh", "Zsh", zsh)),
+            cwd: Some(dir.path().to_owned()),
+            env: [("ZDOTDIR".into(), dir.path().display().to_string())].into(),
+            ..Default::default()
+        };
+        for (marks, folding, hover, expect_commands) in [
+            (true, false, true, true),
+            (true, false, false, true),
+            (false, true, false, true),
+            (false, false, true, true),
+            (false, false, false, false),
+        ] {
+            let preferences = TerminalUiPreferences {
+                command_marks_enabled: marks,
+                command_folding_enabled: folding,
+                command_marks_show_hover_actions: hover,
+                current_directory_awareness_enabled: false,
+                ..Default::default()
+            };
+            let launch = TerminalPane::prepare_local_session(&preferences, None);
+            let shared = launch(config.clone()).unwrap();
+            let mut session = shared.lock();
+            wait_for_real_pty_text(&mut session, "probe>").unwrap();
+            session.write_text("ll\r").unwrap();
+            wait_for_real_pty_text(&mut session, "listing\nprobe>").unwrap();
+            // Only Zsh knows the submitted text after history recall and Tab completion.
+            session
+                .write_text("\x1b[A\rprint -r -- ./probe-\t\r")
+                .unwrap();
+            wait_for_real_pty_text(&mut session, "\n./probe-file\nprobe>").unwrap();
+            let mut copied = Vec::new();
+            for event in session.take_events() {
+                match event {
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)) => {
+                        let command = mark.copyable_command().expect("copyable Zsh command");
+                        copied.push(session.try_command_output(&mark, Some(command)).unwrap());
+                    }
+                    TerminalEvent::CwdChanged { .. } => panic!("directory reporting is off"),
+                    _ => {}
+                }
+            }
+            session.shutdown();
+            if expect_commands {
+                assert_eq!(
+                    copied,
+                    [
+                        "ll\nlisting",
+                        "ll\nlisting",
+                        "print -r -- ./probe-file\n./probe-file"
+                    ],
+                    "marks={marks}, folding={folding}, hover={hover}"
+                );
+            } else {
+                assert!(copied.is_empty());
+            }
+        }
     }
 
     #[test]

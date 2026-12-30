@@ -1825,7 +1825,8 @@
       "empty": "Нет таблиц для отображения",
       "tables_count": "Таблиц: {{count}}",
       "relations_count": "Связей: {{count}}",
-      "double_click_hint": "Дважды щёлкните таблицу, чтобы открыть её"
+      "double_click_hint": "Дважды щёлкните таблицу, чтобы открыть её",
+      "auto_layout": "Автораскладка"
     },
     "search": {
       "title": "Поиск по всей базе",
@@ -2174,7 +2175,10 @@
       "engine": "Движок и PRAGMA",
       "no_tables": "В этой базе данных пока нет таблиц.",
       "integrity_check": "Проверка целостности",
+      "journal_mode": "Режим журнала",
       "foreign_keys": "Внешние ключи",
+      "page_size": "Размер страницы",
+      "page_count": "Число страниц",
       "encoding": "Кодировка",
       "busy_timeout": "Тайм-аут блокировки",
       "schema_version": "Версия схемы"

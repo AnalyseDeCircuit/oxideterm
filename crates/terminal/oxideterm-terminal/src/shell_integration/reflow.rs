@@ -324,6 +324,8 @@ impl TerminalShellIntegration {
             TerminalCommandMarkEvent::Reflowed {
                 cols: grid.columns(),
                 rows: grid.screen_lines(),
+                prompt_start: self.state.prompt_start,
+                input_start: self.state.command_start,
                 marks: self.command_marks(),
             },
         ));

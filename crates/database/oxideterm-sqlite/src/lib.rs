@@ -56,7 +56,7 @@ pub use engine::{
     SQLITE_HEADER_MAGIC, SqliteDatabase, SqliteOpenMode, SqlitePathValidationError,
     validate_sqlite_file_path,
 };
-pub use er::{ErColumnNode, ErEdge, ErGraph, ErTableNode, export_er_svg};
+pub use er::{ErColumnNode, ErEdge, ErGraph, ErTableNode, auto_layout_er_graph, export_er_svg};
 pub use export::{
     ExportFormat, ExportSource, format_export, write_delimited_field, write_quoted_field,
 };

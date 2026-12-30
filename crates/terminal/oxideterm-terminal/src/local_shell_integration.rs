@@ -118,7 +118,7 @@ pub(crate) fn prepare_local_shell_launch(
         "pwsh" | "powershell" => Some(ShellHistoryFormat::PowerShell),
         _ => None,
     };
-    if !config.current_directory_shell_integration && format.is_none() {
+    if !command_hooks_enabled(config) && format.is_none() {
         return LocalShellLaunch {
             args: default_args,
             env,
@@ -143,7 +143,7 @@ pub(crate) fn prepare_local_shell_launch(
             tracing::warn!(
                 shell = %shell.path.display(),
                 %error,
-                "failed to prepare local current-directory shell integration"
+                "failed to prepare local shell integration"
             );
             (
                 default_args,
@@ -239,25 +239,26 @@ fn prepare_known_shell(
         "bash" | "git-bash"
             if !config.current_directory_shell_integration && config.load_profile =>
         {
-            // Preserve native login-shell startup; profiles may extend the inherited prompt command.
-            let previous = env
-                .get("PROMPT_COMMAND")
-                .cloned()
-                .or_else(|| std::env::var("PROMPT_COMMAND").ok())
-                .unwrap_or_default();
-            env.insert("PROMPT_COMMAND".into(), format!("{previous}\nif [[ -z \"${{__oxideterm_history_reported:-}}\" ]]; then {hook}; __oxideterm_history_reported=1; fi"));
-            default_args.to_vec()
+            if config.command_integration_enabled {
+                prepare_login_bash(directory.path(), env, default_args, &hook)?
+            } else {
+                let previous = env
+                    .get("PROMPT_COMMAND")
+                    .cloned()
+                    .or_else(|| std::env::var("PROMPT_COMMAND").ok())
+                    .unwrap_or_default();
+                env.insert(
+                    "PROMPT_COMMAND".into(),
+                    format!("{previous}\nif [[ -z \"${{__oxideterm_history_reported:-}}\" ]]; then {hook}; __oxideterm_history_reported=1; fi"),
+                );
+                default_args.to_vec()
+            }
         }
         "bash" | "git-bash" => prepare_bash(config, directory.path(), &hook)?,
         "zsh" => prepare_zsh(config, directory.path(), env, &hook)?,
         "fish" => prepare_fish(config, directory.path(), &hook)?,
-        "nu" | "nu.exe" => prepare_nushell(config, directory.path())?,
-        "pwsh" | "powershell" => prepare_powershell(
-            directory.path(),
-            default_args,
-            &hook,
-            config.current_directory_shell_integration,
-        )?,
+        "nu" | "nu.exe" => prepare_nushell(config, directory.path(), default_args)?,
+        "pwsh" | "powershell" => prepare_powershell(config, directory.path(), default_args, &hook)?,
         _ => return Ok(None),
     };
 
@@ -306,24 +307,89 @@ end > {quoted}"#
     }
 }
 
+const BASH_LOGIN_FILES: &str = r#"if [ -r /etc/profile ]; then . /etc/profile; fi
+if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile""#;
+
+fn prepare_login_bash(
+    directory: &Path,
+    env: &mut HashMap<String, String>,
+    default_args: &[String],
+    history: &str,
+) -> Result<Vec<String>> {
+    // Login Bash ignores --rcfile. Load the normal login files once, from the
+    // first prompt, so a profile can freely replace PROMPT_COMMAND.
+    let path = directory.join("bashrc");
+    let script = normalize_integration_script(include_str!("shell_integration/bash.sh"));
+    write_private_file(
+        &path,
+        &format!(
+            r#"{BASH_LOGIN_FILES}
+fi
+if [[ -n ${{HISTFILE:-}} && -r "$HISTFILE" ]]; then builtin history -r "$HISTFILE"; fi
+{history}
+export -n PROMPT_COMMAND
+# Bash has already selected the startup command for this prompt. Run the
+# profile's own prompt commands once before wrapping the resulting PS1.
+for __oxideterm_pc in "${{PROMPT_COMMAND[@]}}"; do builtin eval -- "$__oxideterm_pc"; done
+unset __oxideterm_pc
+# Pre-4.4 Bash needs DEBUG. Keep the profile's trap as shell-quoted by
+# the builtin, with its original BASH_COMMAND and without nesting a handler.
+__oxideterm_debug=
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )) &&
+   [[ -z ${{bash_preexec_imported:-}} ]]; then
+    __oxideterm_debug=$(builtin trap -p DEBUG)
+    builtin trap - DEBUG
+fi
+{script}
+if [[ -n $__oxideterm_debug ]]; then
+    # Only the chained handler should pass the original status to the profile.
+    # A nonzero standalone DEBUG trap can skip the command under extdebug.
+    __oxideterm_before_debug() {{
+        local status=$?
+        __oxideterm_command_start
+        return "$status"
+    }}
+    builtin eval "builtin trap -- '__oxideterm_before_debug; '${{__oxideterm_debug#trap -- }}"
+fi
+unset __oxideterm_debug
+__oxideterm_command_prompt
+"#
+        ),
+    )?;
+    // Defer history import until the profile has selected its actual HISTFILE.
+    let inherited = |key: &str| env.get(key).cloned().or_else(|| std::env::var(key).ok());
+    let prompt = inherited("PROMPT_COMMAND")
+        .map(|pc| format!("PROMPT_COMMAND={}", posix_quote(&pc)))
+        .unwrap_or_else(|| "unset PROMPT_COMMAND".into());
+    let histfile = inherited("HISTFILE")
+        .map(|file| format!("HISTFILE={}", posix_quote(&file)))
+        .unwrap_or_else(|| r#"unset HISTFILE; HISTFILE="$HOME/.bash_history""#.into());
+    let path = posix_quote(&path.to_string_lossy().replace('\\', "/"));
+    env.insert("HISTFILE".into(), String::new());
+    env.insert(
+        "PROMPT_COMMAND".into(),
+        format!("{prompt}\n{histfile}\nbuiltin source {path}"),
+    );
+    let mut args = default_args.to_vec();
+    args.push("--noprofile".into());
+    Ok(args)
+}
+
 fn prepare_bash(config: &LocalPtyConfig, directory: &Path, history: &str) -> Result<Vec<String>> {
     let init_path = directory.join("bashrc");
     let profile_loader = if config.load_profile {
-        r#"if [ -r /etc/profile ]; then . /etc/profile; fi
-if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
-elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
-elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
-elif [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"
-fi"#
+        format!("{BASH_LOGIN_FILES}\nelif [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"\nfi")
     } else {
-        ""
+        String::new()
     };
     write_private_file(
         &init_path,
         &format!(
             "{profile_loader}\n{history}\n{}",
             integration_hooks(
-                config.current_directory_shell_integration,
+                config,
                 posix_prompt_hook,
                 include_str!("shell_integration/bash.sh")
             ),
@@ -381,7 +447,7 @@ fn prepare_zsh(
             "{user_rc}\n{history}\n{}\n{}",
             zsh_import_history(config.load_profile),
             integration_hooks(
-                config.current_directory_shell_integration,
+                config,
                 zsh_prompt_hook,
                 include_str!("shell_integration/zsh.zsh")
             ),
@@ -400,7 +466,7 @@ fn prepare_fish(config: &LocalPtyConfig, directory: &Path, history: &str) -> Res
         &format!(
             "{history}\n{}",
             integration_hooks(
-                config.current_directory_shell_integration,
+                config,
                 fish_prompt_hook,
                 include_str!("shell_integration/fish.fish")
             )
@@ -416,18 +482,29 @@ fn prepare_fish(config: &LocalPtyConfig, directory: &Path, history: &str) -> Res
     Ok(args)
 }
 
-fn prepare_nushell(config: &LocalPtyConfig, directory: &Path) -> Result<Vec<String>> {
+fn prepare_nushell(
+    config: &LocalPtyConfig,
+    directory: &Path,
+    default_args: &[String],
+) -> Result<Vec<String>> {
+    if !config.load_profile {
+        // --config alone still loads env.nu and autoload files. Keep the
+        // profile opt-out and execute only our hook, as in the WSL launcher.
+        let mut args = default_args.to_vec();
+        args.extend(["--execute".into(), nushell_prompt_hook(config)]);
+        return Ok(args);
+    }
     let config_path = directory.join("config.nu");
-    let user_config = config
-        .load_profile
-        .then(nushell_user_config_path)
-        .flatten()
-        .filter(|path| path != &config_path && path.is_file());
+    let user_config =
+        nushell_user_config_path().filter(|path| path != &config_path && path.is_file());
     let source = user_config
         .as_deref()
         .map(|path| format!("source {}\n", nu_quote(&path.display().to_string())))
         .unwrap_or_default();
-    write_private_file(&config_path, &format!("{source}{}", nushell_prompt_hook()))?;
+    write_private_file(
+        &config_path,
+        &format!("{source}{}", nushell_prompt_hook(config)),
+    )?;
     Ok(vec![
         "--config".to_string(),
         config_path.display().to_string(),
@@ -435,10 +512,10 @@ fn prepare_nushell(config: &LocalPtyConfig, directory: &Path) -> Result<Vec<Stri
 }
 
 fn prepare_powershell(
+    config: &LocalPtyConfig,
     directory: &Path,
     default_args: &[String],
     history: &str,
-    cwd: bool,
 ) -> Result<Vec<String>> {
     let init_path = directory.join("profile.ps1");
     write_private_file(
@@ -446,7 +523,7 @@ fn prepare_powershell(
         &format!(
             "{history}\n{}",
             integration_hooks(
-                cwd,
+                config,
                 powershell_prompt_hook,
                 include_str!("shell_integration/powershell.ps1")
             )
@@ -483,11 +560,8 @@ fn prepare_wsl(
     let path = directory.path();
     prepare_bash(config, path, "")?;
     prepare_fish(config, path, "")?;
-    prepare_powershell(path, &[], "", true)?;
-    write_private_file(
-        &path.join("nushell.nu"),
-        &normalize_integration_script(include_str!("shell_integration/nushell.nu")),
-    )?;
+    prepare_powershell(config, path, &[], "")?;
+    write_private_file(&path.join("nushell.nu"), &nushell_prompt_hook(config))?;
     write_private_file(
         &path.join("oxideterm-free-type.vim"),
         &normalize_integration_script(VIM_FREE_TYPE_INTEGRATION_SOURCE),
@@ -510,14 +584,17 @@ fn prepare_wsl(
     write_private_file(
         &path.join(".zshrc"),
         &format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{}\n{}",
             config
                 .load_profile
                 .then(|| zsh_source_user_file(".zshrc", true))
                 .unwrap_or_default(),
             zsh_import_history(config.load_profile),
-            zsh_prompt_hook(),
-            normalize_integration_script(include_str!("shell_integration/zsh.zsh")),
+            integration_hooks(
+                config,
+                zsh_prompt_hook,
+                include_str!("shell_integration/zsh.zsh")
+            ),
         ),
     )?;
     env.insert(
@@ -574,12 +651,24 @@ fn zsh_source_user_file(name: &str, final_user_file: bool) -> String {
     }
 }
 
-fn integration_hooks(enabled: bool, prompt: fn() -> String, script: &'static str) -> String {
-    if enabled {
-        format!("{}\n{}", prompt(), normalize_integration_script(script))
-    } else {
-        String::new()
+fn command_hooks_enabled(config: &LocalPtyConfig) -> bool {
+    config.current_directory_shell_integration || config.command_integration_enabled
+}
+
+fn integration_hooks(
+    config: &LocalPtyConfig,
+    prompt: fn() -> String,
+    script: &'static str,
+) -> String {
+    let mut hooks = String::new();
+    if config.current_directory_shell_integration {
+        hooks.push_str(&prompt());
+        hooks.push('\n');
     }
+    if command_hooks_enabled(config) {
+        hooks.push_str(&normalize_integration_script(script));
+    }
+    hooks
 }
 
 fn posix_prompt_hook() -> String {
@@ -638,8 +727,16 @@ __oxideterm_emit_cwd"#
         .to_string()
 }
 
-fn nushell_prompt_hook() -> String {
-    normalize_integration_script(include_str!("shell_integration/nushell.nu")).into_owned()
+fn nushell_prompt_hook(config: &LocalPtyConfig) -> String {
+    if config.current_directory_shell_integration {
+        return normalize_integration_script(include_str!("shell_integration/nushell.nu"))
+            .into_owned();
+    }
+    // Older Nushell versions only offer a single switch that would also enable OSC 7.
+    r#"if (($env.config.shell_integration? | describe) | str starts-with 'record') {
+    $env.config.shell_integration.osc133 = true
+}"#
+    .to_string()
 }
 
 fn powershell_prompt_hook() -> String {
@@ -746,7 +843,7 @@ mod tests {
             ("wsl-ubuntu", "bashrc"),
         ] {
             let (mut config, shell) = config_for(shell_id);
-            config.load_profile = false;
+            config.load_profile = shell_id == "nu";
             let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), Vec::new());
             let integration = launch
                 .integration
@@ -798,6 +895,23 @@ mod tests {
                     || matches!(shell_id, "zsh"),
                 "{shell_id}"
             );
+        }
+
+        let (mut config, shell) = config_for("nu");
+        config.load_profile = false;
+        config.command_integration_enabled = true;
+        for report_cwd in [false, true] {
+            config.current_directory_shell_integration = report_cwd;
+            let args = shell_args_for_profile(&shell, config.load_profile);
+            let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), args);
+            let [opt_out, execute, hook] = launch.args.as_slice() else {
+                panic!("expected a profile-free interactive Nushell launch");
+            };
+            assert_eq!(opt_out, "--no-config-file");
+            assert_eq!(execute, "--execute");
+            assert!(hook.contains("shell_integration.osc133 = true"));
+            assert_eq!(hook.contains("shell_integration.osc7 = true"), report_cwd);
+            assert!(!hook.contains('\r'));
         }
     }
 

@@ -251,7 +251,9 @@ impl LocalPtySession {
                 env: launch.env,
                 env_remove: local_config.remove_env,
                 #[cfg(target_os = "windows")]
-                escape_args: direct_command || shell.id.starts_with("wsl"),
+                escape_args: direct_command
+                    || shell.id.starts_with("wsl")
+                    || matches!(shell.id.as_str(), "nu" | "nu.exe"),
             };
         let result=tty::new(&options,window_size(size),0);
         if let Some(mut token)=options.env.remove(crate::resume::TOKEN) {

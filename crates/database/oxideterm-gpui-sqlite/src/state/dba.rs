@@ -167,6 +167,18 @@ impl SqliteWorkbenchEntity {
         }
     }
 
+    pub fn auto_layout_er(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(er) = self.er_mut(id)
+            && let Some(scene) = &er.graph
+        {
+            let mut graph = (*scene.graph).clone();
+            sql::auto_layout_er_graph(&mut graph);
+            er.graph = Some(ErScene::new(graph));
+            er.manual_camera = None;
+            cx.notify();
+        }
+    }
+
     pub fn export_er_svg(&mut self, id: TabId, cx: &mut Context<Self>) {
         if let Some(graph) = self.er_mut(id).and_then(|er| er.graph.as_ref()) {
             let mut output = (*graph.graph).clone();

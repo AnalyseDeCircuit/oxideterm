@@ -20,6 +20,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     {
         self.history_revision = self.history_revision.wrapping_add(1);
         self.history_edits = self.history_edits.wrapping_add(1);
+        self.preserved_prefixes.clear();
         self.drafts = None;
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
@@ -144,7 +145,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Scrolling preserves rows in history; only the remaining nonempty bottom rows are lost.
         if (target..self.lines).any(|line| !self.raw[Line(line as i32)].is_clear()) {
-            self.history_cleared = self.history_cleared.wrapping_add(1);
+            self.invalidate_history_prefixes();
         }
         self.raw.rotate((self.lines - target) as isize);
         self.raw.shrink_visible_lines(target);
@@ -341,7 +342,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 let removed = row.shrink(columns);
                 // Row::shrink returns only tails containing nonempty cells; reflow retains them.
                 if !reflow && removed.is_some() {
-                    self.history_cleared = self.history_cleared.wrapping_add(1);
+                    self.invalidate_history_prefixes();
                 }
                 let mut wrapped = match removed {
                     Some(wrapped) if reflow => wrapped,
