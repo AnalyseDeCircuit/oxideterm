@@ -925,7 +925,7 @@ async fn run_et_terminal_worker(
                         activity.notify();
                         let result = match command {
                             Some(SshTransportCommand::Data(bytes)) => client.send_input(bytes).await,
-                            Some(SshTransportCommand::TrackedData { mut bytes, guard, completed }) => {
+                            Some(SshTransportCommand::TrackedData { mut bytes, guard, completed, .. }) => {
                                 if let Some((cancel, mut check)) = guard
                                     && (cancel.is_cancelled() || !check(&mut || true)) {
                                     completed(oxideterm_ssh::SshTrackedWriteOutcome::Rejected);

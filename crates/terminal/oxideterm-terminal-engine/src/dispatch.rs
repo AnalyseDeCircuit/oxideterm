@@ -392,6 +392,25 @@ mod tests {
     };
 
     #[test]
+    fn capture_uses_utf8_rows_without_consuming_live_status_line_or_single_shift() {
+        let size = TerminalSize {
+            cols: 20,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut engine = TerminalEngine::new(GraphicsOptions::default());
+        TerminalEngine::apply_local_ansi(&mut term, b"\x1b[2$~\x1b[1$}\x1b%@\x1b*0\x1bN");
+        engine.replace_capture(&mut term, &["中文".as_bytes().to_vec(), b"row2".to_vec()]);
+        TerminalEngine::apply_local_ansi(&mut term, b"q\xe9");
+        assert_eq!(term.grid()[Line(0)].cell(Column(0)).c, '中');
+        assert_eq!(term.grid()[Line(1)].cell(Column(0)).c, 'r');
+        assert_eq!(term.grid()[Line(2)].cell(Column(0)).c, '─');
+        assert_eq!(term.grid()[Line(2)].cell(Column(1)).c, 'é');
+    }
+
+    #[test]
     fn only_eof_publishes_the_last_frame_when_maintenance_is_due() {
         let size = TerminalSize {
             cols: 20,

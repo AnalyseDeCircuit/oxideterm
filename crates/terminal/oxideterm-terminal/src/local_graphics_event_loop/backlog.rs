@@ -9,12 +9,16 @@ pub(crate) struct OutputSender<T> {
     tx: crossbeam_channel::Sender<(T, usize)>,
     pending: Arc<AtomicUsize>,
     charge: fn(&T) -> usize,
+    activity: crate::activity::TerminalActivitySender,
 }
 pub(crate) struct OutputReceiver<T> {
     rx: crossbeam_channel::Receiver<(T, usize)>,
     pending: Arc<AtomicUsize>,
 }
-pub(crate) fn output_channel<T>(charge: fn(&T) -> usize) -> (OutputSender<T>, OutputReceiver<T>) {
+pub(crate) fn output_channel<T>(
+    charge: fn(&T) -> usize,
+    activity: crate::activity::TerminalActivitySender,
+) -> (OutputSender<T>, OutputReceiver<T>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let pending = Arc::<AtomicUsize>::default();
     (
@@ -22,6 +26,7 @@ pub(crate) fn output_channel<T>(charge: fn(&T) -> usize) -> (OutputSender<T>, Ou
             tx,
             pending: pending.clone(),
             charge,
+            activity,
         },
         OutputReceiver { rx, pending },
     )
@@ -29,10 +34,16 @@ pub(crate) fn output_channel<T>(charge: fn(&T) -> usize) -> (OutputSender<T>, Ou
 impl<T> OutputSender<T> {
     pub(super) fn send(&self, value: T) -> Result<(), ()> {
         let bytes = (self.charge)(&value).max(256);
-        self.pending.fetch_add(bytes, Ordering::AcqRel);
+        let before = self.pending.fetch_add(bytes, Ordering::AcqRel);
         self.tx.send((value, bytes)).map_err(|_| {
             self.pending.fetch_sub(bytes, Ordering::AcqRel);
-        })
+        })?;
+        // Nonvisual output can pause the PTY without producing a redraw.
+        // Publish before waking so the consumer can release the watermark.
+        if before < WATERMARK && before + bytes >= WATERMARK {
+            self.activity.notify();
+        }
+        Ok(())
     }
     pub(super) fn ready(&self) -> bool {
         self.pending.load(Ordering::Acquire) < WATERMARK

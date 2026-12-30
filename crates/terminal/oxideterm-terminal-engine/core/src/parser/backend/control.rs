@@ -92,7 +92,7 @@ impl ByteParser {
     pub(super) fn start_escape(&mut self) {
         self.intermediates.clear();
         self.ignored = false;
-        self.csi_padding = false;
+        self.del_padding = false;
         self.state = State::Escape;
     }
 
@@ -200,6 +200,7 @@ impl ByteParser {
         match byte {
             0x18 | 0x1a | 0x1b => self.cancel_or_escape(sink, byte),
             0..=0x1f => sink.execute(byte),
+            0x7f if S::DISPLAY_STRINGS => self.del_padding = true,
             0x7f..=0xff if S::DISPLAY_STRINGS => self.ignored = true,
             // A soft set has a two-byte intermediate name in addition to
             // its G-set selector. Do not expand CSI/DCS header grammar.
@@ -208,6 +209,7 @@ impl ByteParser {
                 && sink.c1_controls() => self.intermediates.push(byte),
             0x20..=0x2f => self.collect(byte),
             b'[' | b'P' if self.intermediates.is_empty() => {
+                self.ignored |= byte == b'P' && self.del_padding;
                 self.params.clear();
                 self.value = 0;
                 self.state = if byte == b'[' { State::Csi(Phase::Entry) } else { State::Dcs(Phase::Entry) };
@@ -221,7 +223,13 @@ impl ByteParser {
             },
             b'X' | b'^' if self.intermediates.is_empty() => self.state = State::IgnoreString,
             0x30..=0x7e => {
-                sink.esc_dispatch(&self.intermediates, self.ignored, byte);
+                // Only display charset designation and invocation tolerate padding.
+                // In particular, a damaged ESC Z must never generate a device reply.
+                let rejected = self.del_padding && !matches!((self.intermediates.as_slice(), byte),
+                    ([b'('..=b'+' | b'-'..=b'/', ..], _)
+                        | ([b'%'], b'@' | b'G' | b'8')
+                        | ([], b'N' | b'O' | b'n' | b'o' | b'~' | b'}' | b'|'));
+                sink.esc_dispatch(&self.intermediates, self.ignored || rejected, byte);
                 self.state = State::Ground;
             },
             _ => (),
@@ -261,7 +269,7 @@ impl ByteParser {
                 },
                 // Keep consuming the header through its final byte, but do not
                 // dispatch a query assembled by skipping corrupt wire bytes.
-                0x7f if !DCS && S::DISPLAY_STRINGS => self.csi_padding = true,
+                0x7f if !DCS && S::DISPLAY_STRINGS => self.del_padding = true,
                 0x7f..=0xff if S::DISPLAY_STRINGS => self.ignored = true,
                 0x40..=0x7e => {
                     if phase == Phase::Ignore {
@@ -279,12 +287,12 @@ impl ByteParser {
                         } else {
                             // DEL padding is harmless in display edits, never in
                             // requests that could send a response back to the peer.
-                            let rejected = self.csi_padding && !match (byte, self.intermediates.as_slice()) {
+                            let rejected = self.del_padding && !match (byte, self.intermediates.as_slice()) {
                                 (b'@'..=b'M' | b'P' | b'S' | b'T' | b'X' | b'Z'
                                     | b'\x60'..=b'b' | b'd'..=b'h' | b'l' | b'm' | b'r', [])
                                 | (b'J' | b'K', [b'?']) | (b'q', [b' ']) => true,
                                 (b'h' | b'l', [b'?']) => params.plain().is_some_and(|modes| {
-                                    modes.iter().all(|&mode| matches!(mode, 6 | 7 | 12 | 25))
+                                    modes.iter().all(|&mode| matches!(mode, 6 | 7 | 12 | 25 | 47 | 1047 | 1049))
                                 }),
                                 _ => false,
                             };

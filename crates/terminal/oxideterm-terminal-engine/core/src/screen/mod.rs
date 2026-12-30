@@ -364,6 +364,9 @@ impl<T> Term<T> {
         let cols = self.columns();
         let horizontal = std::mem::replace(&mut self.horizontal, 0..cols);
         let charset = std::mem::take(&mut self.active_charset);
+        // capture-pane supplies UTF-8 rows, not a continuation of the live
+        // ISO 2022 decoder, single shift, or DEC status-line addressing.
+        let dec = std::mem::take(&mut self.dec);
         self.mode.remove(
             TermMode::ORIGIN
                 | TermMode::INSERT
@@ -375,6 +378,7 @@ impl<T> Term<T> {
         self.grid.erase_rows(Line(0)..Line(rows));
         paint(self);
         self.clear_grapheme_state();
+        self.dec = dec;
         self.active_charset = charset;
         self.grid.cursor = cursor;
         self.scroll_region = region;

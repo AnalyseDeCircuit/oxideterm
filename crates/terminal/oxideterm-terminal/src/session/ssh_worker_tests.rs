@@ -160,6 +160,7 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
         .parser_state
         .send_command(SshTransportCommand::TrackedData {
             bytes: Zeroizing::new(b"barrier".to_vec()),
+            require_idle_output: false,
             guard: None,
             completed: Box::new(move |_| {
                 blocked.send(()).unwrap();
@@ -726,6 +727,23 @@ fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
             .expect("paused output blocked input")
             .0,
         b"\x03"
+    );
+    // A routed user key has a destination guard, not a prompt freshness requirement.
+    let routed = b"send-keys -H -t %1 03\n";
+    fixture
+        .terminal
+        .shared
+        .core
+        .lock()
+        .parser_state
+        .queue_tmux_commands([routed.to_vec()]);
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .0,
+        routed.as_slice()
     );
     let (first, more) = fixture
         .terminal
@@ -1325,6 +1343,7 @@ fn observed_ssh_write_reports_partial_delivery_and_rejects_an_exhausted_window()
             .command_tx
             .try_send(SshTransportCommand::TrackedData {
                 bytes: Zeroizing::new(bytes.to_vec()),
+                require_idle_output: true,
                 guard: Some((
                     token,
                     Box::new(|write| {

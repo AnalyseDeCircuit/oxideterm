@@ -167,24 +167,57 @@ impl TerminalParser {
         emit: &mut impl FnMut(&Term<T>, ShellEvent<'_>),
     ) -> bool {
         let _batch = crate::grid::OutputBatch::begin();
-        // Normalize bare OSC/ST before shell routing, not after recording.
-        // A validated UTF-8 chunk cannot contain an unpaired continuation.
+        // A UTF-8 proof describes the bytes, not the peer's current DEC mode.
+        // Plain validated text between controls still bypasses the C1 scan.
         let bytes = input.bytes;
-        if !input.flush && !bytes.is_empty() && input.valid.is_none() {
+        let may_switch = !self.ansi.at_text_boundary()
+            || matches!(self.shell, ShellState::Escape)
+            || input.verbatim.map_or_else(
+                || input.valid.is_none() || memchr::memchr(0x1b, bytes).is_some(),
+                |scan| scan.escape && scan.osc_payload().is_none(),
+            );
+        if !input.flush && !bytes.is_empty()
+            && (input.valid.is_none() || may_switch || crate::ansi::Handler::legacy_encoding(term))
+        {
             use crate::stream::{utf8_continues, utf8_tail_pending};
             let pending = self.shell_utf8;
             self.shell_utf8 = utf8_tail_pending(bytes, pending);
             let mut start = 0;
             let mut changed = false;
-            for i in memchr::memchr2_iter(0x9d, 0x9c, bytes) {
-                if !crate::ansi::Handler::legacy_encoding(term)
-                    && utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]) {
+            let mut scanned = 0;
+            let span = |from, to| {
+                ShellInput::new(&bytes[from..to], input.valid.and_then(|s| s.get(from..to)), None)
+            };
+            for i in memchr::memchr3_iter(0x90, 0x9d, 0x9c, bytes) {
+                // Commit preceding escape actions before classifying OSC/ST or
+                // letting the recording filter interpret DCS. Never split a scalar.
+                if may_switch && i > scanned
+                    && (!self.ansi.at_text_boundary()
+                        || matches!(self.shell, ShellState::Escape)
+                        || memchr::memchr(0x1b, &bytes[scanned..i]).is_some())
+                    && let Some(last) = bytes[scanned..i].iter().rposition(u8::is_ascii)
+                {
+                    let end = scanned + last + 1;
+                    changed |= self.shell_chunk(
+                        term,
+                        span(start, end),
+                        recordable.as_deref_mut(),
+                        observer,
+                        emit,
+                    );
+                    start = end;
+                }
+                scanned = i + 1;
+                if bytes[i] == 0x90
+                    || (!crate::ansi::Handler::legacy_encoding(term)
+                        && utf8_continues(utf8_tail_pending(&bytes[..i], pending), bytes[i]))
+                {
                     continue;
                 }
                 if start < i {
                     changed |= self.shell_chunk(
                         term,
-                        ShellInput::new(&bytes[start..i], None, None),
+                        span(start, i),
                         recordable.as_deref_mut(),
                         observer,
                         emit,
@@ -209,7 +242,7 @@ impl TerminalParser {
                 return changed
                     | self.shell_chunk(
                         term,
-                        ShellInput::new(&bytes[start..], None, None),
+                        span(start, bytes.len()),
                         recordable,
                         observer,
                         emit,

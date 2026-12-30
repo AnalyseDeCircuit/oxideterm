@@ -2226,35 +2226,49 @@ async fn drive_ble_link(
     routes: &std::sync::Mutex<BleGattNotifyRoutes>,
     worker_tx: &crate::backpressure::ByteBoundedSender<BleWorkerEvent>,
     monitor: impl std::future::Future<Output = ()>,
-    transmit: impl std::future::Future<Output = ()>,
+    transmit: impl std::future::Future<Output = Option<BleWorkerEvent>>,
 ) {
     use futures_util::StreamExt as _;
-    let receive = async {
-        while let Some(notification) = notifications.next().await {
-            let data = notification.value;
-            dispatch_gatt_notification(
-                &routes.lock().expect("BLE notification routes"),
-                notification.service_uuid,
-                notification.uuid,
-                &data,
-            );
-            if (notification.service_uuid, notification.uuid) == terminal_channel {
-                let len = data.len();
-                if worker_tx
-                    .send_async(BleWorkerEvent::Output(data), len)
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-            }
+    tokio::pin!(monitor, transmit);
+    let end = loop {
+        let notification = tokio::select! {
+            _ = &mut monitor => break Some(BleWorkerEvent::Closed),
+            event = &mut transmit => break event,
+            item = notifications.next() => match item {
+                Some(item) => item,
+                None => break Some(BleWorkerEvent::Closed),
+            },
+        };
+        let data = notification.value;
+        dispatch_gatt_notification(
+            &routes.lock().expect("BLE notification routes"),
+            notification.service_uuid,
+            notification.uuid,
+            &data,
+        );
+        if (notification.service_uuid, notification.uuid) != terminal_channel {
+            continue;
         }
-        let _ = worker_tx.send_control(BleWorkerEvent::Closed);
+        let len = data.len();
+        let delivery = worker_tx.send_async(BleWorkerEvent::Output(data), len);
+        tokio::pin!(delivery);
+        // A terminal event cannot overtake a notification we already own.
+        // The outer close token still cancels a blocked drain on explicit shutdown.
+        let end = tokio::select! {
+            sent = &mut delivery => {
+                if sent.is_err() { return; }
+                continue;
+            }
+            _ = &mut monitor => Some(BleWorkerEvent::Closed),
+            event = &mut transmit => event,
+        };
+        if delivery.await.is_err() {
+            return;
+        }
+        break end;
     };
-    tokio::select! {
-        _ = receive => {},
-        _ = monitor => {},
-        _ = transmit => {},
+    if let Some(event) = end {
+        let _ = worker_tx.send_control(event);
     }
 }
 
@@ -2437,7 +2451,6 @@ async fn run_ble_worker(
                             _ = &mut deadline => break,
                             event = stream.next() => match event {
                                 Some(CentralEvent::DeviceDisconnected(id)) if id == config.device_id => {
-                                    let _ = worker_tx.send_control(BleWorkerEvent::Closed);
                                     return;
                                 }
                                 Some(_) => {}
@@ -2454,7 +2467,6 @@ async fn run_ble_worker(
                 let connected =
                     tokio::time::timeout(BLE_LINK_CHECK_INTERVAL, peripheral.is_connected()).await;
                 if matches!(connected, Ok(Ok(false))) {
-                    let _ = worker_tx.send_control(BleWorkerEvent::Closed);
                     return;
                 }
                 delay = if events.is_some() && matches!(connected, Ok(Ok(true))) {
@@ -2479,11 +2491,10 @@ async fn run_ble_worker(
                             notify_uuid, &mut route_id, command).await;
                     }
                     data = command_rx.recv() => {
-                        let Some(mut input) = data else { return };
+                        let Some(mut input) = data else { return None };
                         input_budget.resume();
                         if let Err(error) = write_with_mtu(&peripheral, &write_char, &input.bytes, write_type, config.mtu).await {
-                            let _ = worker_tx.send_control(BleWorkerEvent::Failed(error.to_string()));
-                            return;
+                            return Some(BleWorkerEvent::Failed(error.to_string()));
                         }
                         input.delivered();
                     }
@@ -2588,9 +2599,10 @@ mod ble_tests {
             started.send(()).unwrap();
             std::future::pending().await
         };
+        let (disconnected, observed) = tokio::sync::oneshot::channel();
         let monitor = async {
             assert_eq!(plugin.recv().await.as_deref(), Some(b"ready".as_slice()));
-            let _ = tx.send_control(BleWorkerEvent::Closed);
+            disconnected.send(()).unwrap();
         };
         let link = drive_ble_link(
             Box::pin(notifications),
@@ -2600,9 +2612,23 @@ mod ble_tests {
             monitor,
             transmit,
         );
-        tokio::time::timeout(Duration::from_secs(2), link)
-            .await
-            .unwrap();
+        assert!(
+            tx.send_async(BleWorkerEvent::Output(vec![1; 64]), 64)
+                .await
+                .is_ok()
+        );
+        tokio::pin!(link);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                _ = &mut link => panic!("disconnect overtook a backpressured notification"),
+                result = observed => result.unwrap(),
+            }
+            let queued = rx.try_recv().unwrap().into_inner();
+            assert!(matches!(queued, BleWorkerEvent::Output(bytes) if bytes.len() == 64));
+            link.await;
+        })
+        .await
+        .unwrap();
         assert!(
             matches!(rx.try_recv().unwrap().into_inner(), BleWorkerEvent::Output(bytes) if bytes == b"ready")
         );

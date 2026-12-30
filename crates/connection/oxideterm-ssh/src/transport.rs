@@ -370,6 +370,9 @@ pub enum SshTransportCommand {
     Data(Vec<u8>),
     TrackedData {
         bytes: Zeroizing<Vec<u8>>,
+        /// Screen-dependent automation cannot wait behind unread output.
+        /// A route-only guard instead revalidates when credit becomes available.
+        require_idle_output: bool,
         guard: Option<(tokio_util::sync::CancellationToken, SshWriteGuard)>,
         completed: Box<dyn FnOnce(SshTrackedWriteOutcome) + Send>,
     },

@@ -94,6 +94,33 @@ fn split_c1_strings_respect_utf8_and_reply_width() {
         let text: String = (0..8).map(|x| term.grid[Line(0)].cell(Column(x)).c).collect();
         assert_eq!(text, "ABCDEFGH", "split {split}");
     }
+
+    // The final bytes of 初 and 成 look like OSC and DCS respectively.
+    // A following pipe would turn a false DCS into a private key download.
+    for text in ["初OK", "成|tail"] {
+        let wire = format!("\x1b%G{text}");
+        let input = wire.as_bytes();
+        for split in 0..=input.len() {
+            for validated in [false, true] {
+                let mut term = Term::new(Config::default(), &TermSize::new(40, 3), Wire::default());
+                let mut parser = crate::TerminalParser::new();
+                parser.advance(&mut term, b"\x1b%@");
+                let mut recorded = Vec::new();
+                for part in [&input[..split], &input[split..]] {
+                    let valid = if validated { std::str::from_utf8(part).ok() } else { None };
+                    parser.advance_shell(
+                        &mut term,
+                        crate::parser::ShellInput::new(part, valid, None),
+                        Some(&mut recorded),
+                        &mut |_, _| {},
+                    );
+                }
+                let end = Point::new(Line(0), Column(30));
+                assert_eq!(term.bounds_to_string(Point::default(), end), text, "split {split}");
+                assert_eq!(recorded, input, "split {split}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -140,6 +167,16 @@ fn downloaded_keys_stay_out_of_recordings_and_soft_glyphs_are_session_local() {
         );
     }
     assert_eq!(wire, b"ABOK");
+    // In the reverse direction, even a valid UTF-8 slice can contain a
+    // real C1 key download once the peer has selected legacy encoding.
+    let data = "\x1b%@Ð1;1|17/4142\x1b\\Z";
+    parser.advance_shell(
+        &mut term,
+        crate::parser::ShellInput::new(data.as_bytes(), Some(data), None),
+        Some(&mut wire),
+        &mut |_, _| {},
+    );
+    assert_eq!(wire, b"ABOK\x1b%@\xc3Z");
 }
 
 #[test]
@@ -272,6 +309,15 @@ fn alternate_modes_separate_cursor_saves_from_buffer_clears() {
         "\x1b[1;2R", "\x1b[3;6R", "\x1b[?47;1$y", "\x1b[?1047;1$y",
         "\x1b[?1049;1$y", "\x1b[4;8R", "\x1b[?1049;2$y", "\x1b[?9999;0$y",
     ]);
+    for mode in [47, 1047, 1049] {
+        parser.advance(&mut term, format!("\x1b[?{mode}h").as_bytes());
+        assert!(term.mode.contains(TermMode::ALT_SCREEN));
+        for byte in format!("\x1b[?{mode}\x7fl").bytes() {
+            parser.advance(&mut term, &[byte]);
+        }
+        assert!(!term.mode.contains(TermMode::ALT_SCREEN));
+        assert_eq!(term.grid[Line(0)].cell(Column(0)).c, 'P');
+    }
     parser.advance(&mut term, b"\x1b[3;10r\x1b[?6h\x1b[?1049h\x1b[?6l\x1b[5;9r\x1b[?1049l");
     assert!(term.mode.contains(TermMode::ORIGIN));
     assert_eq!(term.grid.cursor.point, Point::new(Line(4), Column(0)));
@@ -328,6 +374,12 @@ fn terminal_queries_commit_only_at_st_and_report_current_state() {
     assert_eq!(text, "OK   ");
     assert!(term.grid[Line(0)].cell(Column(0)).flags.contains(Flags::BOLD));
     assert!(!term.mode.contains(TermMode::SHOW_CURSOR));
+    assert!(term.event_proxy.0.borrow().is_empty());
+    for byte in b"\x1b[H\x1b(0q\x1b(\x7fBq\x1b\x7fZ\x1b\x7fP$qm\x1b\\" {
+        parser.advance(&mut term, std::slice::from_ref(byte));
+    }
+    assert_eq!(term.grid[Line(0)].cell(Column(0)).c, '─');
+    assert_eq!(term.grid[Line(0)].cell(Column(1)).c, 'q');
     assert!(term.event_proxy.0.borrow().is_empty());
 }
 

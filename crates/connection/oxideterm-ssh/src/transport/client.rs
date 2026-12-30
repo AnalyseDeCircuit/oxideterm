@@ -2532,7 +2532,7 @@ impl SshTransportClient {
                                     break;
                                 }
                             }
-                            SshTransportCommand::TrackedData { bytes, guard, completed } => {
+                            SshTransportCommand::TrackedData { bytes, guard, require_idle_output, completed } => {
                                 use std::task::Poll;
                                 use SshTrackedWriteOutcome::*;
                                 let mut offset = 0;
@@ -2541,7 +2541,7 @@ impl SshTransportClient {
                                     Some((token, guard)) => (token, Some(guard)),
                                     None => (shutdown.clone(), None),
                                 };
-                                if guard.is_some() && (pending_output.is_some() || !output_batcher.is_empty()) {
+                                if require_idle_output && (pending_output.is_some() || !output_batcher.is_empty()) {
                                     completed(Rejected);
                                     continue;
                                 }
@@ -2555,7 +2555,11 @@ impl SshTransportClient {
                                         size = channel.writable_packet_size() => size,
                                     };
                                     if writable == 0 {
-                                        if offset == 0 && guard.is_some() { break; }
+                                        if offset == 0 && require_idle_output { break; }
+                                        // The outer flush deadline is not polled while waiting for credit.
+                                        if pending_output.is_none() && let Some(bytes) = output_batcher.take_flush() {
+                                            pending_output.set(Some(output_tx.send(bytes)));
+                                        }
                                         if let Some(send) = pending_output.as_mut().as_pin_mut() {
                                             let sent = tokio::select! {
                                                 biased;

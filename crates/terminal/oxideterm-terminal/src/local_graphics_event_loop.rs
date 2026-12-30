@@ -95,6 +95,7 @@ pub(crate) enum LocalGraphicsMsg {
 /// The reader compares the displayed terminal and prompt state immediately before its first write.
 pub(crate) struct LocalObservedInput {
     pub(crate) bytes: Zeroizing<Vec<u8>>,
+    pub(crate) tmux_epoch: Option<u64>,
     pub(crate) tmux_replies: VecDeque<(usize, crate::tmux::ExternalReply)>,
     pub(crate) observed: (u64, u64, u64),
     pub(crate) input_version: Arc<std::sync::atomic::AtomicU64>,
@@ -695,6 +696,7 @@ where
                         let mut writing =
                             Writing::new(Cow::Owned(std::mem::take(&mut *input.bytes)));
                         writing.permit = permit;
+                        writing.tmux_epoch = input.tmux_epoch;
                         writing.observed = Some(input);
                         state.write_list.push_back(writing);
                     } else {
@@ -1136,15 +1138,28 @@ where
         state.ensure_next();
 
         'write_many: while let Some(mut current) = state.take_current() {
-            if let Some(epoch) = current.tmux_epoch
-                && (state
+            if let Some(epoch) = current.tmux_epoch {
+                let Some(controller) = state
                     .tmux_controller
                     .as_ref()
-                    .is_none_or(|c| c.epoch() != epoch)
-                    || current.tmux_reply.as_ref().is_some_and(|tag| !tag.valid()))
-            {
-                state.goto_next();
-                continue;
+                    .filter(|c| c.owns_control_line(epoch))
+                else {
+                    state.goto_next();
+                    continue;
+                };
+                if !matches!(current.tmux_reply, Some(crate::tmux::ReplyTag::AbortedLine))
+                    && (controller.epoch() != epoch
+                        || current.tmux_reply.as_ref().is_some_and(|tag| !tag.valid())
+                        || current
+                            .observed
+                            .as_ref()
+                            .and_then(|input| input.tmux_replies.front())
+                            .is_some_and(|(_, tag)| !tag.valid()))
+                    && !current.abort_tmux_line()
+                {
+                    state.goto_next();
+                    continue;
+                }
             }
             if let Some((token, _)) = &current.shell_completion
                 && !state.owns_shell_channel(token)
@@ -1198,6 +1213,9 @@ where
                 let Some(result) = current.write_next(self.pty.writer()) else {
                     if let (Some(input), Some(version)) = (&current.observed, claimed) {
                         input.release_unwritten_version(version);
+                    }
+                    if current.abort_tmux_line() {
+                        continue 'write_one;
                     }
                     state.goto_next();
                     continue 'write_many;
@@ -1904,6 +1922,22 @@ impl Writing {
         self.written += amount;
     }
 
+    fn abort_tmux_line(&mut self) -> bool {
+        if self.tmux_epoch.is_none() || self.written == 0 || self.source[self.written - 1] == b'\n'
+        {
+            return false;
+        }
+        // The outer control reader parses one LF-delimited line at a time.
+        // A bare LF would execute the partial send-keys. An invalid octal
+        // escape makes tmux reject that line, without forwarding more keys.
+        let mut abort = Self::new(Cow::Borrowed(b" \\400\n"));
+        abort.tmux_epoch = self.tmux_epoch;
+        abort.tmux_reply = Some(crate::tmux::ReplyTag::AbortedLine);
+        abort.permit = self.permit.take();
+        *self = abort;
+        true
+    }
+
     fn write_next(&self, writer: &mut (impl Write + ?Sized)) -> Option<io::Result<usize>> {
         if self
             .observed
@@ -1931,6 +1965,12 @@ impl Writing {
 
 impl Drop for Writing {
     fn drop(&mut self) {
+        if self.tmux_epoch.is_some()
+            && self.observed.is_none()
+            && let Cow::Owned(bytes) = &mut self.source
+        {
+            bytes.zeroize();
+        }
         if let Some(input) = self.observed.take() {
             use crate::ObservedInputOutcome::*;
             let outcome = if self.finished() {
@@ -2009,10 +2049,17 @@ mod tests {
             poller: Arc::new(Poller::new().unwrap()),
             input_space: Arc::new(tokio::sync::Semaphore::new(1024)),
         };
-        let (output, consumer) =
-            backlog::output_channel(|_: &u8| crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES);
+        let (wake, activity) = crate::activity::terminal_activity_channel();
+        let (output, consumer) = backlog::output_channel(
+            |_: &u8| crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
+            wake,
+        );
         output.send(7).unwrap();
         assert!(!output.ready());
+        assert_eq!(
+            futures_util::FutureExt::now_or_never(activity.notified()),
+            Some(true)
+        );
         let input = || LocalGraphicsMsg::Input(Cow::Borrowed(b"abc"));
         sender.send(input()).unwrap();
         let (_, in_flight) = rx.try_recv().unwrap();
@@ -2059,6 +2106,7 @@ mod tests {
         let mut writing = Writing::new(Cow::Owned(b"abcdef".to_vec()));
         writing.observed = Some(Box::new(LocalObservedInput {
             bytes: Default::default(),
+            tmux_epoch: None,
             tmux_replies: Default::default(),
             observed: (0, 0, 0),
             input_version: Default::default(),
@@ -2079,6 +2127,20 @@ mod tests {
             receipt.blocking_recv().unwrap(),
             crate::ObservedInputOutcome::PartiallyDelivered
         );
+
+        // A partial outer command must neither execute nor absorb the next command.
+        let mut routed = Writing::new(Cow::Owned(b"send-keys -H -t %1 61 62\n".to_vec()));
+        routed.tmux_epoch = Some(1);
+        assert!(!routed.abort_tmux_line());
+        let mut wire = [0; b"send-keys -H -t %1 61".len()];
+        let n = routed.write_next(&mut &mut wire[..]).unwrap().unwrap();
+        routed.advance(n);
+        assert!(routed.abort_tmux_line());
+        let mut output = wire.to_vec();
+        let n = routed.write_next(&mut output).unwrap().unwrap();
+        routed.advance(n);
+        assert_eq!(output, b"send-keys -H -t %1 61 \\400\n");
+        assert!(!routed.abort_tmux_line());
     }
 
     #[test]

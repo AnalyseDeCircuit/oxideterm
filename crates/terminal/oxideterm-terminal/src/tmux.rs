@@ -274,22 +274,33 @@ pub(crate) enum ReplyTag {
     Query(BootstrapQuery),
     External(ExternalReply),
     PendingExternal,
+    AbortedLine,
+}
+
+impl ExternalReply {
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Tunnel(child, epoch, inner) => {
+                child.upgrade().is_some_and(|d| d.epoch() == *epoch) && inner.valid()
+            }
+            _ => true,
+        }
+    }
 }
 
 impl ReplyTag {
-    pub(crate) fn destination(&self) -> Option<(std::sync::Weak<TmuxDisplay>, u64)> {
-        if let Self::External(ExternalReply::Tunnel(child, epoch, inner)) = self {
-            inner
-                .destination()
-                .or_else(|| Some((child.clone(), *epoch)))
-        } else {
-            None
+    pub(crate) fn destinations(&self) -> Vec<(std::sync::Weak<TmuxDisplay>, u64)> {
+        let mut chain = Vec::new();
+        let mut tag = self;
+        while let Self::External(ExternalReply::Tunnel(child, epoch, inner)) = tag {
+            chain.push((child.clone(), *epoch));
+            tag = inner;
         }
+        chain
     }
 
     pub(crate) fn valid(&self) -> bool {
-        self.destination()
-            .is_none_or(|(child, epoch)| child.upgrade().is_some_and(|d| d.epoch() == epoch))
+        !matches!(self, Self::External(tag) if !tag.valid())
     }
 }
 
@@ -1014,7 +1025,10 @@ impl TmuxDisplay {
             .unwrap_or_else(|p| p.into_inner())
             .iter_mut()
         {
-            if !matches!(reply, ReplyTag::External(ExternalReply::Action(_))) {
+            if !matches!(
+                reply,
+                ReplyTag::External(ExternalReply::Action(_)) | ReplyTag::AbortedLine
+            ) {
                 *reply = ReplyTag::Query(BootstrapQuery::Ignore);
             }
         }
@@ -1381,7 +1395,7 @@ impl BootstrapReply {
         const MAX_REPLY_BYTES: usize = 32 * 1024 * 1024;
         const MAX_REPLY_LINES: usize = 65536;
         const PREVIEW_BYTES: usize = 256 * 4;
-        if self.overflow {
+        if self.overflow || matches!(self.query, ReplyTag::AbortedLine) {
             return;
         }
         if self.diagnostic.len() < PREVIEW_BYTES {
@@ -1415,6 +1429,8 @@ impl BootstrapReply {
 
 pub(crate) struct TmuxController {
     stream: ControlStream,
+    // A session switch invalidates targets but does not replace the outer line reader.
+    control_since: Option<u64>,
     display: Arc<TmuxDisplay>,
     listener: LocalEventListener,
     panes: HashMap<PaneId, TmuxPane>,
@@ -1448,6 +1464,11 @@ pub(crate) struct TmuxController {
 }
 
 impl TmuxController {
+    pub(crate) fn owns_control_line(&self, epoch: u64) -> bool {
+        self.control_since
+            .is_some_and(|since| epoch >= since && epoch <= self.epoch())
+    }
+
     pub(crate) fn epoch(&self) -> u64 {
         self.display.epoch()
     }
@@ -1483,6 +1504,7 @@ impl TmuxController {
     ) -> Self {
         Self {
             stream: ControlStream::new(),
+            control_since: None,
             display,
             listener,
             panes: HashMap::new(),
@@ -1796,6 +1818,7 @@ impl TmuxController {
         self.mode_capture = false;
         self.display.set_client_color_reporting(false);
         self.display.enter();
+        self.control_since = Some(self.epoch());
         outcome.discard_commands();
         self.active_reply = None;
         outcome.push(
@@ -1814,6 +1837,7 @@ impl TmuxController {
     }
 
     fn leave(&mut self, outcome: &mut TmuxAdvance) {
+        self.control_since = None;
         self.display.leave();
         outcome.discard_commands();
         outcome.entered = false;
@@ -1889,6 +1913,10 @@ impl TmuxController {
             self.active_reply = Some(reply);
             return;
         }
+        // Consume the outer parse error without exposing a partial command in diagnostics.
+        if matches!(reply.query, ReplyTag::AbortedLine) {
+            return;
+        }
         let succeeded = succeeded && !reply.overflow;
         if reply.overflow {
             self.display
@@ -1924,7 +1952,7 @@ impl TmuxController {
                 ExternalReply::Ignore | ExternalReply::Epoch(_) | ExternalReply::Tunnel(..),
             ) => BootstrapQuery::Ignore,
             ReplyTag::Query(query) => query,
-            ReplyTag::PendingExternal => BootstrapQuery::Ignore,
+            ReplyTag::PendingExternal | ReplyTag::AbortedLine => BootstrapQuery::Ignore,
         };
         match query {
             BootstrapQuery::Ignore => {
@@ -3892,7 +3920,20 @@ mod tests {
             display.ui_state().unwrap().error,
             Some(format!("first\n{}", "界".repeat(250)))
         );
+        display.register_written_reply(ReplyTag::AbortedLine);
         display.register_written_reply(ReplyTag::Query(BootstrapQuery::Sessions));
+        controller
+            .advance(
+                b"%begin 1 5 1\nparse error: partial key data\n%error 1 5 1\n",
+                |_| {},
+                false,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            display.ui_state().unwrap().error,
+            Some(format!("first\n{}", "界".repeat(250)))
+        );
         controller
             .advance(b"%begin 1 2 1\n$1 partial\n", |_| {}, false, |_| {})
             .unwrap();

@@ -259,16 +259,17 @@ impl SshParser {
         let epoch = display.epoch();
         let destination = display.clone();
         let command = if let Some(reply) = reply {
-            let nested = reply.destination();
+            let nested = reply.destinations();
             SshTransportCommand::TrackedData {
                 bytes: zeroize::Zeroizing::new(command),
+                require_idle_output: false,
                 guard: Some((
                     self.tmux_cancel.clone(),
                     Box::new(move |send| {
                         if destination.epoch() != epoch
-                            || nested.as_ref().is_some_and(|(child, id)| {
-                                child.upgrade().is_none_or(|d| d.epoch() != *id)
-                            })
+                            || nested
+                                .iter()
+                                .any(|(child, id)| child.upgrade().is_none_or(|d| d.epoch() != *id))
                         {
                             return false;
                         }
@@ -954,6 +955,7 @@ impl SshParser {
         // Reuse the ordered transport backlog. Only one MIME packet is outstanding.
         let _ = self.send_command(SshTransportCommand::TrackedData {
             bytes,
+            require_idle_output: true,
             // The guard reports permission, not write progress. A pending
             // first poll must remain cancellable and retry when writable.
             guard: Some((
@@ -1019,6 +1021,7 @@ impl SshParser {
         let (reply, receipt) = tokio::sync::oneshot::channel();
         permit.send(SshTransportCommand::TrackedData {
             bytes: zeroize::Zeroizing::new(bytes),
+            require_idle_output: true,
             guard: Some((
                 cancelled,
                 Box::new(move |send| destination.epoch() == epoch && guard(send)),

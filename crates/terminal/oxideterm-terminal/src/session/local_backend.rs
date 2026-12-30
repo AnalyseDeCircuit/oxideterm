@@ -97,7 +97,9 @@ impl TerminalSessionBackend for LocalPtySession {
         } else {
             std::borrow::Cow::Borrowed(input)
         };
+        let epoch = self.tmux_display.epoch();
         let commands = self.tmux_display.pinned_commands(&encoded);
+        let tmux_epoch = commands.is_some().then_some(epoch);
         let (bytes, tmux_replies) = if let Some((commands, replies)) = commands {
             if let std::borrow::Cow::Owned(encoded) = &mut encoded {
                 zeroize::Zeroize::zeroize(encoded);
@@ -124,6 +126,7 @@ impl TerminalSessionBackend for LocalPtySession {
                 crate::local_graphics_event_loop::LocalGraphicsMsg::ObservedInput(Box::new(
                     crate::local_graphics_event_loop::LocalObservedInput {
                         bytes: zeroize::Zeroizing::new(bytes),
+                        tmux_epoch,
                         tmux_replies,
                         observed,
                         input_version,

@@ -268,6 +268,7 @@ impl Run {
         Poll::Write(
             SshTransportCommand::TrackedData {
                 bytes: encoded,
+                require_idle_output: true,
                 guard: Some((
                     self.cancel.clone(),
                     Box::new(move |write| {

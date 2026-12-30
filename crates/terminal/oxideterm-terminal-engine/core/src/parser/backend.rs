@@ -48,7 +48,7 @@ pub struct ByteParser {
     value: u16,
     intermediates: ArrayVec<u8, 3>,
     ignored: bool,
-    csi_padding: bool,
+    del_padding: bool,
     partial: ArrayVec<u8, 4>,
     string_pending: u8,
     st_tail: crate::stream::StTail,
