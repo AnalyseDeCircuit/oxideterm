@@ -230,6 +230,9 @@ impl WorkspaceApp {
             sftp::SftpWorkspaceEvent::OpenFileRequested { pane, file } => {
                 self.open_or_preview_sftp_file(*pane, file, cx);
             }
+            sftp::SftpWorkspaceEvent::OpenSqlitePreviewRequested { pane, file } => {
+                self.open_sftp_file_in_sqlite_active_window(*pane, file, cx);
+            }
             sftp::SftpWorkspaceEvent::TransferStateRequested { id, state } => {
                 self.set_sftp_transfer_state(*id, *state, cx);
             }

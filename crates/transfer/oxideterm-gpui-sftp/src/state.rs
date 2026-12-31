@@ -392,6 +392,10 @@ pub enum SftpWorkspaceEvent {
         pane: SftpPane,
         file: SftpFileEntry,
     },
+    OpenSqlitePreviewRequested {
+        pane: SftpPane,
+        file: SftpFileEntry,
+    },
     TransferStateRequested {
         id: u64,
         state: SftpTransferState,

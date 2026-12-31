@@ -1357,6 +1357,37 @@ impl SftpWorkspaceEntity {
                 }
                 if let Some(owner) = asset_owner.as_ref() {
                     match owner.kind() {
+                        AssetFileKind::Document
+                            if matches!(
+                                owner.mime_type(),
+                                "application/vnd.sqlite3" | "application/x-sqlite3"
+                            ) =>
+                        {
+                            let pane = self.preview_pane.unwrap_or(SftpPane::Remote);
+                            let remote_path = self.preview_path.clone().unwrap_or_default();
+                            let name = Path::new(&remote_path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| remote_path.clone());
+                            self.begin_dialog_exit(std::time::Duration::ZERO, cx);
+                            cx.emit(SftpWorkspaceEvent::OpenSqlitePreviewRequested {
+                                pane,
+                                file: SftpFileEntry {
+                                    name,
+                                    path: remote_path,
+                                    file_type: SftpFileType::File,
+                                    size: 0,
+                                    size_known: false,
+                                    modified: None,
+                                    permissions: None,
+                                    owner: None,
+                                    group: None,
+                                    is_symlink: false,
+                                    symlink_target: None,
+                                },
+                            });
+                            return true;
+                        }
                         AssetFileKind::Document => {
                             if let Some(view) = &self.preview_plugin {
                                 view.set_source(owner.clone(), cx);

@@ -145,6 +145,17 @@ impl WorkspaceApp {
                 SftpPane::Remote => self.sftp_view().read(cx).remote_path.clone(),
             };
             self.set_sftp_path(pane, join_sftp_path(&base, &file.name), cx);
+        } else if !open_in_editor
+            && std::path::Path::new(&file.name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("sqlite") || ext.eq_ignore_ascii_case("sqlite3")
+                })
+        {
+            // Explicit SQLite extensions open directly in the built-in read-only workbench
+            // (reusing SFTP SnapshotDir + WAL consistency checks) without touching PluginFilePreview.
+            self.open_sftp_file_in_sqlite_active_window(pane, file, cx);
         } else if pane == SftpPane::Remote {
             // The backend may recognize an executable by its header even without an extension.
             let plugin_preview = {
