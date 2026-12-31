@@ -1183,6 +1183,7 @@
         "sftp_console": "SFTP 控制台",
         "port_forwarding": "端口转发",
         "disconnect": "断开",
+        "disconnect_and_remove": "断开并移除会话",
         "reconnect": "重新连接",
         "edit_and_reconnect": "修改并重连",
         "remove_session": "移除会话",

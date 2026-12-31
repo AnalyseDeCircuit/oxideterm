@@ -1195,6 +1195,7 @@
         "sftp": "SFTP",
         "sftp_console": "SFTP-Konsole",
         "disconnect": "Trennen",
+        "disconnect_and_remove": "Trennen & entfernen",
         "reconnect": "Erneut verbinden",
         "edit_and_reconnect": "Bearbeiten & verbinden",
         "remove_session": "Sitzung entfernen",

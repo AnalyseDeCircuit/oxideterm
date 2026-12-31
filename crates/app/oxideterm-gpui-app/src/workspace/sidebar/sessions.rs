@@ -992,6 +992,9 @@ impl SessionPanelHost for WorkspaceApp {
                 SessionNodeRowAction::Disconnect => {
                     self.disconnect_standalone_connection(&id, window, cx)
                 }
+                SessionNodeRowAction::DisconnectAndRemove => {
+                    self.disconnect_and_remove_standalone_connection(&id, window, cx)
+                }
                 SessionNodeRowAction::Remove => self.remove_standalone_connection(&id, window, cx),
                 _ => self.reconnect_standalone_connection(&id, window, cx),
             },
@@ -999,7 +1002,7 @@ impl SessionPanelHost for WorkspaceApp {
                 SessionNodeRowAction::Disconnect => {
                     self.disconnect_plugin_connection(&instance_id, cx)
                 }
-                SessionNodeRowAction::Remove => {
+                SessionNodeRowAction::DisconnectAndRemove | SessionNodeRowAction::Remove => {
                     self.remove_plugin_connection(&instance_id, window, cx)
                 }
                 _ => self.reconnect_plugin_connection(&instance_id, cx),
@@ -1016,6 +1019,9 @@ impl SessionPanelHost for WorkspaceApp {
             }
             Lifecycle(id, SessionNodeRowAction::Disconnect) => {
                 self.request_disconnect_ssh_node(&id, window, cx)
+            }
+            Lifecycle(id, SessionNodeRowAction::DisconnectAndRemove) => {
+                self.request_disconnect_and_remove_ssh_node(&id, window, cx)
             }
             Lifecycle(id, SessionNodeRowAction::Connect | SessionNodeRowAction::Reconnect)
             | Terminal(id) => {

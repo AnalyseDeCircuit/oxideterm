@@ -606,11 +606,34 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.request_disconnect_ssh_node_with_removal(node_id, false, window, cx);
+    }
+
+    pub(in crate::workspace) fn request_disconnect_and_remove_ssh_node(
+        &mut self,
+        node_id: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_disconnect_ssh_node_with_removal(node_id, true, window, cx);
+    }
+
+    fn request_disconnect_ssh_node_with_removal(
+        &mut self,
+        node_id: &NodeId,
+        remove_after_disconnect: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(node) = self.ssh_nodes.get(node_id) else {
             return;
         };
         if !self.ssh_close_confirmation_enabled() {
-            self.disconnect_ssh_node(node_id, window, cx);
+            if remove_after_disconnect {
+                self.disconnect_and_remove_ssh_node(node_id, window, cx);
+            } else {
+                self.disconnect_ssh_node(node_id, window, cx);
+            }
             return;
         }
         let title = node.title.trim();
@@ -626,10 +649,24 @@ impl WorkspaceApp {
                 WorkspaceOverlayConfirmKind::NodeDisconnect {
                     node_id: node_id.clone(),
                     display_name: Arc::from(display_name),
+                    remove_after_disconnect,
                 },
                 cx,
             );
         });
+    }
+
+    pub(in crate::workspace) fn disconnect_and_remove_ssh_node(
+        &mut self,
+        node_id: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_reconnect_for_node(node_id, cx);
+        self.disconnect_ssh_node(node_id, window, cx);
+        if self.ssh_nodes.contains_key(node_id) {
+            self.remove_session_tree_for_replacement(node_id, window, cx);
+        }
     }
 
     pub(in crate::workspace) fn cancel_node_disconnect_confirm(&mut self, cx: &mut Context<Self>) {
@@ -650,11 +687,19 @@ impl WorkspaceApp {
         }
         let skip_future_confirmations = self.skip_future_ssh_close_confirmations;
         self.skip_future_ssh_close_confirmations = false;
-        if let Some(WorkspaceOverlayConfirmEffect::DisconnectNode { node_id }) = effect {
+        if let Some(WorkspaceOverlayConfirmEffect::DisconnectNode {
+            node_id,
+            remove_after_disconnect,
+        }) = effect
+        {
             if skip_future_confirmations {
                 self.disable_future_ssh_close_confirmations(cx);
             }
-            self.disconnect_ssh_node(&node_id, window, cx);
+            if remove_after_disconnect {
+                self.disconnect_and_remove_ssh_node(&node_id, window, cx);
+            } else {
+                self.disconnect_ssh_node(&node_id, window, cx);
+            }
         }
     }
 

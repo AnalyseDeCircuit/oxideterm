@@ -310,6 +310,7 @@ pub(in crate::workspace) enum WorkspaceOverlayConfirmKind {
     NodeDisconnect {
         node_id: NodeId,
         display_name: Arc<str>,
+        remove_after_disconnect: bool,
     },
 }
 
@@ -323,8 +324,13 @@ pub(in crate::workspace) struct WorkspaceOverlayConfirmSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceOverlayConfirmEffect {
     ResetSettings,
-    ClearCommandHistory { all: bool },
-    DisconnectNode { node_id: NodeId },
+    ClearCommandHistory {
+        all: bool,
+    },
+    DisconnectNode {
+        node_id: NodeId,
+        remove_after_disconnect: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -743,11 +749,14 @@ impl WorkspaceOverlayEntity {
                 WorkspaceOverlayConfirmKind::SettingsReset => {
                     Some(WorkspaceOverlayConfirmEffect::ResetSettings)
                 }
-                WorkspaceOverlayConfirmKind::NodeDisconnect { node_id, .. } => {
-                    Some(WorkspaceOverlayConfirmEffect::DisconnectNode {
-                        node_id: node_id.clone(),
-                    })
-                }
+                WorkspaceOverlayConfirmKind::NodeDisconnect {
+                    node_id,
+                    remove_after_disconnect,
+                    ..
+                } => Some(WorkspaceOverlayConfirmEffect::DisconnectNode {
+                    node_id: node_id.clone(),
+                    remove_after_disconnect: *remove_after_disconnect,
+                }),
                 WorkspaceOverlayConfirmKind::LegalNotice
                 | WorkspaceOverlayConfirmKind::ThirdPartyNotices
                 | WorkspaceOverlayConfirmKind::NativeUpdateReleaseNotes => None,
@@ -2327,6 +2336,7 @@ mod tests {
                 WorkspaceOverlayConfirmKind::NodeDisconnect {
                     node_id: NodeId("node-a".to_string()),
                     display_name: Arc::from("Node A"),
+                    remove_after_disconnect: false,
                 },
                 cx,
             );

@@ -1182,6 +1182,7 @@
         "sftp": "SFTP",
         "sftp_console": "SFTP コンソール",
         "disconnect": "切断",
+        "disconnect_and_remove": "切断してセッションを削除",
         "reconnect": "再接続",
         "edit_and_reconnect": "編集して再接続",
         "remove_session": "セッションを削除",

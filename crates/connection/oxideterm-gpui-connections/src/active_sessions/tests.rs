@@ -12,30 +12,48 @@ mod terminal_open_tests {
     use super::*;
 
     #[test]
-    fn node_row_actions_keep_disconnect_and_removal_separate() {
+    fn node_row_actions_expose_disconnect_and_remove_for_live_sessions() {
         use SessionNodeRowAction::*;
         for (status, expected) in [
-            (ActiveSessionStatus::Active, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connected, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connecting, [Some(Disconnect), None]),
+            (
+                ActiveSessionStatus::Active,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
+            (
+                ActiveSessionStatus::Connected,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
+            (
+                ActiveSessionStatus::Connecting,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
             (ActiveSessionStatus::Error, [Some(Reconnect), Some(Remove)]),
             (ActiveSessionStatus::Idle, [Some(Connect), Some(Remove)]),
         ] {
             assert_eq!(session_node_row_actions(status, false), expected);
             assert_eq!(
                 session_node_row_actions(status, true),
-                [Some(CancelReconnect), None]
+                [Some(CancelReconnect), Some(DisconnectAndRemove)]
             );
         }
     }
 
     #[test]
-    fn standalone_lifecycle_actions_do_not_remove_live_or_connecting_sessions() {
+    fn standalone_lifecycle_actions_expose_disconnect_and_remove_for_live_sessions() {
         use SessionNodeRowAction::*;
         for (status, expected) in [
-            (ActiveSessionStatus::Active, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connected, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connecting, [Some(Disconnect), None]),
+            (
+                ActiveSessionStatus::Active,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
+            (
+                ActiveSessionStatus::Connected,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
+            (
+                ActiveSessionStatus::Connecting,
+                [Some(Disconnect), Some(DisconnectAndRemove)],
+            ),
             (ActiveSessionStatus::Error, [Some(Reconnect), Some(Remove)]),
             (ActiveSessionStatus::Idle, [Some(Reconnect), Some(Remove)]),
         ] {

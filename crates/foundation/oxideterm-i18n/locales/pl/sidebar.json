@@ -1211,6 +1211,7 @@
         "sftp_console": "Konsola SFTP",
         "port_forwarding": "Przekierowanie portów",
         "disconnect": "Rozłącz",
+        "disconnect_and_remove": "Rozłącz i usuń",
         "reconnect": "Połącz ponownie",
         "edit_and_reconnect": "Edytuj i połącz ponownie",
         "remove_session": "Usuń sesję",

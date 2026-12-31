@@ -1182,6 +1182,7 @@
         "sftp": "SFTP",
         "sftp_console": "Bảng điều khiển SFTP",
         "disconnect": "Ngắt kết nối",
+        "disconnect_and_remove": "Ngắt kết nối & xóa phiên",
         "reconnect": "Kết nối lại",
         "edit_and_reconnect": "Sửa và kết nối lại",
         "remove_session": "Xóa phiên",

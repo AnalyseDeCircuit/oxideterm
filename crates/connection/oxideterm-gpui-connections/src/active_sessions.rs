@@ -35,6 +35,7 @@ pub enum SessionNodeRowAction {
     Connect,
     Reconnect,
     Disconnect,
+    DisconnectAndRemove,
     CancelReconnect,
     Remove,
 }
@@ -45,12 +46,12 @@ pub fn session_node_row_actions(
 ) -> [Option<SessionNodeRowAction>; 2] {
     use SessionNodeRowAction::*;
     if reconnecting {
-        return [Some(CancelReconnect), None];
+        return [Some(CancelReconnect), Some(DisconnectAndRemove)];
     }
     match status {
         ActiveSessionStatus::Active
         | ActiveSessionStatus::Connected
-        | ActiveSessionStatus::Connecting => [Some(Disconnect), None],
+        | ActiveSessionStatus::Connecting => [Some(Disconnect), Some(DisconnectAndRemove)],
         ActiveSessionStatus::Error => [Some(Reconnect), Some(Remove)],
         ActiveSessionStatus::Idle => [Some(Connect), Some(Remove)],
     }
@@ -63,7 +64,7 @@ pub fn standalone_session_actions(
     match status {
         ActiveSessionStatus::Active
         | ActiveSessionStatus::Connected
-        | ActiveSessionStatus::Connecting => [Some(Disconnect), None],
+        | ActiveSessionStatus::Connecting => [Some(Disconnect), Some(DisconnectAndRemove)],
         ActiveSessionStatus::Error | ActiveSessionStatus::Idle => [Some(Reconnect), Some(Remove)],
     }
 }
@@ -74,7 +75,7 @@ pub fn plugin_session_actions(
 ) -> [Option<SessionNodeRowAction>; 2] {
     use SessionNodeRowAction::*;
     if is_live {
-        [Some(Disconnect), None]
+        [Some(Disconnect), Some(DisconnectAndRemove)]
     } else if supports_reconnect {
         [Some(Reconnect), Some(Remove)]
     } else {

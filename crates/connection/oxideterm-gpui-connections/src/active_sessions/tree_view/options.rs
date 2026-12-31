@@ -275,6 +275,12 @@ impl SessionTree<'_> {
                         "sessions.tree.actions.disconnect",
                         SessionActionVariant::Danger,
                     ),
+                    SessionNodeRowAction::DisconnectAndRemove => (
+                        "disconnect-and-remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.disconnect_and_remove",
+                        SessionActionVariant::Danger,
+                    ),
                     SessionNodeRowAction::Remove => (
                         "remove",
                         LucideIcon::Trash2,
@@ -313,6 +319,12 @@ impl SessionTree<'_> {
                         "disconnect",
                         LucideIcon::WifiOff,
                         "sessions.tree.actions.disconnect",
+                        SessionActionVariant::Danger,
+                    ),
+                    SessionNodeRowAction::DisconnectAndRemove => (
+                        "disconnect-and-remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.disconnect_and_remove",
                         SessionActionVariant::Danger,
                     ),
                     SessionNodeRowAction::Remove => (
@@ -551,6 +563,12 @@ impl SessionTree<'_> {
                         "disconnect",
                         LucideIcon::WifiOff,
                         "sessions.tree.actions.disconnect",
+                        true,
+                    ),
+                    SessionNodeRowAction::DisconnectAndRemove => (
+                        "disconnect-and-remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.disconnect_and_remove",
                         true,
                     ),
                     SessionNodeRowAction::CancelReconnect => (

@@ -1183,6 +1183,7 @@
         "sftp_console": "Konsol SFTP",
         "port_forwarding": "Penerusan Port",
         "disconnect": "Putuskan",
+        "disconnect_and_remove": "Putuskan & hapus sesi",
         "reconnect": "Hubungkan Ulang",
         "edit_and_reconnect": "Sunting & Hubungkan Ulang",
         "remove_session": "Hapus Sesi",

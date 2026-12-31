@@ -513,6 +513,27 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn disconnect_and_remove_standalone_connection(
+        &mut self,
+        connection_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.standalone_connections.record(connection_id).is_none() {
+            return;
+        }
+        self.disconnect_standalone_connection(connection_id, window, cx);
+        self.expanded_standalone_connections.remove(connection_id);
+        self.standalone_connections.remove(connection_id);
+        self.finish_removed_session_records(
+            &Default::default(),
+            &std::collections::HashSet::from([connection_id.to_owned()]),
+            cx,
+        );
+        self.sync_session_retention(cx);
+        cx.notify();
+    }
+
     pub(in crate::workspace) fn remove_standalone_connection(
         &mut self,
         connection_id: &str,

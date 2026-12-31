@@ -1183,6 +1183,7 @@
         "sftp_console": "SFTP Konsolu",
         "port_forwarding": "Port Yönlendirme",
         "disconnect": "Bağlantıyı Kes",
+        "disconnect_and_remove": "Bağlantıyı kes ve kaldır",
         "reconnect": "Yeniden Bağlan",
         "edit_and_reconnect": "Düzenle ve Yeniden Bağlan",
         "remove_session": "Oturumu Kaldır",
