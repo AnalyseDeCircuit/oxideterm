@@ -475,11 +475,9 @@ impl Catalog<'_> {
                     SessionManagerDisplayItem::Telnet(_) => {
                         ("telnet-profile", LucideIcon::Terminal, "Telnet".to_owned())
                     }
-                    SessionManagerDisplayItem::Ftp(profile) => (
-                        "ftp-profile",
-                        LucideIcon::FolderSync,
-                        if profile.tls { "FTPS" } else { "FTP" }.to_owned(),
-                    ),
+                    SessionManagerDisplayItem::Ftp(_) => {
+                        ("ftp-profile", LucideIcon::FolderSync, item.protocol_badge()?)
+                    }
                     SessionManagerDisplayItem::Mosh(_) => {
                         ("mosh-profile", LucideIcon::Wifi, "Mosh".to_owned())
                     }

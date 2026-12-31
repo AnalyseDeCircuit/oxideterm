@@ -384,6 +384,8 @@ impl PaletteStyle {
                         })
                         .child(self.render_command_palette_icon_slot(
                             LucideIcon::Search,
+                            None,
+                            false,
                             rgb(self.tokens.ui.text_muted),
                         ))
                         .child(div().ml(px(8.0)).flex_1().min_w_0().child(input)),
