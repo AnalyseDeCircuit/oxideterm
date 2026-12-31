@@ -493,8 +493,27 @@ impl GeneralPage<'_> {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub fn launch_at_login_settings_card(&self, cx: &App) -> AnyElement {
+        let restore = self.select_setting_row(
+            "settings_view.general.startup_workspace_restore",
+            "settings_view.general.startup_workspace_restore_hint",
+            SettingsSelect::StartupWorkspaceRestore,
+            startup_workspace_restore_label(
+                self.settings.general.startup_workspace_restore,
+                self.i18n,
+            ),
+            self.tokens.metrics.settings_select_width,
+            cx,
+        );
+        self.settings_card(
+            "settings_view.general.startup",
+            "",
+            self.separated_settings_rows(vec![self.launch_at_login_row(cx), restore]),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn launch_at_login_row(&self, cx: &App) -> AnyElement {
         let launch_at_login = self.state.read(cx).launch_at_login_snapshot();
         let mut description = div().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(
             div()
@@ -535,22 +554,18 @@ impl GeneralPage<'_> {
             self.action(GeneralRequest::OpenLoginItems),
         );
 
-        self.settings_card(
-            "settings_view.general.startup",
-            "",
-            vec![settings_row(
-                &self.tokens,
-                div()
-                    .child(self.i18n.t("settings_view.general.launch_at_login"))
-                    .into_any_element(),
-                Some(description.into_any_element()),
-                manage_button.into_any_element(),
-            )],
+        settings_row(
+            &self.tokens,
+            div()
+                .child(self.i18n.t("settings_view.general.launch_at_login"))
+                .into_any_element(),
+            Some(description.into_any_element()),
+            manage_button.into_any_element(),
         )
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub fn launch_at_login_settings_card(&self, cx: &App) -> AnyElement {
+    fn launch_at_login_row(&self, cx: &App) -> AnyElement {
         let launch_at_login = self.state.read(cx).launch_at_login_snapshot();
         let loading = launch_at_login.pending;
         let enabled = launch_at_login.enabled;
@@ -611,17 +626,13 @@ impl GeneralPage<'_> {
                 .into_any_element()
         });
 
-        self.settings_card(
-            "settings_view.general.startup",
-            "",
-            vec![settings_row(
-                &self.tokens,
-                div()
-                    .child(self.i18n.t("settings_view.general.launch_at_login"))
-                    .into_any_element(),
-                status,
-                control.into_any_element(),
-            )],
+        settings_row(
+            &self.tokens,
+            div()
+                .child(self.i18n.t("settings_view.general.launch_at_login"))
+                .into_any_element(),
+            status,
+            control.into_any_element(),
         )
     }
 

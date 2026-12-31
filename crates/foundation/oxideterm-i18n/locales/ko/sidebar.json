@@ -1192,7 +1192,10 @@
         "drill_in": "드릴 인 (다음 홉)",
         "saved_next_hop": "저장된 연결을 다음 홉으로 사용...",
         "connect": "연결",
-        "save_as_connection": "연결로 저장..."
+        "save_as_connection": "연결로 저장...",
+        "reconnect_all": "모두 다시 연결",
+        "restored_tab_hint": "이전 작업 공간에서 복원되었습니다. 아래를 클릭하여 다시 연결하세요.",
+        "restored_tab_auth_required": "대화형 인증이 필요합니다. 아래를 클릭하여 연결하세요."
       }
     },
     "actions": {

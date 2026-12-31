@@ -88,6 +88,8 @@ pub enum SettingsKeybindingScopeFilter {
 pub enum SettingsSelect {
     PluginMarketplaceSort,
     Language,
+    #[cfg(not(target_family = "wasm"))]
+    StartupWorkspaceRestore,
     UpdateChannel,
     UpdateSource,
     DiagnosticsLogLevel,

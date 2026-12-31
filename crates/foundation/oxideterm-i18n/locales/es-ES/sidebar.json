@@ -1205,7 +1205,10 @@
         "drill_in": "Siguiente salto",
         "saved_next_hop": "Siguiente salto guardado...",
         "connect": "Conectar",
-        "save_as_connection": "Guardar conexión"
+        "save_as_connection": "Guardar conexión",
+        "reconnect_all": "Reconectar todo",
+        "restored_tab_hint": "Restaurado desde tu espacio de trabajo anterior. Haz clic abajo para reconectar.",
+        "restored_tab_auth_required": "Se requiere autenticación interactiva. Haz clic abajo para conectar."
       }
     },
     "actions": {

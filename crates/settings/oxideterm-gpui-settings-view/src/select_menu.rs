@@ -159,6 +159,35 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 }
                 Some(popup)
             }
+            #[cfg(not(target_family = "wasm"))]
+            (SettingsTab::General, SettingsSelect::StartupWorkspaceRestore) => {
+                use oxideterm_settings::StartupWorkspaceRestoreMode::*;
+
+                let mut popup = select_overlay_popup(self.tokens, width);
+                for mode in [Off, LayoutOnly, RestoreAndReconnect] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            self.tokens,
+                            startup_workspace_restore_label(mode, self.i18n),
+                            mode == settings.general.startup_workspace_restore,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _, window, cx| {
+                            this.send(SelectMenuRequest::Close, window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    set_startup_workspace_restore(settings, mode)
+                                })),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             (_, SettingsSelect::Language) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 for language in language_options() {

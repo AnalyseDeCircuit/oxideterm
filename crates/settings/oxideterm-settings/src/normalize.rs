@@ -1078,6 +1078,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["general", "startupWorkspaceRestore"],
+        &["off", "layout_only", "restore_and_reconnect"],
+        "layout_only",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["terminal", "fontFamily"],
         &[
             "jetbrains",

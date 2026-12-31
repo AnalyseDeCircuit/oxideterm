@@ -828,6 +828,7 @@ impl Workspace {
             search_open: self.session_search_open,
             sort_open: self.session_sort_menu_open,
             host_view: self.session_host_view,
+            has_disconnected: false,
             can_create: self.action_available(Action::NewConnection, cx),
         }
         .render(
@@ -840,6 +841,7 @@ impl Workspace {
                     Sort => "sidebar-sessions-sort",
                     View => "sidebar-sessions-view",
                     New => "sidebar-sessions-new",
+                    ReconnectAll => "sidebar-sessions-reconnect-all",
                 };
                 let icon = svg()
                     .path(button.icon.path())
@@ -879,6 +881,7 @@ impl Workspace {
                             cx.notify();
                         }
                         New => h.action(Action::NewConnection, w, cx),
+                        ReconnectAll => {}
                     },
                 )
             },

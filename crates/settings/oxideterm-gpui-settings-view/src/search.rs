@@ -1161,6 +1161,20 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
     ];
 
+    #[cfg(not(target_family = "wasm"))]
+    if desktop_operations {
+        specs.push(settings_search_entry(
+            SettingsTab::General,
+            SettingsSectionId::GeneralStartup,
+            "settings_view.general.startup_workspace_restore",
+            &[
+                "settings_view.general.startup_workspace_restore_hint",
+                "settings_view.general.startup_workspace_restore_off",
+                "settings_view.general.startup_workspace_restore_layout_only",
+                "settings_view.general.startup_workspace_restore_and_reconnect",
+            ],
+        ));
+    }
     if host == SettingsHost::Browser {
         specs.push(settings_search_entry(
             SettingsTab::Privilege,

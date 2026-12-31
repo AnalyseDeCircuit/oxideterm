@@ -1205,7 +1205,10 @@
         "drill_in": "Drill In (Next Hop)",
         "saved_next_hop": "Use Saved Next Hop...",
         "connect": "Connect",
-        "save_as_connection": "Save as Connection..."
+        "save_as_connection": "Save as Connection...",
+        "reconnect_all": "Reconnect All",
+        "restored_tab_hint": "Restored from your previous workspace. Click below to reconnect.",
+        "restored_tab_auth_required": "Interactive authentication is required. Click below to connect."
       }
     },
     "actions": {

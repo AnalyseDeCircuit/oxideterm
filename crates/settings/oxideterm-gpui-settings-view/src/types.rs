@@ -57,6 +57,9 @@ impl SettingsSelectAnchorExt for SettingsSelect {
         match self {
             Self::PluginMarketplaceSort => SelectAnchorId::PluginMarketplaceSort,
             Self::Language => SelectAnchorId::SettingsLanguage,
+            // General and Help never mount together, so they can share this trigger slot.
+            #[cfg(not(target_family = "wasm"))]
+            Self::StartupWorkspaceRestore => SelectAnchorId::SettingsUpdateChannel,
             Self::UpdateChannel => SelectAnchorId::SettingsUpdateChannel,
             Self::UpdateSource => SelectAnchorId::SettingsUpdateSource,
             Self::DiagnosticsLogLevel => SelectAnchorId::SettingsDiagnosticsLogLevel,

@@ -286,6 +286,7 @@ impl WorkspaceApp {
                     sort_open: self.session_sort_menu_open,
                     host_view: self.active_sessions.mode == ActiveSessionSidebarViewMode::Host,
                     can_create: true,
+                    has_disconnected: self.has_disconnected_active_sessions(cx),
                 }
                 .render(
                     &self.tokens,
@@ -301,6 +302,7 @@ impl WorkspaceApp {
                             match action {
                                 Search => "session-search",
                                 Sort => "session-sort",
+                                ReconnectAll => "session-reconnect-all",
                                 View | New => "sidebar-action",
                             },
                             false,
@@ -333,6 +335,9 @@ impl WorkspaceApp {
                                         cx.notify();
                                     }
                                     View => this.toggle_active_session_sidebar_view(cx),
+                                    ReconnectAll => {
+                                        this.reconnect_all_disconnected_sessions(window, cx)
+                                    }
                                     New => this.open_new_connection_form(window, cx),
                                 }
                                 cx.stop_propagation();

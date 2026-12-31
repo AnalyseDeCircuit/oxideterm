@@ -2,6 +2,8 @@ use std::path::Path;
 
 use oxideterm_gpui_ui::select::SelectAnchorId;
 use oxideterm_i18n::I18n;
+#[cfg(not(target_family = "wasm"))]
+use oxideterm_settings::StartupWorkspaceRestoreMode;
 use oxideterm_settings::{
     AiThinkingStyle, AnimationSpeed, BackgroundFit, ConflictAction,
     CursorStyle as SettingsCursorStyle, DiagnosticsLogLevel, FontFamily, IdeAgentMode, Language,
@@ -583,6 +585,14 @@ pub fn set_auto_check_updates(settings: &mut PersistedSettings, value: bool) {
     settings.general.auto_check_updates = value;
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub fn set_startup_workspace_restore(
+    settings: &mut PersistedSettings,
+    mode: StartupWorkspaceRestoreMode,
+) {
+    settings.general.startup_workspace_restore = mode;
+}
+
 pub fn set_terminal_autosuggest_enabled(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.autosuggest.enabled = value;
 }
@@ -753,6 +763,24 @@ pub fn cycle_ai_thinking(settings: &mut PersistedSettings) {
         AiThinkingStyle::Detailed => AiThinkingStyle::Compact,
         AiThinkingStyle::Compact => AiThinkingStyle::Detailed,
     };
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn startup_workspace_restore_label(
+    mode: StartupWorkspaceRestoreMode,
+    i18n: &I18n,
+) -> String {
+    match mode {
+        StartupWorkspaceRestoreMode::Off => {
+            i18n.t("settings_view.general.startup_workspace_restore_off")
+        }
+        StartupWorkspaceRestoreMode::LayoutOnly => {
+            i18n.t("settings_view.general.startup_workspace_restore_layout_only")
+        }
+        StartupWorkspaceRestoreMode::RestoreAndReconnect => {
+            i18n.t("settings_view.general.startup_workspace_restore_and_reconnect")
+        }
+    }
 }
 
 pub fn update_channel_label(channel: UpdateChannel, i18n: &I18n) -> String {

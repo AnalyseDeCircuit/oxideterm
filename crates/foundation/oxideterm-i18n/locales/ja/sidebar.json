@@ -1192,7 +1192,10 @@
         "drill_in": "ドリルイン（次のホップ）",
         "saved_next_hop": "保存済み接続を次のホップとして使用...",
         "connect": "接続",
-        "save_as_connection": "接続として保存..."
+        "save_as_connection": "接続として保存...",
+        "reconnect_all": "すべて再接続",
+        "restored_tab_hint": "前回のワークスペースから復元されました。下をクリックして再接続してください。",
+        "restored_tab_auth_required": "対話型認証が必要です。下をクリックして接続してください。"
       }
     },
     "actions": {

@@ -1205,7 +1205,10 @@
         "drill_in": "Saut suivant",
         "saved_next_hop": "Saut suivant enregistré...",
         "connect": "Connecter",
-        "save_as_connection": "Enregistrer l'hôte"
+        "save_as_connection": "Enregistrer l'hôte",
+        "reconnect_all": "Tout reconnecter",
+        "restored_tab_hint": "Restauré depuis votre espace de travail précédent. Cliquez ci-dessous pour reconnecter.",
+        "restored_tab_auth_required": "Authentification interactive requise. Cliquez ci-dessous pour vous connecter."
       }
     },
     "actions": {

@@ -85,6 +85,7 @@ mod virtual_list;
 mod window_intent;
 mod window_registry;
 mod window_shell;
+mod workspace_layout;
 mod zen_exit;
 
 use std::{
@@ -404,6 +405,7 @@ pub(crate) struct WorkspaceApp {
     pending_auto_close_terminal_sessions: HashSet<TerminalSessionId>,
     auto_close_terminal_sessions_scheduled: bool,
     tab_host: Entity<tabs::WorkspaceTabHostEntity>,
+    workspace_layout: workspace_layout::WorkspaceLayoutState,
     _tab_host_subscription: Subscription,
     search: actions::TerminalSearchState,
     terminal_recording_menu_open: bool,

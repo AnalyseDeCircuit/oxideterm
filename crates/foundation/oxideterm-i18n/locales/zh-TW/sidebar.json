@@ -1192,7 +1192,10 @@
         "drill_in": "深入連線（下一跳）",
         "saved_next_hop": "使用已儲存連線作為下一跳...",
         "connect": "連線",
-        "save_as_connection": "儲存為連線..."
+        "save_as_connection": "儲存為連線...",
+        "reconnect_all": "全部重新連線",
+        "restored_tab_hint": "已從上次工作區還原。點擊下方按鈕重新連線。",
+        "restored_tab_auth_required": "此連線需要互動式驗證，請點擊下方按鈕手動連線。"
       }
     },
     "actions": {

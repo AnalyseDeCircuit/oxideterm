@@ -459,6 +459,9 @@ impl WorkspaceApp {
         self.split_drop_regions.borrow_mut().clear();
         let content = if let Some((tab_id, tab_kind, root_pane)) = &active_tab_projection {
             match (tab_kind, root_pane) {
+                _ if self.is_restored_placeholder(*tab_id) => {
+                    self.render_restored_tab(*tab_id, tab_kind, cx)
+                }
                 (TabKind::Settings, _) => self.render_settings_surface(),
                 (TabKind::Onboarding, _) => self.render_onboarding_tab(),
                 (TabKind::FileManager, _) => self.render_file_manager_surface(window, cx),

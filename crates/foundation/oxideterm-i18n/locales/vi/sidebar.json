@@ -1192,7 +1192,10 @@
         "drill_in": "Drill In (Bước tiếp)",
         "saved_next_hop": "Dùng kết nối đã lưu làm bước tiếp...",
         "connect": "Kết nối",
-        "save_as_connection": "Lưu thành kết nối..."
+        "save_as_connection": "Lưu thành kết nối...",
+        "reconnect_all": "Kết nối lại tất cả",
+        "restored_tab_hint": "Đã khôi phục từ không gian làm việc trước. Nhấp bên dưới để kết nối lại.",
+        "restored_tab_auth_required": "Cần xác thực tương tác. Nhấp bên dưới để kết nối."
       }
     },
     "actions": {

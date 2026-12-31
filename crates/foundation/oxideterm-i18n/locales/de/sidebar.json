@@ -1205,7 +1205,10 @@
         "drill_in": "Nächster Hop",
         "saved_next_hop": "Gespeicherter nächster Hop...",
         "connect": "Verbinden",
-        "save_as_connection": "Verbindung speichern"
+        "save_as_connection": "Verbindung speichern",
+        "reconnect_all": "Alle erneut verbinden",
+        "restored_tab_hint": "Aus dem vorherigen Arbeitsbereich wiederhergestellt. Unten klicken, um erneut zu verbinden.",
+        "restored_tab_auth_required": "Interaktive Authentifizierung erforderlich. Unten klicken, um zu verbinden."
       }
     },
     "actions": {

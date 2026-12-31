@@ -4,6 +4,7 @@ mod command_palette;
 #[cfg(feature = "delivery")]
 pub mod delivery;
 pub mod forwarding;
+pub mod layout_persistence;
 pub mod session_retention;
 #[cfg(not(target_family = "wasm"))]
 pub mod shutdown;

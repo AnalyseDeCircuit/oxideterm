@@ -1,9 +1,20 @@
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupWorkspaceRestoreMode {
+    Off,
+    #[default]
+    LayoutOnly,
+    RestoreAndReconnect,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct GeneralSettings {
     pub language: Language,
     pub update_channel: UpdateChannel,
     #[serde(rename = "updateSource", default)]
     pub update_source: UpdateSource,
+    #[serde(rename = "startupWorkspaceRestore", default)]
+    pub startup_workspace_restore: StartupWorkspaceRestoreMode,
     #[serde(
         rename = "minimizeToTrayOnClose",
         default = "default_minimize_to_tray_on_close"
@@ -39,6 +50,7 @@ impl Default for GeneralSettings {
             language: Language::ZhCn,
             update_channel: UpdateChannel::default(),
             update_source: UpdateSource::default(),
+            startup_workspace_restore: StartupWorkspaceRestoreMode::default(),
             minimize_to_tray_on_close: default_minimize_to_tray_on_close(),
             wrap_tab_switching: default_wrap_tab_switching(),
             external_connection_uris_enabled: default_external_connection_uris_enabled(),
@@ -1017,6 +1029,38 @@ impl Default for TerminalSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_workspace_restore_defaults_to_layout_only_and_round_trips_modes() {
+        use StartupWorkspaceRestoreMode::*;
+
+        let mut general = serde_json::to_value(GeneralSettings::default()).unwrap();
+        assert_eq!(
+            general
+                .as_object_mut()
+                .unwrap()
+                .remove("startupWorkspaceRestore"),
+            Some(json!("layout_only"))
+        );
+        let defaults: GeneralSettings = serde_json::from_value(general).unwrap();
+        assert_eq!(defaults.startup_workspace_restore, LayoutOnly);
+        for (value, mode) in [
+            ("off", Off),
+            ("layout_only", LayoutOnly),
+            ("restore_and_reconnect", RestoreAndReconnect),
+        ] {
+            let settings = crate::sanitize_settings_value(json!({
+                "general": { "startupWorkspaceRestore": value }
+            }))
+            .unwrap()
+            .settings;
+            assert_eq!(settings.general.startup_workspace_restore, mode);
+            assert_eq!(
+                settings.to_value()["general"]["startupWorkspaceRestore"],
+                value
+            );
+        }
+    }
 
     #[test]
     fn general_offline_mode_defaults_off_and_preserves_explicit_opt_in() {

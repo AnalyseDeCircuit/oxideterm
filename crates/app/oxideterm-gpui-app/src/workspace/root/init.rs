@@ -42,6 +42,7 @@ pub(crate) struct WorkspaceStartup {
     cloud_sync_store: oxideterm_cloud_sync::state::CloudSyncStateStore,
     standalone_connections: standalone_connections::StandaloneConnectionRegistry,
     session_tree: Option<oxideterm_ssh::NodeTreeSnapshot>,
+    layout: Option<oxideterm_workspace::layout_persistence::WorkspaceLayoutSnapshot>,
     forwards: Option<SavedForwardStore>,
     trigger_snapshot: Option<oxideterm_terminal_triggers::TerminalTriggersSnapshot>,
 }
@@ -84,6 +85,7 @@ impl WorkspaceApp {
             };
             let session_tree =
                 Self::load_session_tree_snapshot(&connection_store, settings_store.settings());
+            let layout = workspace_layout::load(&settings_store);
             let standalone_connections =
                 standalone_connections::StandaloneConnectionRegistry::restore(
                     default_session_tree_path().with_file_name("standalone_sessions.json"),
@@ -102,6 +104,7 @@ impl WorkspaceApp {
                 cloud_sync_store,
                 standalone_connections,
                 session_tree,
+                layout,
                 forwards,
                 trigger_snapshot,
             })
@@ -177,6 +180,7 @@ impl WorkspaceApp {
             cloud_sync_store,
             mut standalone_connections,
             session_tree,
+            layout,
             forwards,
             trigger_snapshot,
         } = startup;
@@ -1184,6 +1188,7 @@ impl WorkspaceApp {
             pending_auto_close_terminal_sessions: HashSet::new(),
             auto_close_terminal_sessions_scheduled: false,
             tab_host,
+            workspace_layout: Default::default(),
             _tab_host_subscription: tab_host_subscription,
             search: actions::TerminalSearchState::default(),
             terminal_recording_menu_open: false,
@@ -1450,6 +1455,7 @@ impl WorkspaceApp {
         })
         .detach();
         cx.observe(&workspace.tab_host, |this, _, cx| {
+            this.schedule_workspace_layout_save(cx);
             this.plugin_entity.read(cx).request_subscription_samples(&[
                 Sample::Layout,
                 Sample::Sessions,
@@ -1523,6 +1529,7 @@ impl WorkspaceApp {
         if let Some(tree) = session_tree {
             workspace.restore_session_tree_snapshot(tree);
         }
+        workspace.initialize_workspace_layout(layout, window, cx);
         workspace.start_startup_ssh_tunnels(window, cx);
         if workspace.onboarding.open {
             workspace.ensure_onboarding_tab(Some(window), cx);
@@ -1563,6 +1570,7 @@ impl WorkspaceApp {
                 workspace.et_plugin_sessions.set_available(false);
                 workspace.flush_ssh_open_writes(cx);
                 workspace.flush_main_window_state(cx);
+                workspace.flush_workspace_layout(cx);
                 workspace.flush_palette_mru(cx);
                 workspace.shutdown_terminal_trigger_runtime();
                 // Shutdown ordering is security-sensitive: late broker callbacks

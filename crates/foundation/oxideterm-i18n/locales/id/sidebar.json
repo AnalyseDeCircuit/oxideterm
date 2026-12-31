@@ -1192,7 +1192,10 @@
         "drill_in": "Masuk (Hop Berikutnya)",
         "saved_next_hop": "Gunakan Hop Berikutnya Tersimpan...",
         "connect": "Hubungkan",
-        "save_as_connection": "Simpan sebagai Koneksi..."
+        "save_as_connection": "Simpan sebagai Koneksi...",
+        "reconnect_all": "Hubungkan Ulang Semua",
+        "restored_tab_hint": "Dipulihkan dari ruang kerja sebelumnya. Klik di bawah untuk menghubungkan ulang.",
+        "restored_tab_auth_required": "Diperlukan autentikasi interaktif. Klik di bawah untuk menghubungkan."
       }
     },
     "actions": {

@@ -150,6 +150,7 @@ fn start_app_quit(cx: &mut App) {
                     session.update(cx, |workspace, cx| {
                         saved &= workspace.flush_ssh_open_writes(cx);
                         saved &= workspace.flush_main_window_state(cx);
+                        saved &= workspace.flush_workspace_layout(cx);
                         saved &= workspace.flush_palette_mru(cx);
                     });
                 }

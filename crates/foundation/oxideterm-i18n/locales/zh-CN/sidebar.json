@@ -1192,7 +1192,10 @@
         "drill_in": "钻入 (下一跳)",
         "saved_next_hop": "使用已保存连接作为下一跳...",
         "connect": "连接",
-        "save_as_connection": "保存为连接..."
+        "save_as_connection": "保存为连接...",
+        "reconnect_all": "全部重连",
+        "restored_tab_hint": "已从上次工作区恢复。点击下方按钮重新连接。",
+        "restored_tab_auth_required": "此连接需要交互认证，请点击下方按钮手动连接。"
       }
     },
     "actions": {

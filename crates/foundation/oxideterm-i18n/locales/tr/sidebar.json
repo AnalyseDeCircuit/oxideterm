@@ -1192,7 +1192,10 @@
         "drill_in": "Sonraki Atlamaya Geç",
         "saved_next_hop": "Kayıtlı Sonraki Atlama...",
         "connect": "Bağlan",
-        "save_as_connection": "Bağlantı Olarak Kaydet..."
+        "save_as_connection": "Bağlantı Olarak Kaydet...",
+        "reconnect_all": "Tümünü Yeniden Bağla",
+        "restored_tab_hint": "Önceki çalışma alanınızdan geri yüklendi. Yeniden bağlanmak için aşağıya tıklayın.",
+        "restored_tab_auth_required": "Etkileşimli kimlik doğrulama gerekiyor. Bağlanmak için aşağıya tıklayın."
       }
     },
     "actions": {

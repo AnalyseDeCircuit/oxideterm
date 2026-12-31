@@ -318,6 +318,7 @@ pub fn header(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HeaderAction {
+    ReconnectAll,
     Search,
     Sort,
     View,
@@ -332,6 +333,7 @@ pub struct HeaderButton {
     pub label_key: &'static str,
 }
 pub struct HeaderActions {
+    pub has_disconnected: bool,
     pub search_open: bool,
     pub sort_open: bool,
     pub host_view: bool,
@@ -369,6 +371,14 @@ impl HeaderActions {
         let actions = div()
             .flex()
             .items_center()
+            .when(self.has_disconnected, |row| {
+                row.child(div().mr(px(2.0)).child(button(
+                    ReconnectAll,
+                    LucideIcon::RefreshCw,
+                    "sessions.tree.actions.reconnect_all",
+                    false,
+                )))
+            })
             .child(button(
                 Search,
                 LucideIcon::Search,

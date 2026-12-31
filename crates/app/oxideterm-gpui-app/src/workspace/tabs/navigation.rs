@@ -1413,6 +1413,7 @@ impl WorkspaceApp {
             previous_active_tab_id,
             next_active_tab_id,
         } = transition;
+        self.forget_restored_tab(tab.id);
         self.close_plugin_connection_tab(tab.id, cx);
         if tab.kind == TabKind::Settings {
             self.public_mcp.dismiss_revealed_credential();

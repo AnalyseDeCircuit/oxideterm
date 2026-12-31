@@ -1220,7 +1220,10 @@
         "drill_in": "Przejdź głębiej (następny przeskok)",
         "saved_next_hop": "Użyj zapisanego następnego przeskoku...",
         "connect": "Połącz",
-        "save_as_connection": "Zapisz jako połączenie..."
+        "save_as_connection": "Zapisz jako połączenie...",
+        "reconnect_all": "Połącz wszystkie ponownie",
+        "restored_tab_hint": "Przywrócono z poprzedniej przestrzeni roboczej. Kliknij poniżej, aby połączyć ponownie.",
+        "restored_tab_auth_required": "Wymagane uwierzytelnianie interaktywne. Kliknij poniżej, aby się połączyć."
       }
     },
     "actions": {
