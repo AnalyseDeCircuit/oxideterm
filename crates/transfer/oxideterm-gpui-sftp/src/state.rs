@@ -556,13 +556,14 @@ pub enum SftpDialog {
     },
     Delete {
         pane: SftpPane,
-        files: Vec<String>,
+        files: Arc<Vec<String>>,
         /// Absolute tree paths; empty for flat panes that resolve by name.
         paths: Vec<String>,
     },
     Permissions {
         pane: SftpPane,
-        targets: Vec<oxideterm_sftp::ChmodTarget>,
+        targets: Arc<Vec<oxideterm_sftp::ChmodTarget>>,
+        has_unknown_target: bool,
         /// Display path for single-target edits; empty when multiple items are selected.
         display_path: String,
         initial_draft: oxideterm_sftp::PermissionModeDraft,
@@ -668,6 +669,7 @@ pub struct SftpWorkspaceEntity {
     pub preview_document_scroll: ScrollHandle,
     pub font_preview_scroll: ScrollHandle,
     pub drives_scroll: ScrollHandle,
+    pub(crate) delete_scroll: UniformListScrollHandle,
     drives_task: Option<Task<()>>,
     pub local_last_selected: Option<String>,
     pub remote_last_selected: Option<String>,
@@ -685,6 +687,8 @@ pub struct SftpWorkspaceEntity {
     pub(crate) default_local_path: String,
     pub(crate) local_load_pending: bool,
     pub(crate) local_listing_task: Option<Task<()>>,
+    pub(crate) local_mutation_task: Option<Task<()>>,
+    pub(crate) comparison_task: Option<Task<()>>,
     pub(crate) local_completion_task: Option<Task<()>>,
     pub remote_files: Arc<Vec<SftpFileEntry>>,
     #[cfg(not(target_family = "wasm"))]
@@ -783,6 +787,9 @@ pub struct SftpWorkspaceEntity {
     pub preview_editor_last_atomic_write: Option<bool>,
     pub(crate) preview_editor_retry_task: Option<Task<()>>,
     pub transfers: Vec<SftpTransferItem>,
+    // Length and last id track insertions/removals; revisions cover changes in place.
+    pub(crate) queue_revision: u64,
+    pub(crate) incomplete_revision: u64,
     pub(crate) feature_views: SftpViews,
     pub(crate) ime_overrides: HashMap<SftpInput, SftpDialogIme>,
     pub(crate) transfer_batches: HashMap<u64, SftpTransferBatch>,
@@ -856,6 +863,7 @@ impl SftpWorkspaceEntity {
             preview_document_scroll: ScrollHandle::new(),
             font_preview_scroll: ScrollHandle::new(),
             drives_scroll: ScrollHandle::new(),
+            delete_scroll: UniformListScrollHandle::new(),
             drives_task: None,
             local_last_selected: None,
             remote_last_selected: None,
@@ -870,6 +878,8 @@ impl SftpWorkspaceEntity {
             default_local_path: local_path,
             local_load_pending: false,
             local_listing_task: None,
+            local_mutation_task: None,
+            comparison_task: None,
             local_completion_task: None,
             local_host,
             remote_files: Arc::default(),
@@ -961,6 +971,8 @@ impl SftpWorkspaceEntity {
             preview_editor_last_atomic_write: None,
             preview_editor_retry_task: None,
             transfers: Vec::new(),
+            queue_revision: 0,
+            incomplete_revision: 0,
             feature_views: SftpViews::default(),
             ime_overrides: HashMap::new(),
             transfer_batches: HashMap::new(),
@@ -1245,6 +1257,7 @@ impl SftpWorkspaceEntity {
             zeroize::Zeroize::zeroize(&mut *self.dialog_elevate_password);
         }
         self.drives_task = None;
+        self.comparison_task = None;
         self.stop_preview_media();
         self.preview_generation = self.preview_generation.wrapping_add(1);
         let Some(generation) = self.dialog_presence.begin_exit() else {
@@ -1409,9 +1422,13 @@ impl SftpWorkspaceEntity {
     pub fn set_dialog(&mut self, dialog: SftpDialog) {
         // SftpDialog remains the only payload owner across replacements.
         self.drives_task = None;
+        self.comparison_task = None;
         self.dialog_exit_task = None;
         self.dialog_presence.reopen();
         self.dialog_exit_generation = None;
+        if matches!(dialog, SftpDialog::Delete { .. }) {
+            self.delete_scroll = UniformListScrollHandle::new();
+        }
         self.dialog = Some(dialog);
     }
 

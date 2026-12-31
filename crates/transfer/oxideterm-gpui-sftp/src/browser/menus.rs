@@ -46,10 +46,12 @@ impl SftpBrowserView {
             8.0,
         );
         let tree_mode = menu.tree;
-        let selected_count = if tree_mode && menu.file.is_some() {
-            1
+        let selected_count = if tree_mode {
+            usize::from(
+                menu.file.is_some() || self.sftp_view().read(cx).selected_tree_file().is_some(),
+            )
         } else {
-            self.sftp_selected_names(menu.pane, cx).len()
+            self.sftp_view().read(cx).visible_selection_count(menu.pane)
         };
         let menu_file = menu.file.clone();
         let tree_download_file = if tree_mode { menu_file.clone() } else { None };
@@ -431,22 +433,13 @@ impl SftpBrowserView {
                         } else {
                             let selected = this.sftp_selected_names(menu.pane, cx);
                             let sftp = this.sftp_view().read(cx);
-                            let files = match menu.pane {
-                                SftpPane::Local => &sftp.local_files,
-                                SftpPane::Remote => &sftp.remote_files,
-                            };
-                            selected
-                                .into_iter()
-                                .filter_map(|name| {
-                                    files.iter().find(|file| file.name == name).map(|file| {
-                                        oxideterm_sftp::ChmodTarget {
-                                            current_mode: file
-                                                .permissions
-                                                .as_deref()
-                                                .and_then(oxideterm_sftp::parse_octal_permissions),
-                                            path: file.path.clone(),
-                                        }
-                                    })
+                            sftp.named_files(menu.pane, selected.into_iter())
+                                .map(|(_, file)| oxideterm_sftp::ChmodTarget {
+                                    current_mode: file
+                                        .permissions
+                                        .as_deref()
+                                        .and_then(oxideterm_sftp::parse_octal_permissions),
+                                    path: file.path.clone(),
                                 })
                                 .collect()
                         };
@@ -503,7 +496,7 @@ impl SftpBrowserView {
                         this.sftp_view().update(cx, |sftp, cx| {
                             sftp.set_dialog(SftpDialog::Delete {
                                 pane: menu.pane,
-                                files,
+                                files: files.into(),
                                 paths,
                             });
                             cx.notify();

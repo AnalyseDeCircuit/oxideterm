@@ -363,6 +363,7 @@ impl SftpWorkspaceEntity {
 
     pub fn transfer_mut(&mut self, id: u64) -> Option<&mut SftpTransferItem> {
         let index = self.transfer_index(id)?;
+        self.queue_revision = self.queue_revision.wrapping_add(1);
         Some(&mut self.transfers[index])
     }
 
@@ -399,6 +400,7 @@ impl SftpWorkspaceEntity {
         let control = if active {
             let transfer_id = self.transfers[index].transfer_id.clone();
             self.transfers[index].state = SftpTransferState::Cancelled;
+            self.queue_revision = self.queue_revision.wrapping_add(1);
             Some(SftpTransferControl::Cancel(transfer_id))
         } else {
             self.transfers.remove(index);
@@ -459,6 +461,9 @@ impl SftpWorkspaceEntity {
         let state = sftp_transfer_state_from_background(snapshot.state);
         let size = snapshot.size.max(1);
         if let Some(item) = self.transfers.get_mut(index) {
+            if item.remote_id != remote_id || item.state != state || item.error != snapshot.error {
+                self.queue_revision = self.queue_revision.wrapping_add(1);
+            }
             item.remote_id = remote_id;
             item.name = snapshot.name;
             item.local_path = snapshot.local_path;
@@ -518,6 +523,7 @@ impl SftpWorkspaceEntity {
             }
         }
         if changed {
+            self.queue_revision = self.queue_revision.wrapping_add(1);
             cx.notify();
         }
         changed
@@ -525,6 +531,29 @@ impl SftpWorkspaceEntity {
 }
 
 impl SftpWorkspaceEntity {
+    // Browser streams finish only after the destination commits the last chunk.
+    pub fn update_stream_progress(
+        &mut self,
+        id: u64,
+        size: u64,
+        transferred: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.transfer_index(id) else {
+            return;
+        };
+        let item = &mut self.transfers[index];
+        if item.state != SftpTransferState::Active {
+            item.state = SftpTransferState::Active;
+            self.queue_revision = self.queue_revision.wrapping_add(1);
+        } else if item.size == size && item.transferred == transferred {
+            return;
+        }
+        item.size = size;
+        item.transferred = transferred;
+        self.notify_transfer_queue(cx);
+    }
+
     pub fn notify_transfer_queue(&self, cx: &mut Context<Self>) {
         if let Some(view) = &self.feature_views.queue {
             view.update(cx, |_, cx| cx.notify());

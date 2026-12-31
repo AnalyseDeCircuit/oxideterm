@@ -58,9 +58,15 @@ pub fn append_local_preview_text(
 pub struct VisualRows(Vec<(u32, u32, u32)>);
 impl VisualRows {
     pub fn new(text: &str, width: usize) -> Self {
+        Self::with_line_count(text, width).0
+    }
+
+    fn with_line_count(text: &str, width: usize) -> (Self, usize) {
         let mut result = Self::default();
         let mut base = 0;
+        let mut newlines = 0;
         for (i, line) in text.split('\n').enumerate() {
+            newlines = i;
             let mut start = 0;
             let mut number = (i + 1) as u32;
             for (index, (pos, _)) in line.char_indices().enumerate() {
@@ -77,7 +83,7 @@ impl VisualRows {
                 .push(((base + start) as u32, (base + line.len()) as u32, number));
             base += line.len() + 1;
         }
-        result
+        (result, newlines)
     }
     pub fn len(&self) -> usize {
         self.0.len()
@@ -92,6 +98,14 @@ impl VisualRows {
             &text[start as usize..end as usize],
         )
     }
+}
+
+pub struct PreparedPage {
+    text: String,
+    rows: VisualRows,
+    size: u64,
+    newlines: usize,
+    eof: bool,
 }
 
 #[derive(Default, Debug)]
@@ -147,7 +161,11 @@ impl PreviewPages {
         }
         Some((number.map(|n| n + start.line), line))
     }
-    pub fn insert(&mut self, offset: u64, mut bytes: Vec<u8>, eof: bool) -> Result<(), String> {
+    pub fn insert(&mut self, offset: u64, bytes: Vec<u8>, eof: bool) -> Result<(), String> {
+        self.insert_prepared(offset, Self::prepare(bytes, eof)?)
+    }
+
+    pub fn prepare(mut bytes: Vec<u8>, eof: bool) -> Result<PreparedPage, String> {
         // Re-read the short suffix at the next offset. Prefer complete physical
         // lines, but always advance on long lines without retaining their prefix.
         if !eof {
@@ -164,10 +182,27 @@ impl PreviewPages {
         let size = bytes.len() as u64;
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        let mut rows = VisualRows::new(&text, 1024);
+        let (mut rows, newlines) = VisualRows::with_line_count(&text, 1024);
         if !eof && text.ends_with('\n') {
             rows.0.pop();
         }
+        Ok(PreparedPage {
+            text,
+            rows,
+            size,
+            newlines,
+            eof,
+        })
+    }
+
+    pub fn insert_prepared(&mut self, offset: u64, page: PreparedPage) -> Result<(), String> {
+        let PreparedPage {
+            text,
+            rows,
+            size,
+            newlines,
+            eof,
+        } = page;
         let i = if offset == self.bytes && !self.eof {
             self.index.push(PageOffset {
                 byte: offset,
@@ -177,7 +212,7 @@ impl PreviewPages {
             });
             self.bytes += size;
             self.rows += rows.len();
-            self.line += text.as_bytes().iter().filter(|&&b| b == b'\n').count();
+            self.line += newlines;
             self.continued = !text.ends_with('\n');
             self.eof = eof;
             self.index.len() - 1

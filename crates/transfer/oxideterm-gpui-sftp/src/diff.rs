@@ -39,7 +39,7 @@ pub struct SftpDiffFrame {
 pub struct SftpDiffView {
     local_path: String,
     remote_path: String,
-    lines: Arc<Vec<SftpDiffVisualLine>>,
+    lines: Arc<PreparedDiff>,
     stats: TextDiffStats,
     scroll: UniformListScrollHandle,
     document_scroll: ScrollHandle,
@@ -48,12 +48,19 @@ pub struct SftpDiffView {
 
 impl SftpDiffView {
     pub fn new(local_path: String, local: &str, remote_path: String, remote: &str) -> Self {
-        let lines = compute_text_diff(local, remote);
+        Self::from_prepared(local_path, remote_path, PreparedDiff::new(local, remote))
+    }
+
+    pub(crate) fn from_prepared(
+        local_path: String,
+        remote_path: String,
+        lines: PreparedDiff,
+    ) -> Self {
         Self {
             local_path,
             remote_path,
-            stats: text_diff_stats(&lines),
-            lines: Arc::new(sftp_diff_visual_lines(&lines)),
+            stats: lines.stats,
+            lines: Arc::new(lines),
             scroll: UniformListScrollHandle::new(),
             document_scroll: ScrollHandle::new(),
             frame: None,
@@ -85,7 +92,7 @@ impl Render for SftpDiffView {
         let remote_path = self.remote_path.as_str();
         let stats = self.stats;
         let diff_lines = self.lines.clone();
-        let line_count = diff_lines.len();
+        let line_count = diff_lines.rows.len();
         let diff_scroll = self.scroll.clone();
         div()
             .w_full()
@@ -229,7 +236,8 @@ impl Render for SftpDiffView {
                                 move |range, _window, _cx| {
                                     range
                                         .map(|index| {
-                                            let line = diff_lines[index].clone();
+                                            let line = &diff_lines.rows[index];
+                                            let content = &diff_lines.text[line.range.clone()];
                                             let removed = line.kind == SftpDiffLineKind::Removed;
                                             let added = line.kind == SftpDiffLineKind::Added;
                                             div()
@@ -242,16 +250,16 @@ impl Render for SftpDiffView {
                                                         | SFTP_DIALOG_BORDER_HALF_ALPHA,
                                                 ))
                                                 .child(diff_cell(
-                                                    &line.left_line_num,
-                                                    &line.left_content,
+                                                    line.left_line_num,
+                                                    if added { "" } else { content },
                                                     removed,
                                                     theme,
                                                     true,
                                                     ui.size(SFTP_DIFF_LINE_NUMBER_COL),
                                                 ))
                                                 .child(diff_cell(
-                                                    &line.right_line_num,
-                                                    &line.right_content,
+                                                    line.right_line_num,
+                                                    if removed { "" } else { content },
                                                     added,
                                                     theme,
                                                     false,
@@ -286,90 +294,63 @@ fn sftp_file_name(path: &str) -> String {
         .to_string()
 }
 
-#[derive(Clone, Debug)]
+pub(crate) struct PreparedDiff {
+    text: String,
+    rows: Vec<SftpDiffVisualLine>,
+    stats: TextDiffStats,
+}
+
 struct SftpDiffVisualLine {
     kind: SftpDiffLineKind,
-    left_line_num: String,
-    right_line_num: String,
-    left_content: String,
-    right_content: String,
+    left_line_num: Option<usize>,
+    right_line_num: Option<usize>,
+    range: std::ops::Range<usize>,
 }
 
-fn sftp_diff_visual_lines(lines: &[SftpDiffLine]) -> Vec<SftpDiffVisualLine> {
-    let mut visual_lines = Vec::new();
-    for line in lines {
-        let removed = line.kind == SftpDiffLineKind::Removed;
-        let added = line.kind == SftpDiffLineKind::Added;
-        let left_content = if added {
-            String::new()
-        } else if removed {
-            format!("- {}", line.content)
-        } else {
-            line.content.clone()
-        };
-        let right_content = if removed {
-            String::new()
-        } else if added {
-            format!("+ {}", line.content)
-        } else {
-            line.content.clone()
-        };
-        let left_chunks = wrap_sftp_virtual_text_line(&left_content, SFTP_DIFF_WRAP_COLUMNS);
-        let right_chunks = wrap_sftp_virtual_text_line(&right_content, SFTP_DIFF_WRAP_COLUMNS);
-        let row_count = left_chunks.len().max(right_chunks.len()).max(1);
-
-        for chunk_index in 0..row_count {
-            visual_lines.push(SftpDiffVisualLine {
-                kind: line.kind,
-                left_line_num: if chunk_index == 0 {
-                    line.left_line_num
-                        .map(|number| number.to_string())
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                },
-                right_line_num: if chunk_index == 0 {
-                    line.right_line_num
-                        .map(|number| number.to_string())
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                },
-                left_content: left_chunks.get(chunk_index).cloned().unwrap_or_default(),
-                right_content: right_chunks.get(chunk_index).cloned().unwrap_or_default(),
-            });
+impl PreparedDiff {
+    pub(crate) fn new(local: &str, remote: &str) -> Self {
+        let lines = compute_text_diff(local, remote);
+        let stats = text_diff_stats(&lines);
+        let mut text = String::with_capacity(local.len().max(remote.len()));
+        let mut rows = Vec::with_capacity(lines.len());
+        for SftpDiffLine {
+            kind,
+            content,
+            mut left_line_num,
+            mut right_line_num,
+        } in lines
+        {
+            let base = text.len();
+            match kind {
+                SftpDiffLineKind::Added => text.push_str("+ "),
+                SftpDiffLineKind::Removed => text.push_str("- "),
+                SftpDiffLineKind::Unchanged => {}
+            }
+            text.push_str(&content);
+            // Prefixes count toward the same character limit as the original side-by-side view.
+            let mut start = base;
+            for end in text[base..]
+                .char_indices()
+                .skip(SFTP_DIFF_WRAP_COLUMNS)
+                .step_by(SFTP_DIFF_WRAP_COLUMNS)
+                .map(|(offset, _)| base + offset)
+                .chain(std::iter::once(text.len()))
+            {
+                rows.push(SftpDiffVisualLine {
+                    kind,
+                    left_line_num: left_line_num.take(),
+                    right_line_num: right_line_num.take(),
+                    range: start..end,
+                });
+                start = end;
+            }
         }
+        Self { text, rows, stats }
     }
-    visual_lines
-}
-
-fn wrap_sftp_virtual_text_line(line: &str, max_columns: usize) -> Vec<String> {
-    if line.is_empty() {
-        return vec![String::new()];
-    }
-
-    // Tauri uses CSS overflow for long `whitespace-pre` lines. GPUI's virtual
-    // lists here have fixed row heights, so we pre-split by character columns
-    // to keep long preview/diff lines readable without letting them bleed out
-    // of the modal or forcing the UI tree to render every source line at once.
-    let max_columns = max_columns.max(1);
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut width = 0usize;
-    for ch in line.chars() {
-        if width >= max_columns {
-            chunks.push(std::mem::take(&mut current));
-            width = 0;
-        }
-        current.push(ch);
-        width += 1;
-    }
-    chunks.push(current);
-    chunks
 }
 
 fn diff_cell(
-    number: &str,
+    number: Option<usize>,
     content: &str,
     highlighted: bool,
     theme: oxideterm_theme::AppUiColors,
@@ -402,7 +383,7 @@ fn diff_cell(
                 })
                 .border_r_1()
                 .border_color(rgb(theme.border))
-                .child(number.to_string()),
+                .child(number.map(|n| n.to_string()).unwrap_or_default()),
         )
         .child(
             div()

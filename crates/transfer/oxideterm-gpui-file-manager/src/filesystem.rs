@@ -40,6 +40,37 @@ pub enum FileIo<T> {
     Pending(Pin<Box<dyn Future<Output = T>>>),
 }
 
+impl<T: Send + 'static> FileIo<T> {
+    /// Keep CPU work off the delivery callback. Browser hosts share the UI thread.
+    pub fn prepare<U: Send + 'static>(
+        self,
+        cx: &App,
+        prepare: impl FnOnce(T) -> U + Send + 'static,
+    ) -> FileIo<U> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let executor = cx.background_executor().clone();
+            FileIo::Pending(Box::pin(async move {
+                let input = match self {
+                    Self::Ready(value) => value,
+                    Self::Pending(work) => work.await,
+                };
+                executor.spawn(async move { prepare(input) }).await
+            }))
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = cx;
+            match self {
+                Self::Ready(value) => FileIo::Ready(prepare(value)),
+                Self::Pending(work) => {
+                    FileIo::Pending(Box::pin(async move { prepare(work.await) }))
+                }
+            }
+        }
+    }
+}
+
 impl<T: 'static> FileIo<T> {
     pub fn deliver<V: 'static>(
         self,

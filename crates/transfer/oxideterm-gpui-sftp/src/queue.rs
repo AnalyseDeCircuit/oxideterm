@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -52,22 +52,11 @@ fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
-fn sftp_transfer_queue_row_signature<R: Hash>(transfer: &SftpTransferItem<R>) -> u64 {
+fn sftp_transfer_queue_row_signature<R>(transfer: &SftpTransferItem<R>) -> u64 {
     let mut hasher = DefaultHasher::new();
-    // Transfer id is the row key; progress, speed, state, and error are visible
-    // row fields and can change height when an error line appears.
+    // Progress and speed are read live by visible rows, not part of their layout.
     transfer.id.hash(&mut hasher);
-    transfer.transfer_id.hash(&mut hasher);
-    transfer.batch_id.hash(&mut hasher);
-    transfer.remote_id.hash(&mut hasher);
-    transfer.name.hash(&mut hasher);
-    transfer.local_path.hash(&mut hasher);
-    transfer.remote_path.hash(&mut hasher);
-    format!("{:?}", transfer.direction).hash(&mut hasher);
-    transfer.size.hash(&mut hasher);
-    transfer.transferred.hash(&mut hasher);
-    transfer.speed.hash(&mut hasher);
-    format!("{:?}", transfer.state).hash(&mut hasher);
+    std::mem::discriminant(&transfer.state).hash(&mut hasher);
     transfer.error.hash(&mut hasher);
     hasher.finish()
 }
@@ -80,8 +69,8 @@ fn sftp_incomplete_transfer_row_signature(transfer: &StoredTransferProgress) -> 
     transfer.source_path.hash(&mut hasher);
     transfer.total_bytes.hash(&mut hasher);
     transfer.transferred_bytes.hash(&mut hasher);
-    format!("{:?}", transfer.status).hash(&mut hasher);
-    format!("{:?}", transfer.transfer_type).hash(&mut hasher);
+    std::mem::discriminant(&transfer.status).hash(&mut hasher);
+    std::mem::discriminant(&transfer.transfer_type).hash(&mut hasher);
     transfer.error.hash(&mut hasher);
     hasher.finish()
 }
@@ -423,7 +412,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
 
     fn render_queue_item(
         &self,
-        transfer: SftpTransferItem<R>,
+        transfer: &SftpTransferItem<R>,
         index: usize,
         total: usize,
         has_background: bool,
@@ -442,10 +431,10 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             SftpTransferState::Cancelled => theme.warning,
             _ => theme.text_muted,
         };
-        let status_text = self.status_text(&transfer);
+        let status_text = self.status_text(transfer);
         let destination_path = match transfer.direction {
-            SftpTransferDirection::Upload => transfer.remote_path.clone(),
-            SftpTransferDirection::Download => transfer.local_path.clone(),
+            SftpTransferDirection::Upload => &transfer.remote_path,
+            SftpTransferDirection::Download => &transfer.local_path,
         };
         let protocol_label = match transfer.protocol {
             RemoteTransferProtocol::Sftp => "SFTP",
@@ -577,7 +566,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
                             .text_color(rgb(status_color))
                             .child(status_text),
                     )
-                    .child(self.render_transfer_actions(&transfer)),
+                    .child(self.render_transfer_actions(transfer)),
             )
             .into_any_element()
     }
@@ -814,9 +803,43 @@ fn sidebar_prefers_active_then_newest_within_one_remote() {
 
 pub struct SftpQueueData<'a, R> {
     pub transfers: &'a [SftpTransferItem<R>],
+    pub revision: u64,
+    pub incomplete_revision: u64,
     pub incomplete_transfers: &'a [StoredTransferProgress],
     pub incomplete_load_inflight: bool,
     pub show_incomplete: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueueKey {
+    Transfers {
+        revision: u64,
+        len: usize,
+        last_id: Option<u64>,
+    },
+    Recovery {
+        revision: u64,
+        len: usize,
+        loading: bool,
+    },
+}
+
+impl<R> SftpQueueData<'_, R> {
+    fn key(&self) -> QueueKey {
+        QueueKey::Transfers {
+            revision: self.revision,
+            len: self.transfers.len(),
+            last_id: self.transfers.last().map(|row| row.id),
+        }
+    }
+}
+
+struct SidebarRows<R> {
+    key: QueueKey,
+    remote: R,
+    total: usize,
+    active: usize,
+    indices: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -841,6 +864,7 @@ pub struct SftpQueueFrame<R> {
 struct QueueList {
     state: ListState,
     cache: RefCell<VirtualListSignatureCache>,
+    measured: Cell<Option<(QueueKey, u32)>>,
 }
 
 impl QueueList {
@@ -853,6 +877,7 @@ impl QueueList {
             )
             .measure_all(),
             cache: RefCell::default(),
+            measured: Cell::default(),
         }
     }
 }
@@ -862,6 +887,8 @@ pub struct SftpQueueView<R: 'static> {
     dispatch: QueueDispatch,
     frame: SftpQueueFrame<R>,
     active_list: QueueList,
+    counts: Cell<Option<(QueueKey, usize, bool)>>,
+    sidebar: RefCell<Option<SidebarRows<R>>>,
     incomplete_list: QueueList,
     _observation: Subscription,
 }
@@ -880,6 +907,8 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
             source: Rc::new(move |cx| weak_source.upgrade().map(|source| read(source.read(cx)))),
             dispatch,
             frame,
+            counts: Cell::default(),
+            sidebar: RefCell::default(),
             active_list: QueueList::new(
                 SFTP_TRANSFER_QUEUE_LIST_ESTIMATED_HEIGHT,
                 SFTP_TRANSFER_QUEUE_LIST_OVERSCAN,
@@ -952,8 +981,32 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
     fn render_sftp_sidebar_transfer_queue(&self, remote_id: &R, cx: &App) -> Option<AnyElement> {
         let ui = self.sftp_ui_metrics();
         let sftp = (self.source)(cx)?;
-        let (transfer_count, active_count, transfers) =
-            sidebar_transfers(sftp.transfers, remote_id);
+        let key = sftp.key();
+        let mut sidebar = self.sidebar.borrow_mut();
+        if sidebar
+            .as_ref()
+            .is_none_or(|rows| rows.key != key || &rows.remote != remote_id)
+        {
+            let (total, active, rows) = sidebar_transfers(sftp.transfers, remote_id);
+            let indices = rows
+                .into_iter()
+                .filter_map(|item| {
+                    sftp.transfers
+                        .binary_search_by_key(&item.id, |row| row.id)
+                        .ok()
+                })
+                .collect();
+            *sidebar = Some(SidebarRows {
+                key,
+                remote: remote_id.clone(),
+                total,
+                active,
+                indices,
+            });
+        }
+        let rows = sidebar.as_ref().unwrap();
+        let (transfer_count, active_count) = (rows.total, rows.active);
+        let transfers = rows.indices.iter().map(|&index| &sftp.transfers[index]);
         if transfer_count == 0 {
             return None;
         }
@@ -1013,19 +1066,26 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
             let Some(sftp) = (self.source)(cx) else {
                 return div().into_any_element();
             };
+            let key = sftp.key();
+            let (active, completed) = match self.counts.get() {
+                Some((previous, active, completed)) if previous == key => (active, completed),
+                _ => {
+                    let mut active = 0;
+                    let mut completed = false;
+                    for item in sftp.transfers {
+                        match item.state {
+                            SftpTransferState::Active | SftpTransferState::Pending => active += 1,
+                            SftpTransferState::Completed => completed = true,
+                            _ => {}
+                        }
+                    }
+                    self.counts.set(Some((key, active, completed)));
+                    (active, completed)
+                }
+            };
             (
-                sftp.transfers
-                    .iter()
-                    .filter(|item| {
-                        matches!(
-                            item.state,
-                            SftpTransferState::Active | SftpTransferState::Pending
-                        )
-                    })
-                    .count(),
-                sftp.transfers
-                    .iter()
-                    .any(|item| item.state == SftpTransferState::Completed),
+                active,
+                completed,
                 sftp.incomplete_transfers.len(),
                 sftp.show_incomplete,
                 sftp.transfers.is_empty(),
@@ -1193,7 +1253,7 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
                                     return div().into_any_element();
                                 };
                                 let total = sftp.transfers.len();
-                                let transfer = sftp.transfers.get(index).cloned();
+                                let transfer = sftp.transfers.get(index);
                                 transfer
                                     .map(|transfer| {
                                         renderer.render_queue_item(
@@ -1216,6 +1276,11 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
         let Some(sftp) = (self.source)(cx) else {
             return;
         };
+        let measured = (sftp.key(), self.frame.tokens.metrics.ui_text_xs.to_bits());
+        if self.active_list.measured.get() == Some(measured) {
+            return;
+        }
+        self.active_list.measured.set(Some(measured));
         let signatures = sftp
             .transfers
             .iter()
@@ -1320,6 +1385,16 @@ impl<R: Clone + Hash + Eq + 'static> SftpQueueView<R> {
         let Some(sftp) = (self.source)(cx) else {
             return;
         };
+        let key = QueueKey::Recovery {
+            revision: sftp.incomplete_revision,
+            len: sftp.incomplete_transfers.len(),
+            loading: sftp.incomplete_load_inflight,
+        };
+        let measured = (key, self.frame.tokens.metrics.ui_text_xs.to_bits());
+        if self.incomplete_list.measured.get() == Some(measured) {
+            return;
+        }
+        self.incomplete_list.measured.set(Some(measured));
         let mut signatures = sftp
             .incomplete_transfers
             .iter()

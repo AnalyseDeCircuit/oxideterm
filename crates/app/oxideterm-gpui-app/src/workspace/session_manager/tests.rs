@@ -806,13 +806,13 @@ fn sftp_dialog_below_the_session_manager_is_visible_and_owns_escape(cx: &mut Tes
                     sftp.activate_view(SftpSurfaceId::Sidebar, SftpRemoteId::Node(node));
                     sftp.set_dialog(SftpDialog::Delete {
                         pane: SftpPane::Remote,
-                        files: vec!["sample.txt".into()],
+                        files: vec!["sample.txt".into()].into(),
                         paths: Vec::new(),
                     });
                 });
                 assert!(matches!(
                     workspace.embedded_sftp_sidebar_dialog_view(cx).and_then(|view| view.dialog()),
-                    Some(SftpDialog::Delete { files, .. }) if files == ["sample.txt"]
+                    Some(SftpDialog::Delete { files, .. }) if files.as_slice() == ["sample.txt"]
                 ));
                 let escape = KeyDownEvent {
                     keystroke: gpui::Keystroke::parse("escape").unwrap(),

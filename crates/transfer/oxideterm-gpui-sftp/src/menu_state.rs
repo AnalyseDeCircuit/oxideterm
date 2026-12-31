@@ -140,7 +140,8 @@ impl SftpWorkspaceEntity {
         self.dialog_value = initial_draft.format_exact_octal().unwrap_or_default();
         self.set_dialog(SftpDialog::Permissions {
             pane,
-            targets,
+            targets: Arc::new(targets),
+            has_unknown_target: modes.contains(&None),
             display_path,
             initial_draft,
             draft: initial_draft,
@@ -237,6 +238,7 @@ impl SftpWorkspaceEntity {
     pub fn can_submit_permissions(&self) -> bool {
         let Some(SftpDialog::Permissions {
             targets,
+            has_unknown_target,
             draft,
             octal_invalid,
             ..
@@ -251,8 +253,7 @@ impl SftpWorkspaceEntity {
         if self.dialog_value.trim().is_empty() && draft.exact_mode().is_some() {
             return false;
         }
-        let has_unknown = targets.iter().any(|target| target.current_mode.is_none());
-        draft.can_apply(has_unknown)
+        draft.can_apply(*has_unknown_target)
     }
 
     pub fn open_elevate_dialog(
@@ -455,28 +456,20 @@ impl SftpWorkspaceEntity {
         }
     }
 
-    pub fn named_files(
+    pub fn named_files<N: AsRef<str>>(
         &self,
         pane: SftpPane,
-        selected_names: impl Iterator<Item = String>,
-    ) -> impl Iterator<Item = (String, &SftpFileEntry)> {
+        selected_names: impl Iterator<Item = N>,
+    ) -> impl Iterator<Item = (N, &SftpFileEntry)> {
         let source_files = match pane {
             SftpPane::Local => &self.local_files,
             SftpPane::Remote => &self.remote_files,
         };
-        let mut by_name = HashMap::new();
-        if !matches!(selected_names.size_hint().1, Some(0 | 1)) {
-            by_name.reserve(source_files.len());
-            for file in source_files.iter() {
-                by_name.entry(file.name.as_str()).or_insert(file);
-            }
-        }
+        let by_name = self.file_order[pane as usize].names(source_files);
         selected_names.filter_map(move |name| {
-            let file = if by_name.is_empty() {
-                source_files.iter().find(|file| file.name == name)
-            } else {
-                by_name.get(name.as_str()).copied()
-            };
+            let file = by_name
+                .get(name.as_ref())
+                .map(|&index| &source_files[index]);
             file.map(|source| (name, source))
         })
     }

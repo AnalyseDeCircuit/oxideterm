@@ -14,8 +14,13 @@ pub trait SftpLocalHost {
     fn download_dir(&self) -> String;
     fn drives(&self, cx: &gpui::App) -> FileIo<Result<Vec<LocalDrive>, String>>;
     fn list(&self, path: &str, cx: &gpui::App) -> FileIo<Result<Vec<SftpFileEntry>, String>>;
-    fn mutate(&self, directory: &str, operation: SftpFileOperation) -> io::Result<()>;
-    fn read_text(&self, path: &str) -> io::Result<String>;
+    fn mutate(
+        &self,
+        directory: &str,
+        operation: SftpFileOperation,
+        cx: &gpui::App,
+    ) -> FileIo<io::Result<()>>;
+    fn read_text(&self, path: &str, cx: &gpui::App) -> FileIo<io::Result<String>>;
     fn font_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
     fn preview_font(
         &self,
@@ -49,12 +54,31 @@ impl SftpLocalHost for DesktopLocalHost {
         FileIo::probe(cx, move || crate::list_local_files(&path))
     }
 
-    fn mutate(&self, directory: &str, operation: SftpFileOperation) -> io::Result<()> {
-        operation.apply_local(directory)
+    fn mutate(
+        &self,
+        directory: &str,
+        operation: SftpFileOperation,
+        cx: &gpui::App,
+    ) -> FileIo<io::Result<()>> {
+        let directory = directory.to_owned();
+        let context =
+            oxideterm_local_files::local_file_audit_context(oxideterm_audit::AuditSource::User);
+        // A submitted filesystem mutation must finish even if its view closes.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = tx.send(operation.apply_local(&directory, context));
+            })
+            .detach();
+        FileIo::Pending(Box::pin(async move { rx.await.map_err(io::Error::other)? }))
     }
 
-    fn read_text(&self, path: &str) -> io::Result<String> {
-        std::fs::read_to_string(path)
+    fn read_text(&self, path: &str, cx: &gpui::App) -> FileIo<io::Result<String>> {
+        let path = path.to_owned();
+        FileIo::Pending(Box::pin(
+            cx.background_executor()
+                .spawn(async move { std::fs::read_to_string(path) }),
+        ))
     }
 
     fn font_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {

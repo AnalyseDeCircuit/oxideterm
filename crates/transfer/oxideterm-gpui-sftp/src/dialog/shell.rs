@@ -53,6 +53,7 @@ impl SftpDialogView {
             ),
             SftpDialog::Permissions {
                 targets,
+                has_unknown_target,
                 display_path,
                 draft,
                 special_expanded,
@@ -65,7 +66,6 @@ impl SftpDialogView {
                     self.i18n
                         .t_count("sftp.permissions.selected_items", targets.len() as u64)
                 };
-                let has_unknown_target = targets.iter().any(|target| target.current_mode.is_none());
                 (
                     self.i18n.t("sftp.permissions.title"),
                     description,

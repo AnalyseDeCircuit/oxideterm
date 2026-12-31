@@ -179,6 +179,13 @@ impl SftpWorkspaceEntity {
     }
 
     pub(crate) fn replace_shared_files(&mut self, pane: SftpPane, files: Arc<Vec<SftpFileEntry>>) {
+        if self
+            .drag_state
+            .as_ref()
+            .is_some_and(|drag| !drag.active && drag.source_pane == pane)
+        {
+            self.cancel_drag_capture();
+        }
         self.file_order[pane as usize] = Default::default();
         match pane {
             SftpPane::Local => {
@@ -219,15 +226,46 @@ impl SftpWorkspaceEntity {
         )
     }
 
-    pub fn selected_names(&self, pane: SftpPane) -> Vec<String> {
-        let selected = match pane {
+    fn selection(&self, pane: SftpPane) -> &oxideterm_gpui_file_manager::FileSelection {
+        match pane {
             SftpPane::Local => &self.local_selected,
             SftpPane::Remote => &self.remote_selected,
-        };
+        }
+    }
+
+    pub(crate) fn visible_selection_count(&self, pane: SftpPane) -> usize {
+        let selected = self.selection(pane);
+        if selected.is_empty() {
+            return 0;
+        }
+        let (files, order) = self.ordered_files(pane);
+        let index = &self.file_order[pane as usize];
+        if selected.len() < order.len() && index.names(files).len() == files.len() {
+            return selected
+                .iter()
+                .filter(|name| index.position(files, &order, name).is_some())
+                .count();
+        }
+        order
+            .iter()
+            .filter(|&&i| selected.contains(&files[i].name))
+            .count()
+    }
+
+    pub fn selected_names(&self, pane: SftpPane) -> Vec<String> {
+        let selected = self.selection(pane);
         if selected.is_empty() {
             return Vec::new();
         }
         let (files, order) = self.ordered_files(pane);
+        let index = &self.file_order[pane as usize];
+        if selected.len() == 1 && index.names(files).len() == files.len() {
+            return selected
+                .iter()
+                .filter(|name| index.position(files, &order, name).is_some())
+                .cloned()
+                .collect();
+        }
         order
             .iter()
             .map(|&i| &files[i].name)
@@ -245,6 +283,11 @@ impl SftpWorkspaceEntity {
             return None;
         }
         let (files, order) = self.ordered_files(pane);
+        let index = &self.file_order[pane as usize];
+        if selected.len() == 1 && index.names(files).len() == files.len() {
+            let position = index.position(files, &order, selected.iter().next()?)?;
+            return Some(files[order[position]].clone());
+        }
         let mut matches = order
             .iter()
             .map(|&i| &files[i])
@@ -311,8 +354,8 @@ impl SftpWorkspaceEntity {
         if let Some(order) = order
             && let Some(last) = last_selected.as_ref()
             && let (Some(start), Some(end)) = (
-                order.iter().position(|&index| &files[index].name == last),
-                order.iter().position(|&index| files[index].name == name),
+                self.file_order[pane as usize].position(files, &order, last),
+                self.file_order[pane as usize].position(files, &order, &name),
             )
         {
             selected.clear();
@@ -348,9 +391,10 @@ impl SftpWorkspaceEntity {
         if tree {
             let tree = self.sftp_tree_data();
             let rows = tree.indices();
-            let current = rows.iter().position(|row| {
-                tree.entry(row).map(|file| &file.path) == self.tree_selected.as_ref()
-            });
+            let current = self
+                .tree_selected
+                .as_deref()
+                .and_then(|path| tree.position(&rows, path));
             let Some(next) =
                 key.navigate_rows(&self.remote_file_scroll, spec, current, rows.len(), true)
             else {
@@ -367,9 +411,20 @@ impl SftpWorkspaceEntity {
         let indices = data.visible_indices();
         // Match the original arrow behavior: start at the first visible
         // selection, not the anchor of a possibly reversed range.
-        let current = indices
-            .iter()
-            .position(|&i| data.selected.contains(&data.files[i].name));
+        let current = if data.selected.is_empty() {
+            None
+        } else if data.selected.len() < indices.len()
+            && data.order.names(data.files).len() == data.files.len()
+        {
+            data.selected
+                .iter()
+                .filter_map(|name| data.order.position(data.files, &indices, name))
+                .min()
+        } else {
+            indices
+                .iter()
+                .position(|&i| data.selected.contains(&data.files[i].name))
+        };
         let Some(next) = key.navigate_rows(data.scroll, spec, current, indices.len(), true) else {
             return false;
         };
@@ -404,15 +459,14 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn start_drag_candidate(&mut self, pane: SftpPane, x: f32, y: f32) {
-        let names = self.selected_names(pane);
-        if names.is_empty() {
+        if self.selection(pane).is_empty() {
             self.drag_state = None;
             self.stop_drag_autoscroll();
             return;
         }
         self.drag_state = Some(SftpDragState {
             source_pane: pane,
-            names,
+            names: Vec::new(),
             start_x: x,
             start_y: y,
             active: false,
@@ -422,15 +476,26 @@ impl SftpWorkspaceEntity {
     }
 
     pub(crate) fn update_drag_activation(&mut self, x: f32, y: f32) -> bool {
-        let Some(drag) = self.drag_state.as_mut() else {
+        let Some(drag) = self.drag_state.as_ref() else {
             return false;
         };
+        if drag.active {
+            return true;
+        }
         let dx = x - drag.start_x;
         let dy = y - drag.start_y;
-        if !drag.active && (dx * dx + dy * dy).sqrt() >= 5.0 {
-            drag.active = true;
+        if (dx * dx + dy * dy).sqrt() < 5.0 {
+            return false;
         }
-        drag.active
+        let names = self.selected_names(drag.source_pane);
+        if names.is_empty() {
+            self.cancel_drag_capture();
+            return false;
+        }
+        let drag = self.drag_state.as_mut().unwrap();
+        drag.names = names;
+        drag.active = true;
+        true
     }
 
     pub fn update_drag(&mut self, pane: SftpPane, x: f32, y: f32) -> bool {
@@ -527,11 +592,8 @@ impl SftpWorkspaceEntity {
     pub fn selected_tree_file(&self) -> Option<SftpFileEntry> {
         let selected = self.tree_selected.as_deref()?;
         let tree = self.sftp_tree_data();
-        tree.indices()
-            .iter()
-            .filter_map(|row| tree.entry(row))
-            .find(|file| file.path == selected)
-            .cloned()
+        let rows = tree.indices();
+        tree.entry(&rows[tree.position(&rows, selected)?]).cloned()
     }
 
     pub fn select_tree_file(&mut self, path: String) {
@@ -675,12 +737,26 @@ fn pane_counts_and_selected_size(data: SftpFileListData<'_>) -> (usize, usize, O
     } else {
         data.visible_indices().len()
     };
-    let selected_bytes = selected.selected_bytes(files.iter().map(|file| {
-        (file.file_type != SftpFileType::Directory
-            && file.size_known
-            && selected.contains(&file.name))
-        .then_some(file.size)
-    }));
+    let size = |file: &SftpFileEntry| {
+        (file.file_type != SftpFileType::Directory && file.size_known).then_some(file.size)
+    };
+    let selected_bytes = if selected.is_empty() {
+        None
+    } else if selected.len() < files.len() && data.order.names(files).len() == files.len() {
+        let index = data.order.names(files);
+        selected.selected_bytes(
+            selected
+                .iter()
+                .map(|name| index.get(name.as_str()).and_then(|&i| size(&files[i]))),
+        )
+    } else {
+        selected.selected_bytes(
+            files
+                .iter()
+                .filter(|file| selected.contains(&file.name))
+                .map(size),
+        )
+    };
     (total_count, visible_count, selected_bytes)
 }
 

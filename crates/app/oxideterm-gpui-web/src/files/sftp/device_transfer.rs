@@ -55,12 +55,7 @@ impl DownloadTarget {
                         return Ok(TransferStep::Wait(rx));
                     }
                     b.state.update(cx, |s, cx| {
-                        if let Some(item) = s.transfer_mut(id) {
-                            item.size = total;
-                            item.transferred = transferred;
-                            item.state = SftpTransferState::Active;
-                            cx.notify();
-                        }
+                        s.update_stream_progress(id, total, transferred, cx);
                     });
                     Ok(TransferStep::Resume)
                 })

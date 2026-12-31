@@ -288,14 +288,9 @@ impl SftpWorkspaceEntity {
                         .map(|file| join_local_path(dir.path, file))
                         .collect(),
                     (SftpPane::Remote, true) if !paths.is_empty() => paths,
-                    _ => files
-                        .iter()
-                        .filter_map(|name| {
-                            dir.files
-                                .iter()
-                                .find(|file| file.name == *name)
-                                .map(|file| file.path.clone())
-                        })
+                    _ => self
+                        .named_files(pane, files.iter())
+                        .map(|(_, file)| file.path.clone())
                         .collect(),
                 };
                 let detail = if pane == SftpPane::Remote {
@@ -345,7 +340,10 @@ impl SftpWorkspaceEntity {
                 };
                 (
                     pane,
-                    SftpFileOperation::Chmod { targets, draft },
+                    SftpFileOperation::Chmod {
+                        targets: Arc::unwrap_or_clone(targets),
+                        draft,
+                    },
                     notice,
                     false,
                 )
@@ -419,13 +417,47 @@ impl SftpWorkspaceEntity {
                 notice,
             });
         }
-        let result = self.local_host.mutate(dir.path, operation);
-        if result.is_ok() {
-            self.reload_local_directory(None, cx);
+        if self.local_mutation_task.is_some() {
+            return Wait;
         }
+        let path = dir.path.to_owned();
+        let work = self.local_host.mutate(&path, operation, cx);
         if clear_selection && self.clear_selection(pane) {
             cx.notify();
         }
+        match work {
+            oxideterm_gpui_file_manager::filesystem::FileIo::Ready(result) => {
+                if result.is_ok() {
+                    self.reload_local_directory(None, cx);
+                }
+                LocalNotice(Self::local_notice(notice, result))
+            }
+            pending => {
+                self.local_mutation_task = pending.deliver(self, cx, move |state, result, cx| {
+                    state.local_mutation_task = None;
+                    // A recursive delete may have changed the directory before failing.
+                    if state.local_path == path && state.pair_primary_remote_id.is_none() {
+                        state.reload_local_directory(None, cx);
+                    }
+                    let toast = Self::local_notice(notice, result);
+                    cx.emit(SftpWorkspaceEvent::WorkerEffectsReady(
+                        SftpWorkspaceEffects {
+                            delivery: state.worker_tx.clone(),
+                            effects: RefCell::new(VecDeque::from([SftpWorkspaceEffect::Toast {
+                                title: toast.title,
+                                description: toast.description,
+                                variant: toast.variant,
+                            }])),
+                        },
+                    ));
+                    cx.notify();
+                });
+                Close
+            }
+        }
+    }
+
+    fn local_notice(notice: MutationNotice, result: std::io::Result<()>) -> TerminalNotice {
         let (title, description, variant) = match result {
             Ok(()) => (
                 notice.title,
@@ -438,13 +470,13 @@ impl SftpWorkspaceEntity {
                 TerminalNoticeVariant::Error,
             ),
         };
-        LocalNotice(TerminalNotice {
+        TerminalNotice {
             title,
             description,
             status_text: None,
             progress: None,
             variant,
-        })
+        }
     }
 
     fn mutation_directory(&self, pane: SftpPane) -> MutationDirectory<'_> {
@@ -471,9 +503,11 @@ struct MutationDirectory<'a> {
 
 #[cfg(not(target_family = "wasm"))]
 impl SftpFileOperation {
-    pub(crate) fn apply_local(self, local_path: &str) -> std::io::Result<()> {
-        let context =
-            oxideterm_local_files::local_file_audit_context(oxideterm_audit::AuditSource::User);
+    pub(crate) fn apply_local(
+        self,
+        local_path: &str,
+        context: Option<oxideterm_audit::AuditContext>,
+    ) -> std::io::Result<()> {
         match self {
             Self::Rename { from, to } => {
                 let audit = oxideterm_audit::AuditOperation::in_context(

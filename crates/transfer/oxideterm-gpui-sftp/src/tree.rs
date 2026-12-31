@@ -28,6 +28,7 @@ pub(crate) struct TreeCache {
 struct FlattenedTree {
     root_order: Rc<Vec<usize>>,
     rows: Rc<Vec<TreeIndex>>,
+    first_position: std::cell::OnceCell<HashMap<Box<str>, usize>>,
 }
 
 impl TreeCache {
@@ -65,6 +66,26 @@ impl SftpTreeData<'_> {
             Some(parent) => self.tree_children.get(parent)?.get(row.index),
             None => self.root.get(row.index),
         }
+    }
+
+    pub(crate) fn position(&self, rows: &[TreeIndex], path: &str) -> Option<usize> {
+        let cached = self.order.tree.rows.borrow();
+        let tree = cached.as_ref()?;
+        // Canonical paths may repeat through symlinks. Keep the first visible occurrence.
+        tree.first_position
+            .get_or_init(|| {
+                let mut positions = HashMap::with_capacity(rows.len());
+                for (index, row) in rows.iter().enumerate() {
+                    if let Some(file) = self.entry(row) {
+                        positions
+                            .entry(Box::<str>::from(file.path.as_str()))
+                            .or_insert(index);
+                    }
+                }
+                positions
+            })
+            .get(path)
+            .copied()
     }
 
     pub fn rows(&self) -> Vec<SftpTreeRow> {
@@ -109,6 +130,7 @@ impl SftpTreeData<'_> {
         *cached = Some(FlattenedTree {
             root_order,
             rows: rows.clone(),
+            first_position: Default::default(),
         });
         rows
     }

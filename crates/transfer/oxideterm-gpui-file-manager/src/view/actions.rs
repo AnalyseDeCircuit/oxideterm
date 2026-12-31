@@ -1035,13 +1035,19 @@ impl FileManagerView {
                 FILE_MANAGER_PREVIEW_STREAM_CHUNK_SIZE.min(stream.size.saturating_sub(offset)),
                 cx,
             );
+            let size = stream.size;
+            let result = result.prepare(cx, move |result| {
+                result.and_then(|chunk| {
+                    let eof = chunk.eof || offset + chunk.data.len() as u64 >= size;
+                    PreviewPages::prepare(chunk.data, eof)
+                })
+            });
             state.stream_task = result.deliver(state, cx, move |state, result, cx| {
                 let stream = &mut state.preview_stream;
                 stream.loading = false;
-                if let Err(error) = result.and_then(|chunk| {
-                    let eof = chunk.eof || offset + chunk.data.len() as u64 >= stream.size;
-                    stream.pages.borrow_mut().insert(offset, chunk.data, eof)
-                }) {
+                if let Err(error) =
+                    result.and_then(|page| stream.pages.borrow_mut().insert_prepared(offset, page))
+                {
                     stream.error = Some(error);
                 }
                 cx.notify();

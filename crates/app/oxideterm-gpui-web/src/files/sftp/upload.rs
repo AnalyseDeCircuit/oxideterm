@@ -273,12 +273,7 @@ impl Browser {
                             return UploadStep::Finish(result);
                         }
                         b.state.update(cx, |s, cx| {
-                            if let Some(item) = s.transfer_mut(launch.id) {
-                                item.size = size;
-                                item.transferred = import.read;
-                                item.state = SftpTransferState::Active;
-                                cx.notify();
-                            }
+                            s.update_stream_progress(launch.id, size, import.read, cx);
                         });
                         UploadStep::Read
                     }) else {

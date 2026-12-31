@@ -138,19 +138,27 @@ impl SftpLocalHost for MemoryFs {
     fn list(&self, path: &str, _: &App) -> FileIo<Result<Vec<SftpFileEntry>, String>> {
         FileIo::Ready(self.sftp_list(path))
     }
-    fn mutate(&self, _: &str, op: SftpFileOperation) -> io::Result<()> {
-        match op {
-            SftpFileOperation::NewFolder(path) => self.create(&path, true),
-            SftpFileOperation::Rename { from, to } => self.duplicate(&from, &to, true),
-            SftpFileOperation::Delete(paths) => paths.iter().try_for_each(|p| self.remove(p, true)),
-            SftpFileOperation::Chmod { .. } => {
-                Err("Changing permissions is only supported on SFTP connections.".to_string())
+    fn mutate(&self, _: &str, op: SftpFileOperation, _: &App) -> FileIo<io::Result<()>> {
+        FileIo::Ready(
+            match op {
+                SftpFileOperation::NewFolder(path) => self.create(&path, true),
+                SftpFileOperation::Rename { from, to } => self.duplicate(&from, &to, true),
+                SftpFileOperation::Delete(paths) => {
+                    paths.iter().try_for_each(|p| self.remove(p, true))
+                }
+                SftpFileOperation::Chmod { .. } => {
+                    Err("Changing permissions is only supported on SFTP connections.".to_string())
+                }
             }
-        }
-        .map_err(io::Error::other)
+            .map_err(io::Error::other),
+        )
     }
-    fn read_text(&self, p: &str) -> io::Result<String> {
-        String::from_utf8(self.bytes(p).map_err(io::Error::other)?).map_err(io::Error::other)
+    fn read_text(&self, p: &str, _: &App) -> FileIo<io::Result<String>> {
+        FileIo::Ready(
+            self.bytes(p)
+                .map_err(io::Error::other)
+                .and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)),
+        )
     }
     fn font_bytes(&self, p: &Path) -> io::Result<Vec<u8>> {
         self.bytes(p.to_str().ok_or(io::ErrorKind::InvalidInput)?)

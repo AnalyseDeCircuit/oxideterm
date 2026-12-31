@@ -351,7 +351,7 @@ mod drag_tests {
             workspace.sftp_view.update(cx, |sftp, _| {
                 assert!(matches!(&sftp.dialog,
                     Some(SftpDialog::Delete { files, paths, .. })
-                    if files == &["drag.txt"] && paths == &["/remote/dir/drag.txt"]));
+                    if files.as_slice() == ["drag.txt"] && paths == &["/remote/dir/drag.txt"]));
                 sftp.dialog = None;
             });
         });

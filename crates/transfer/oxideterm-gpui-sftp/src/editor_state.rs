@@ -273,16 +273,26 @@ impl SftpWorkspaceEntity {
 }
 
 impl SftpWorkspaceEntity {
+    fn comparison_path(&self, name: &str) -> Option<&str> {
+        let files = &self.local_files;
+        let names = self.file_order[SftpPane::Local as usize].names(files);
+        let file = if names.len() == files.len() {
+            &files[*names.get(name)?]
+        } else {
+            files
+                .iter()
+                .find(|file| file.name == name && file.file_type == SftpFileType::File)?
+        };
+        (file.file_type == SftpFileType::File).then_some(file.path.as_str())
+    }
+
     pub(crate) fn can_compare_preview(&self, name: &str) -> bool {
         self.preview_pane == Some(SftpPane::Remote)
             && matches!(
                 self.preview_content.as_deref(),
                 Some(PreviewContent::Text { .. })
             )
-            && self
-                .local_files
-                .iter()
-                .any(|file| file.name == name && file.file_type == SftpFileType::File)
+            && self.comparison_path(name).is_some()
     }
 
     pub(crate) fn preview_is_markdown(&self) -> bool {
@@ -376,57 +386,55 @@ impl SftpWorkspaceEntity {
         i18n: &oxideterm_i18n::I18n,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_compare_preview(name) {
+        if self.comparison_task.is_some() || self.preview_pane != Some(SftpPane::Remote) {
             return;
         }
-        let Some((remote_content, local_file, remote_path)) = ({
-            let sftp = &*self;
-            let remote_content = match sftp.preview_content.as_deref() {
-                Some(PreviewContent::Text { data, .. }) => Some(data.clone()),
-                _ => None,
-            };
-            remote_content.and_then(|remote_content| {
-                sftp.local_files
-                    .iter()
-                    .find(|file| file.name == name && file.file_type == SftpFileType::File)
-                    .cloned()
-                    .map(|local_file| {
-                        (
-                            remote_content,
-                            local_file,
-                            sftp.preview_path.clone().unwrap_or_default(),
-                        )
-                    })
-            })
-        }) else {
-            let error = format!(
+        let Some(remote) = self
+            .preview_content
+            .clone()
+            .filter(|p| matches!(p.as_ref(), PreviewContent::Text { .. }))
+        else {
+            return;
+        };
+        let Some(local_path) = self.comparison_path(name).map(str::to_owned) else {
+            self.preview_error = Some(format!(
                 "{}: {}",
                 i18n.t("sftp.toast.compare_failed"),
                 i18n.t("sftp.toast.compare_no_local")
-            );
-            self.preview_error = Some(error);
+            ));
             cx.notify();
             return;
         };
-
-        match self.local_host.read_text(&local_file.path) {
-            Ok(local_content) => {
-                let view = cx.new(|_| {
-                    SftpDiffView::new(
-                        local_file.path,
-                        &local_content,
-                        remote_path,
-                        &remote_content,
-                    )
-                });
-                self.set_dialog(SftpDialog::Diff { view });
-                cx.notify();
+        let generation = self.preview_generation;
+        let remote_path = self.preview_path.clone().unwrap_or_default();
+        let failure = i18n.t("sftp.toast.compare_failed");
+        let work = self
+            .local_host
+            .read_text(&local_path, cx)
+            .prepare(cx, move |result| {
+                result.map(|local| {
+                    let PreviewContent::Text { data, .. } = remote.as_ref() else {
+                        unreachable!()
+                    };
+                    diff::PreparedDiff::new(&local, data)
+                })
+            });
+        self.comparison_task = work.deliver(self, cx, move |state, result, cx| {
+            state.comparison_task = None;
+            if generation != state.preview_generation
+                || !matches!(state.dialog, Some(SftpDialog::Preview { .. }))
+            {
+                return;
             }
-            Err(error) => {
-                let error = format!("{}: {}", i18n.t("sftp.toast.compare_failed"), error);
-                self.preview_error = Some(error);
-                cx.notify();
+            match result {
+                Ok(lines) => {
+                    let view =
+                        cx.new(|_| SftpDiffView::from_prepared(local_path, remote_path, lines));
+                    state.set_dialog(SftpDialog::Diff { view });
+                }
+                Err(error) => state.preview_error = Some(format!("{failure}: {error}")),
             }
-        }
+            cx.notify();
+        });
     }
 }

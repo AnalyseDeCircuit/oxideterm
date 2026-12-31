@@ -199,7 +199,7 @@ impl SftpDialogView {
 
     pub(super) fn render_sftp_delete_dialog_body(
         &self,
-        files: Vec<String>,
+        files: Arc<Vec<String>>,
         _has_background: bool,
         cx: &App,
     ) -> AnyElement {
@@ -211,14 +211,17 @@ impl SftpDialogView {
         } else {
             self.tokens.radii.sm
         };
+        use oxideterm_gpui_ui::virtual_list::{TauriVirtualListSpec, tauri_virtual_uniform_list};
+        let scroll = self.sftp_view().read(cx).delete_scroll.clone();
+        let font = self.mono_font.clone();
+        let row_height = (ui.text_xs * 1.5).max(ui.size(13.0)) + 4.0;
+        let height = (files.len() as f32 * row_height).min(144.0 - 8.0 - 4.0 - 2.0);
         div()
             .px(px(if modern { 20.0 } else { 16.0 }))
             .py(px(if modern { 10.0 } else { 12.0 }))
             .child(
                 div()
-                    .id("sftp-drives-scroll")
                     .max_h(px(144.0))
-                    .selectable_overflow_y_scroll(&self.sftp_view().read(cx).drives_scroll)
                     .rounded(px(list_radius))
                     .border_1()
                     .border_color(if modern {
@@ -232,32 +235,46 @@ impl SftpDialogView {
                         rgb(theme.bg_sunken)
                     })
                     .px(px(10.0))
-                    .py(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .children(files.into_iter().map(|file| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .min_w(px(0.0))
-                            .child(render_lucide_icon(
-                                LucideIcon::File,
-                                ui.size(13.0),
-                                rgb(theme.text_muted),
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .font_family(self.mono_font.clone())
-                                    .text_size(px(ui.text_xs))
-                                    .text_color(rgb(theme.text))
-                                    .child(file),
-                            )
-                    })),
+                    .pt(px(8.0))
+                    .pb(px(4.0))
+                    .child(
+                        tauri_virtual_uniform_list(
+                            "sftp-delete-files",
+                            files.len(),
+                            scroll,
+                            TauriVirtualListSpec::new(px(row_height), 4),
+                            move |range, _, _| {
+                                range
+                                    .map(|index| {
+                                        div()
+                                            .h(px(row_height))
+                                            .pb(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .min_w(px(0.0))
+                                            .child(render_lucide_icon(
+                                                LucideIcon::File,
+                                                ui.size(13.0),
+                                                rgb(theme.text_muted),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .truncate()
+                                                    .font_family(font.clone())
+                                                    .text_size(px(ui.text_xs))
+                                                    .text_color(rgb(theme.text))
+                                                    .child(files[index].clone()),
+                                            )
+                                    })
+                                    .collect()
+                            },
+                        )
+                        .h(px(height))
+                        .on_scroll(|_, _, cx| cx.stop_propagation()),
+                    ),
             )
             .into_any_element()
     }

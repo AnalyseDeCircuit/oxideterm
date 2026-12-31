@@ -33,7 +33,7 @@ pub use preview_format::{
     MAX_PREVIEW_SIZE, STREAM_PREVIEW_THRESHOLD, local_file_extension, mime_type_for_extension,
 };
 pub use preview_stream::{
-    PreviewPages, VisualRows, append_local_preview_chunk, append_local_preview_text,
+    PreparedPage, PreviewPages, VisualRows, append_local_preview_chunk, append_local_preview_text,
 };
 
 #[cfg(not(target_family = "wasm"))]

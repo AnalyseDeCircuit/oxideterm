@@ -303,7 +303,11 @@ impl SftpWorkspaceEntity {
                 } else {
                     Vec::new()
                 };
-                self.set_dialog(SftpDialog::Delete { pane, files, paths });
+                self.set_dialog(SftpDialog::Delete {
+                    pane,
+                    files: files.into(),
+                    paths,
+                });
                 cx.notify();
                 return Handled;
             }

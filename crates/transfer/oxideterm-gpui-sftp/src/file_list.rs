@@ -116,6 +116,8 @@ pub fn sftp_file_list_virtual_spec(row_height: f32) -> TauriVirtualListSpec {
 #[derive(Default)]
 pub(crate) struct FileOrder {
     order: std::cell::RefCell<Option<OrderedRows>>,
+    by_name: std::cell::OnceCell<std::collections::HashMap<Box<str>, usize>>,
+    positions: std::cell::RefCell<(std::rc::Weak<Vec<usize>>, Vec<usize>)>,
     pub(crate) tree: crate::tree::TreeCache,
 }
 
@@ -130,6 +132,46 @@ struct OrderedRows {
 }
 
 impl FileOrder {
+    // FileOrder is replaced with the listing, including same-length refreshes.
+    pub(crate) fn names(
+        &self,
+        files: &[SftpFileEntry],
+    ) -> &std::collections::HashMap<Box<str>, usize> {
+        self.by_name.get_or_init(|| {
+            let mut names = std::collections::HashMap::with_capacity(files.len());
+            for (index, file) in files.iter().enumerate() {
+                names
+                    .entry(Box::<str>::from(file.name.as_str()))
+                    .or_insert(index);
+            }
+            names
+        })
+    }
+
+    pub(crate) fn position(
+        &self,
+        files: &[SftpFileEntry],
+        order: &Rc<Vec<usize>>,
+        name: &str,
+    ) -> Option<usize> {
+        let names = self.names(files);
+        if names.len() != files.len() {
+            return order.iter().position(|&index| files[index].name == name);
+        }
+        let index = *names.get(name)?;
+        let mut cache = self.positions.borrow_mut();
+        if cache.0.as_ptr() != Rc::as_ptr(order) {
+            cache.0 = Rc::downgrade(order);
+            cache.1.clear();
+            cache.1.resize(files.len(), usize::MAX);
+            for (position, &source) in order.iter().enumerate() {
+                cache.1[source] = position;
+            }
+        }
+        let position = cache.1[index];
+        (position != usize::MAX).then_some(position)
+    }
+
     pub(crate) fn indices(
         &self,
         files: &[SftpFileEntry],

@@ -945,6 +945,8 @@ impl SftpBrowserView {
                 &source,
                 |sftp| SftpQueueData {
                     transfers: &sftp.transfers,
+                    revision: sftp.queue_revision,
+                    incomplete_revision: sftp.incomplete_revision,
                     incomplete_transfers: &sftp.incomplete_transfers,
                     incomplete_load_inflight: sftp.incomplete_load_inflight,
                     show_incomplete: sftp.show_incomplete,
