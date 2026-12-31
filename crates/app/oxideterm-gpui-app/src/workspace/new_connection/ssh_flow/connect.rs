@@ -321,7 +321,7 @@ impl WorkspaceApp {
         {
             self.associate_existing_node_with_saved_connection(&node_id, id);
             self.sync_ssh_tool_policies(Some(&node_id), cx);
-            self.arm_saved_auth_save(&node_id, auth_save_target.take());
+            self.arm_saved_auth_save(&node_id, auth_save_target.take(), cx);
             let open_sftp = self.resolve_open_sftp_on_connect(Some(id), *open_sftp_on_connect);
             let (id, origin) = (id.clone(), *origin);
             // An exited terminal still has a tab. Offline routes must pass the
@@ -371,7 +371,7 @@ impl WorkspaceApp {
             flow.stage_proxy_expansion(request, &expansion, cx)
         });
         match result {
-            Ok(consent) => self.arm_saved_auth_save(&expansion.target_node_id, consent),
+            Ok(consent) => self.arm_saved_auth_save(&expansion.target_node_id, consent, cx),
             Err(error) => return self.fail_proxy_preflight(attempt.as_deref(), error, cx),
         }
         self.continue_active_proxy_session_tree_connect(window, cx);
@@ -393,7 +393,7 @@ impl WorkspaceApp {
         let result = self.connections.flow.update(cx, |flow, cx| {
             flow.stage_existing_proxy_chain(
                 &self.node_router,
-                target,
+                target.clone(),
                 title,
                 intent,
                 save,
@@ -418,6 +418,7 @@ impl WorkspaceApp {
                 true
             }
             Err(error) => {
+                self.discard_unstarted_auth_save(&target);
                 self.fail_proxy_preflight(attempt.as_deref(), error, cx);
                 true
             }
@@ -629,6 +630,7 @@ impl WorkspaceApp {
         run: &NativeProxyConnectRun,
         cx: &mut Context<Self>,
     ) {
+        self.discard_unstarted_auth_save(&run.plan.target_node_id);
         self.finish_ssh_preflight_card(&run.current_attempt_id(), None, cx);
         self.cleanup_proxy_session_tree_plan(&run.plan, cx);
     }

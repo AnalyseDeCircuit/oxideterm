@@ -51,7 +51,7 @@ pub fn saved_node_route_matches_endpoints(
         )
 }
 
-fn saved_node_can_refresh_credentials(node_router: &NodeRouter, node_id: &NodeId) -> bool {
+pub fn saved_node_can_refresh_credentials(node_router: &NodeRouter, node_id: &NodeId) -> bool {
     node_router.node_state(node_id).is_ok_and(|node| {
         matches!(
             node.state.readiness,

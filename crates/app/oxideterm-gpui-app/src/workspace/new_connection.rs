@@ -432,20 +432,11 @@ impl WorkspaceApp {
                 prompt,
                 response_tx,
             } => self.open_password_prompt(node_id, prompt, response_tx, window, cx),
+            ConnectionsWindowRequest::PromptedPasswordUnconfirmed => {
+                self.notify_unconfirmed_credentials(cx)
+            }
             ConnectionsWindowRequest::SaveAuthenticatedPassword { target, password } => {
                 self.save_authenticated_prompt_password(target, password, cx)
-            }
-            ConnectionsWindowRequest::SaveConfirmedAuthentication {
-                node_id,
-                connection_id,
-                configured_credentials_confirmed,
-            } => {
-                self.save_confirmed_connection_auth(
-                    node_id,
-                    connection_id,
-                    configured_credentials_confirmed,
-                    cx,
-                );
             }
             ConnectionsWindowRequest::ToggleCatalogSidebarSearch => {
                 self.prepare_modal_interaction_boundary(cx);

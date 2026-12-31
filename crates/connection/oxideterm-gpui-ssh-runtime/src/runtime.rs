@@ -9,7 +9,7 @@ use oxideterm_connections::SaveConnectionWithSftpPolicy;
 use oxideterm_forwarding::service::ForwardRestoreReader;
 use oxideterm_gpui_connections::{
     form_state::TerminalLaunchOrigin,
-    launch::{NativeSshPromptHandler, SshConnectionWorkerResult},
+    launch::{AuthReceipt, NativeSshPromptHandler, SshConnectionWorkerResult},
 };
 use oxideterm_gpui_settings_view::remote_shell as settings;
 use oxideterm_gpui_terminal::SharedTerminalSession;
@@ -134,6 +134,7 @@ pub enum ReconnectRuntimeEffect {
     NodeConnected {
         node_id: NodeId,
         connection: ConnectionConsumerLease,
+        auth_receipt: Option<AuthReceipt>,
         reconnecting: bool,
     },
     NodeConnectFailed {
@@ -282,6 +283,7 @@ pub struct NodeTransportAttemptId(u64);
 
 #[derive(Debug)]
 struct NodeTransportAttempt {
+    auth_receipt: Option<AuthReceipt>,
     progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
     observer_cleanup: Option<Task<()>>,
     discovery_restore: Option<ReconnectSnapshot>,

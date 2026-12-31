@@ -109,6 +109,8 @@
       "save_credentials_after_login": "Simpan informasi autentikasi setelah login berhasil",
       "credentials_saved": "Informasi autentikasi tersimpan",
       "save_credentials_failed": "Gagal menyimpan informasi autentikasi",
+      "credentials_unconfirmed": "Kredensial yang Anda masukkan tidak diverifikasi untuk koneksi ini sehingga tidak disimpan.",
+      "saved_config_unavailable": "Tidak dapat memuat koneksi tersimpan. Periksa pengaturan autentikasi dan proksi.",
       "group": "Grup",
       "notes": "Catatan",
       "notes_placeholder": "Tambahkan konteks opsional untuk koneksi ini",

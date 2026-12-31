@@ -539,6 +539,9 @@ pub trait SshPromptHandler: Send + Sync {
     /// A successful login may bypass or replace configured credentials; persistence needs this distinction.
     fn authentication_completed(&self, _configured_credentials_confirmed: bool) {}
 
+    /// The login succeeded via other answers after the user asked to remember a prompted password.
+    fn prompted_password_unconfirmed(&self) {}
+
     fn password(
         &self,
         prompt: SshPasswordPrompt,

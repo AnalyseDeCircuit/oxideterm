@@ -109,6 +109,8 @@
       "save_credentials_after_login": "Başarılı girişten sonra kimlik bilgilerini kaydet",
       "credentials_saved": "Kimlik bilgileri kaydedildi",
       "save_credentials_failed": "Kimlik bilgileri kaydedilemedi",
+      "credentials_unconfirmed": "Girilen kimlik bilgileri bu bağlantı için doğrulanmadığından kaydedilmedi.",
+      "saved_config_unavailable": "Kayıtlı bağlantı yüklenemedi. Kimlik doğrulama ve proxy ayarlarını kontrol edin.",
       "group": "Grup",
       "notes": "Notlar",
       "notes_placeholder": "Bu bağlantı için isteğe bağlı açıklama ekleyin",

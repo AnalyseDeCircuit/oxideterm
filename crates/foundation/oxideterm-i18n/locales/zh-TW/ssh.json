@@ -109,6 +109,8 @@
       "save_credentials_after_login": "連線成功後儲存驗證資訊",
       "credentials_saved": "驗證資訊已儲存",
       "save_credentials_failed": "儲存驗證資訊失敗",
+      "credentials_unconfirmed": "本次連線未驗證您輸入的認證資訊，因此未儲存。",
+      "saved_config_unavailable": "無法載入已儲存的連線設定。請檢查認證和代理伺服器設定。",
       "group": "群組",
       "notes": "備註",
       "notes_placeholder": "新增此連線的選填說明",

@@ -134,6 +134,8 @@ impl WorkspaceRuntimeEntity {
                 }
                 let attempt = self.node_transport_attempts.get_mut(&node_id)?;
                 let interactive_proxy_step = attempt.interactive_proxy_step;
+                // Deliver confirmation only with the accepted binding, never from a parallel mailbox.
+                let auth_receipt = attempt.auth_receipt.take();
                 let restore = attempt.discovery_restore.take();
                 let binding = self
                     .node_router
@@ -240,6 +242,7 @@ impl WorkspaceRuntimeEntity {
                 Some(ReconnectRuntimeEffect::NodeConnected {
                     node_id,
                     connection,
+                    auth_receipt,
                     reconnecting,
                 })
             }

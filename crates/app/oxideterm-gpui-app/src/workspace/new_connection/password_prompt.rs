@@ -7,10 +7,11 @@ use zeroize::Zeroizing;
 use super::{SshConnectionWorkerResult, kbi_dialog::NativeSshPromptSender};
 use crate::workspace::{TerminalNoticeVariant, WorkspaceApp};
 
-use oxideterm_gpui_connections::saved_auth::saved_password_target;
 pub(in crate::workspace) use oxideterm_gpui_connections::saved_auth::{
     SavedAuthSaveTarget, SavedPasswordTarget,
 };
+use oxideterm_gpui_connections::{launch::AuthReceipt, saved_auth::saved_password_target};
+use oxideterm_gpui_ssh_runtime::nodes::PendingAuthSave;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn record_profile_usage(
@@ -120,10 +121,10 @@ impl WorkspaceApp {
                 self.ssh_nodes
                     .get(node_id)
                     .and_then(|node| node.pending_auth_save_target.as_ref())
-                    .is_some_and(|target| {
+                    .is_some_and(|pending| {
                         self.connection_store
                             .get(id)
-                            .is_some_and(|connection| target.is_current(connection))
+                            .is_some_and(|connection| pending.target.is_current(connection))
                     })
             })
             .collect::<Vec<_>>();
@@ -139,9 +140,12 @@ impl WorkspaceApp {
         }
         for (node_id, id) in refresh {
             if let Some(connection) = self.connection_store.get(id)
-                && let Some(node) = self.ssh_nodes.get_mut(node_id)
+                && let Some(pending) = self
+                    .ssh_nodes
+                    .get_mut(node_id)
+                    .and_then(|node| node.pending_auth_save_target.as_mut())
             {
-                node.pending_auth_save_target = Some(SavedAuthSaveTarget::new(connection));
+                pending.target = SavedAuthSaveTarget::new(connection);
             }
         }
     }
@@ -150,40 +154,83 @@ impl WorkspaceApp {
         &mut self,
         node_id: &NodeId,
         target: Option<SavedAuthSaveTarget>,
+        cx: &mut Context<Self>,
     ) {
-        if let Some(target) = target
-            && let Some(node) = self.ssh_nodes.get_mut(node_id)
-            && node.readiness != oxideterm_ssh::NodeReadiness::Ready
+        // Live nodes retain their own credentials. A later form cannot attach
+        // consent to a handshake already running for another launch.
+        if !oxideterm_session_adapter::routes::saved_node_can_refresh_credentials(
+            &self.node_router,
+            node_id,
+        ) || self
+            .workspace_runtime
+            .read(cx)
+            .node_has_in_flight_connection(node_id)
         {
-            // The node retains consent metadata; its runtime remains the only credential owner.
-            node.pending_auth_save_target = Some(target);
+            if target.is_some() {
+                self.notify_unconfirmed_credentials(cx);
+            }
+            return;
+        }
+        if let Some(node) = self.ssh_nodes.get_mut(node_id) {
+            node.pending_auth_save_target = target.map(|target| PendingAuthSave {
+                target,
+                receipt: None,
+            });
         }
     }
 
-    pub(super) fn save_confirmed_connection_auth(
+    pub(in crate::workspace) fn discard_unstarted_auth_save(&mut self, node_id: &NodeId) {
+        if let Some(node) = self.ssh_nodes.get_mut(node_id) {
+            let _ = node
+                .pending_auth_save_target
+                .take_if(|pending| pending.receipt.is_none());
+        }
+    }
+
+    pub(super) fn notify_unconfirmed_credentials(&mut self, cx: &mut Context<Self>) {
+        self.push_command_palette_toast(
+            self.i18n.t("ssh.form.credentials_unconfirmed"),
+            None,
+            TerminalNoticeVariant::Warning,
+            cx,
+        );
+    }
+
+    pub(in crate::workspace) fn save_confirmed_connection_auth(
         &mut self,
-        node_id: NodeId,
-        authenticated_connection_id: String,
-        configured_credentials_confirmed: bool,
+        node_id: &NodeId,
+        authenticated_connection_id: &str,
+        receipt: &AuthReceipt,
         cx: &mut Context<Self>,
     ) {
-        let Some(node) = self.ssh_nodes.get_mut(&node_id) else {
+        let Some(node) = self.ssh_nodes.get_mut(node_id) else {
             return;
         };
-        let Some(snapshot) = self.node_router.node_runtime_snapshot(&node_id) else {
+        let Some(pending) = node.pending_auth_save_target.take_if(|pending| {
+            pending
+                .receipt
+                .as_ref()
+                .is_some_and(|armed| armed.same_attempt(receipt))
+        }) else {
             return;
         };
-        let Some(saved) = SavedAuthSaveTarget::persist_confirmed_auth(
-            &mut node.pending_auth_save_target,
+        let confirmed = receipt.confirmed();
+        if !confirmed {
+            self.notify_unconfirmed_credentials(cx);
+            return;
+        }
+        let Some(snapshot) = self.node_router.node_runtime_snapshot(node_id) else {
+            return;
+        };
+        let saved = SavedAuthSaveTarget::persist_confirmed_auth(
+            &mut Some(pending.target),
             &mut self.connection_store,
             snapshot.config,
             snapshot.connection_id.as_deref(),
-            &authenticated_connection_id,
-            configured_credentials_confirmed,
-        ) else {
-            return;
-        };
-        if saved {
+            authenticated_connection_id,
+            confirmed,
+        );
+        if saved == Some(true) {
             self.queue_cloud_sync_dirty_refresh(cx);
             self.push_command_palette_toast(
                 self.i18n.t("ssh.form.credentials_saved"),
@@ -276,7 +323,9 @@ impl WorkspaceApp {
         if let Some(connection) = self.connection_store.get(&target.connection_id) {
             for node in self.ssh_nodes.values_mut() {
                 if let Some(pending) = node.pending_auth_save_target.as_mut() {
-                    pending.refresh_after_password_save(&target, connection);
+                    pending
+                        .target
+                        .refresh_after_password_save(&target, connection);
                 }
             }
         }

@@ -605,9 +605,15 @@ struct PasswordPrompt {
     interactive_answer: Option<&'static str>,
     saved: Arc<std::sync::Mutex<Vec<(String, u16, String, Zeroizing<String>)>>>,
     completed: std::sync::Mutex<Vec<bool>>,
+    unconfirmed: std::sync::atomic::AtomicUsize,
 }
 
 impl oxideterm_ssh::SshPromptHandler for PasswordPrompt {
+    fn prompted_password_unconfirmed(&self) {
+        self.unconfirmed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn authentication_completed(&self, configured_credentials_confirmed: bool) {
         self.completed
             .lock()
@@ -736,6 +742,12 @@ async fn prompted_password_is_saved_only_after_successful_authentication_and_exp
             true,
             "otp-fallback-user",
         ),
+        (
+            Some("incorrect-auth-secret"),
+            false,
+            true,
+            "otp-fallback-user",
+        ),
     ] {
         let interactive = username != "audit-user";
         let (mut config, _, server, _) = start_peer(interactive).await;
@@ -768,6 +780,12 @@ async fn prompted_password_is_saved_only_after_successful_authentication_and_exp
             vec![]
         };
         assert_eq!(*prompt.saved.lock().unwrap(), expected);
+        assert_eq!(
+            prompt
+                .unconfirmed
+                .load(std::sync::atomic::Ordering::Relaxed),
+            usize::from(remember && username == "otp-fallback-user"),
+        );
         server.abort();
         let _ = server.await;
     }

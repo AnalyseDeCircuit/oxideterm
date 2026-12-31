@@ -97,6 +97,8 @@
       "save_credentials_after_login": "Enregistrer les informations d’authentification après une connexion réussie",
       "credentials_saved": "Informations d’authentification enregistrées",
       "save_credentials_failed": "Échec de l’enregistrement des informations d’authentification",
+      "credentials_unconfirmed": "Les identifiants saisis n’ont pas été vérifiés pour cette connexion et n’ont donc pas été enregistrés.",
+      "saved_config_unavailable": "Impossible de charger la connexion enregistrée. Vérifiez les paramètres d’authentification et de proxy.",
       "group": "Groupe",
       "notes": "Notes",
       "notes_placeholder": "Ajouter des informations facultatives sur cette connexion",

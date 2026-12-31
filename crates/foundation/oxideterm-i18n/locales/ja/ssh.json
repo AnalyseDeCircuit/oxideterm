@@ -96,6 +96,8 @@
       "save_credentials_after_login": "ログイン成功後に認証情報を保存する",
       "credentials_saved": "認証情報を保存しました",
       "save_credentials_failed": "認証情報の保存に失敗しました",
+      "credentials_unconfirmed": "この接続では入力した認証情報を確認できなかったため、保存しませんでした。",
+      "saved_config_unavailable": "保存済みの接続を読み込めません。認証とプロキシの設定を確認してください。",
       "group": "グループ",
       "notes": "メモ",
       "notes_placeholder": "この接続に関する任意の情報を追加",

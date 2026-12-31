@@ -97,6 +97,8 @@
       "save_credentials_after_login": "Salvar as informações de autenticação após o login bem-sucedido",
       "credentials_saved": "Informações de autenticação salvas",
       "save_credentials_failed": "Falha ao salvar as informações de autenticação",
+      "credentials_unconfirmed": "As credenciais inseridas não foram verificadas nesta conexão e não foram salvas.",
+      "saved_config_unavailable": "Não foi possível carregar a conexão salva. Verifique as configurações de autenticação e proxy.",
       "group": "Grupo",
       "notes": "Observações",
       "notes_placeholder": "Adicione informações opcionais sobre esta conexão",

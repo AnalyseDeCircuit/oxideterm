@@ -1039,8 +1039,37 @@ pub fn saved_ssh_login_credential_missing(
 
 pub enum SavedSshOpen {
     MissingLoginCredential,
-    Authenticate(SavedConnection),
-    Connect { config: SshConfig, title: String },
+    Authenticate {
+        connection: SavedConnection,
+        message_key: &'static str,
+    },
+    Connect {
+        config: SshConfig,
+        title: String,
+    },
+}
+
+/// Read the primary password once. Only a fixed message key crosses the
+/// worker boundary; a store error can contain account or filesystem details.
+pub fn saved_ssh_config_for_open(
+    store: &ConnectionStore,
+    settings: &oxideterm_settings::PersistedSettings,
+    connection: &SavedConnection,
+) -> Result<SshConfig, &'static str> {
+    use crate::saved_auth::SavedPasswordLoadError;
+    let auth = if crate::configuration::connection_has_unloaded_keychain_password(connection) {
+        let password = store
+            .get_saved_auth_password_optional(&connection.auth)
+            .map_err(|error| SavedPasswordLoadError::from_store_error(&error).message_key())?
+            .ok_or_else(|| SavedPasswordLoadError::NotFound.message_key())?;
+        Some(AuthMethod::password_secret(password.into_zeroizing()))
+    } else {
+        None
+    };
+    oxideterm_session_adapter::ssh_config_from_saved_connection_with_auth(
+        store, settings, connection, auth,
+    )
+    .ok_or("ssh.form.saved_config_unavailable")
 }
 
 pub fn prepare_saved_ssh_open(
@@ -1068,19 +1097,22 @@ pub(crate) fn prepare_ssh_member(
             || connection
                 .options
                 .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect));
-    let config =
-        oxideterm_session_adapter::ssh_config_from_saved_connection(store, settings, connection);
-    let plan = match config {
-        Some(config) if !saved_connection_requires_credentials(Some(&config)) => {
+    let plan = match saved_ssh_config_for_open(store, settings, connection) {
+        Ok(config) if !saved_connection_requires_credentials(Some(&config)) => {
             SavedSshOpen::Connect {
                 config,
                 title: connection.name.clone(),
             }
         }
-        None if saved_ssh_login_credential_missing(store, connection) => {
+        Err(_) if saved_ssh_login_credential_missing(store, connection) => {
             SavedSshOpen::MissingLoginCredential
         }
-        _ => SavedSshOpen::Authenticate(connection.clone()),
+        result => SavedSshOpen::Authenticate {
+            connection: connection.clone(),
+            message_key: result
+                .err()
+                .unwrap_or("sessionManager.edit_properties.password_required"),
+        },
     };
     (plan, open_sftp)
 }

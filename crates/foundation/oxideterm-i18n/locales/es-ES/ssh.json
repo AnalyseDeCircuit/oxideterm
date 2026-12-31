@@ -97,6 +97,8 @@
       "save_credentials_after_login": "Guardar la información de autenticación tras iniciar sesión correctamente",
       "credentials_saved": "Información de autenticación guardada",
       "save_credentials_failed": "No se pudo guardar la información de autenticación",
+      "credentials_unconfirmed": "Las credenciales introducidas no se verificaron para esta conexión y no se guardaron.",
+      "saved_config_unavailable": "No se pudo cargar la conexión guardada. Revisa los ajustes de autenticación y del proxy.",
       "group": "Grupo",
       "notes": "Notas",
       "notes_placeholder": "Añade información opcional sobre esta conexión",

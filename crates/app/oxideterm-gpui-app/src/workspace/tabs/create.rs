@@ -1642,7 +1642,7 @@ impl WorkspaceApp {
         origin: TerminalLaunchOrigin,
         config: SshConfig,
         title: String,
-        mut auth_save_target: Option<new_connection::SavedAuthSaveTarget>,
+        auth_save_target: Option<new_connection::SavedAuthSaveTarget>,
         open_sftp_on_connect_override: bool,
         preflight: Option<&str>,
         window: &mut Window,
@@ -1682,18 +1682,15 @@ impl WorkspaceApp {
                 if !self.node_router.contains_node(&id) {
                     anyhow::bail!("target node was not materialized");
                 }
-                self.arm_saved_auth_save(&id, auth_save_target.take());
                 (id, Opened::Expanded)
             }
             SavedRoute::Indexed(id) => {
                 self.associate_existing_node_with_saved_connection(&id, &saved_connection_id);
-                self.arm_saved_auth_save(&id, auth_save_target.take());
                 refresh(&self.node_router, &id, &config)?;
                 (id, Opened::Reused)
             }
             SavedRoute::Direct(id) => {
                 self.ensure_workspace_ssh_node_from_runtime(&id);
-                self.arm_saved_auth_save(&id, auth_save_target.take());
                 self.associate_existing_node_with_saved_connection(&id, &saved_connection_id);
                 if let Some(node) = self.ssh_nodes.get(&id) {
                     title = node.title.clone();
@@ -1707,10 +1704,10 @@ impl WorkspaceApp {
             }
             SavedRoute::Fresh => {
                 let id = self.materialize_ssh_root_node(config, title.clone(), owner.clone());
-                self.arm_saved_auth_save(&id, auth_save_target.take());
                 (id, Opened::Created)
             }
         };
+        self.arm_saved_auth_save(&node_id, auth_save_target, cx);
         if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
             node.apply_saved_terminal_policy(&self.connection_store, &saved_connection_id);
         }

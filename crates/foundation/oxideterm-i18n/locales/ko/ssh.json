@@ -96,6 +96,8 @@
       "save_credentials_after_login": "로그인 성공 후 인증 정보 저장",
       "credentials_saved": "인증 정보가 저장되었습니다",
       "save_credentials_failed": "인증 정보를 저장하지 못했습니다",
+      "credentials_unconfirmed": "이 연결에서 입력한 인증 정보를 확인하지 못해 저장하지 않았습니다.",
+      "saved_config_unavailable": "저장된 연결을 불러올 수 없습니다. 인증 및 프록시 설정을 확인하세요.",
       "group": "그룹",
       "notes": "메모",
       "notes_placeholder": "이 연결에 대한 선택적 정보 추가",

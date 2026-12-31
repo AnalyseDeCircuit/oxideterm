@@ -151,6 +151,7 @@ fn register_test_node_transport_attempt(
     entity.node_transport_attempts.insert(
         node_id.clone(),
         NodeTransportAttempt {
+            auth_receipt: None,
             progress: None,
             observer_cleanup: None,
             discovery_restore: None,
@@ -203,6 +204,14 @@ fn connected_node_defers_detection_for_a_pending_terminal_or_interactive_proxy(
                 .acquire(config, ConnectionConsumer::NodeRouter(node.0.clone()));
             let id = handle.connection_id();
             let attempt_id = register_test_node_transport_attempt(runtime, &node, id);
+            let receipt = AuthReceipt::default();
+            runtime.node_transport_attempts.get_mut(&node).unwrap().auth_receipt =
+                Some(receipt.clone());
+            let handler = NativeSshPromptHandler::new(runtime.ssh_worker_tx.clone())
+                .for_node(node.clone())
+                .with_auth_receipt(Some(receipt.clone()));
+            oxideterm_ssh::SshPromptHandler::authentication_completed(&handler, true);
+            assert_eq!(runtime.node_router.connection_id_for_node(&node), None);
             if proxy {
                 runtime.mark_interactive_proxy_step(&node);
             }
@@ -219,7 +228,9 @@ fn connected_node_defers_detection_for_a_pending_terminal_or_interactive_proxy(
             );
             assert!(matches!(
                 effect,
-                Some(ReconnectRuntimeEffect::NodeConnected { .. })
+                Some(ReconnectRuntimeEffect::NodeConnected {
+                    auth_receipt: Some(ref accepted), ref connection, ..
+                }) if accepted.same_attempt(&receipt) && accepted.confirmed() && connection.connection_id() == id
             ));
             // The current-thread runtime has not polled the background job yet.
             if terminal || proxy {
@@ -1279,6 +1290,7 @@ fn workspace_shutdown_invalidates_attempts_and_stops_nodes_and_registry_once(
             .runtime_effects
             .push_back(WorkspaceRuntimeEffect::Reconnect(
                 ReconnectRuntimeEffect::NodeConnected {
+                    auth_receipt: None,
                     node_id: node_id.clone(),
                     connection: entity
                         .node_router
@@ -1559,6 +1571,7 @@ fn replacement_attempt_rejects_old_completion_and_accepts_new_completion(cx: &mu
             cx,
         )
     });
+    let receipt = AuthReceipt::default();
     let (sender, old_attempt_id, new_attempt_id, new_connection_id) =
         entity.update(cx, |entity, _cx| {
             let old_attempt_id =
@@ -1575,6 +1588,11 @@ fn replacement_attempt_rejects_old_completion_and_accepts_new_completion(cx: &mu
                 .expect("new node connection binding");
             let new_attempt_id =
                 register_test_node_transport_attempt(entity, &node_id, &new_connection_id);
+            entity
+                .node_transport_attempts
+                .get_mut(&node_id)
+                .unwrap()
+                .auth_receipt = Some(receipt.clone());
             (
                 entity.reconnect_worker_sender(),
                 old_attempt_id,
@@ -1607,8 +1625,9 @@ fn replacement_attempt_rejects_old_completion_and_accepts_new_completion(cx: &mu
             results.first(),
             Some(ReconnectRuntimeEffect::NodeConnected {
                 connection,
+                auth_receipt: Some(accepted),
                 ..
-            }) if connection.connection_id() == new_connection_id
+            }) if connection.connection_id() == new_connection_id && accepted.same_attempt(&receipt) && !accepted.confirmed()
         ));
         assert!(!entity.node_transport_result_is_current(&node_id, new_attempt_id));
     });

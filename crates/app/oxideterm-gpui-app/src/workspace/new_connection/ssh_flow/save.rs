@@ -666,7 +666,10 @@ impl WorkspaceApp {
                     cx,
                 );
             }
-            SavedSshOpen::Authenticate(conn) => {
+            SavedSshOpen::Authenticate {
+                connection: conn,
+                message_key,
+            } => {
                 if self.join_saved_terminal_open(&conn, open_sftp_on_connect, cx)
                     || self.try_reuse_active_saved_connection_terminal(
                         id,
@@ -682,10 +685,7 @@ impl WorkspaceApp {
                     id,
                     Some(SavedConnectionPromptAction::Connect),
                     origin,
-                    Some(
-                        self.i18n
-                            .t("sessionManager.edit_properties.password_required"),
-                    ),
+                    Some(self.i18n.t(message_key)),
                     window,
                     cx,
                 );
@@ -870,11 +870,13 @@ impl WorkspaceApp {
                 if let Some((owner, ids)) = groups.pop_front()
                     && owner == launch.id
                 {
-                    if let Some(node) =
-                        self.connect_ssh_tunnels_with_config(owner, ids, launch.config, cx)
-                    {
-                        self.arm_saved_auth_save(&node, launch.auth_to_save);
-                    }
+                    self.connect_ssh_tunnels_with_config(
+                        owner,
+                        ids,
+                        launch.config,
+                        launch.auth_to_save,
+                        cx,
+                    );
                     self.start_tunnel_groups(groups, false, window, cx);
                 }
             }

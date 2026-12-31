@@ -109,6 +109,8 @@
       "save_credentials_after_login": "连接成功后保存认证信息",
       "credentials_saved": "认证信息已保存",
       "save_credentials_failed": "保存认证信息失败",
+      "credentials_unconfirmed": "本次连接未验证所填的认证信息，未保存。",
+      "saved_config_unavailable": "无法加载已保存的连接配置。请检查认证和代理设置。",
       "group": "分组",
       "notes": "备注",
       "notes_placeholder": "添加此连接的可选说明",

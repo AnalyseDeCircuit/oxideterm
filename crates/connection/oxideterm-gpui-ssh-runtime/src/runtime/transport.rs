@@ -10,7 +10,7 @@ impl WorkspaceRuntimeEntity {
         managed_key_resolver: ManagedKeyResolver,
         i18n: oxideterm_i18n::I18n,
     ) -> Result<(), NodeTransportStartError> {
-        self.start_node_transport_attempt(node_id, managed_key_resolver, i18n, None, None)
+        self.start_node_transport_attempt(node_id, managed_key_resolver, i18n, None, None, None)
     }
 
     pub fn start_node_transport_attempt(
@@ -20,6 +20,7 @@ impl WorkspaceRuntimeEntity {
         i18n: oxideterm_i18n::I18n,
         replacement: Option<(SshConfig, ReconnectSnapshot)>,
         store: Option<&oxideterm_connections::ConnectionStore>,
+        auth_receipt: Option<AuthReceipt>,
     ) -> Result<(), NodeTransportStartError> {
         // Release the old attempt before reacquiring the same logical consumer.
         self.cancel_node_transport_attempt(node_id);
@@ -137,7 +138,7 @@ impl WorkspaceRuntimeEntity {
             NativeSshPromptHandler::new(self.ssh_worker_tx.clone())
                 .for_discovery_open(config.discovery_origin.as_ref())
                 .for_node(node_id.clone())
-                .for_connection(connection_id.clone()),
+                .with_auth_receipt(auth_receipt.clone()),
         );
         let progress_tx = reconnect_tx.clone();
         let progress_node_id = worker_node_id.clone();
@@ -257,6 +258,7 @@ impl WorkspaceRuntimeEntity {
         self.node_transport_attempts.insert(
             node_id.clone(),
             NodeTransportAttempt {
+                auth_receipt,
                 progress: None,
                 observer_cleanup: None,
                 discovery_restore,

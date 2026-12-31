@@ -78,14 +78,10 @@ pub enum ConnectionsWindowRequest {
             Result<oxideterm_ssh::SshPasswordResponse, oxideterm_ssh::SshPromptError>,
         >,
     },
+    PromptedPasswordUnconfirmed,
     SaveAuthenticatedPassword {
         target: crate::saved_auth::SavedPasswordTarget,
         password: Zeroizing<String>,
-    },
-    SaveConfirmedAuthentication {
-        node_id: oxideterm_ssh::NodeId,
-        connection_id: String,
-        configured_credentials_confirmed: bool,
     },
     FocusForm,
     InsertLoginVariable(String),

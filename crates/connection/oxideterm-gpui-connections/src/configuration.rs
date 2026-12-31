@@ -433,7 +433,7 @@ pub fn form_from_standalone_sftp_profile(
     form
 }
 
-fn connection_has_unloaded_keychain_password(conn: &SavedConnection) -> bool {
+pub(crate) fn connection_has_unloaded_keychain_password(conn: &SavedConnection) -> bool {
     matches!(
         &conn.auth,
         SavedAuth::Password {

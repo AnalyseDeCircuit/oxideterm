@@ -432,19 +432,21 @@ impl WorkspaceApp {
                 self.queue_ssh_tunnel_starts(ids, node, cx);
                 continue;
             }
-            if let Some(config) = oxideterm_session_adapter::ssh_config_from_saved_connection(
+            let message_key = match oxideterm_gpui_connections::profiles::saved_ssh_config_for_open(
                 &self.connection_store,
                 self.settings_store.settings(),
                 &host,
             ) {
-                self.connect_ssh_tunnels_with_config(host_id, ids, config, cx);
-            } else if automatic {
+                Ok(config) => {
+                    self.connect_ssh_tunnels_with_config(host_id, ids, config, None, cx);
+                    continue;
+                }
+                Err(key) => key,
+            };
+            if automatic {
                 self.push_command_palette_toast(
                     self.tunnel_names(&ids),
-                    Some(
-                        self.i18n
-                            .t("sessionManager.edit_properties.password_required"),
-                    ),
+                    Some(self.i18n.t(message_key)),
                     TerminalNoticeVariant::Warning,
                     cx,
                 );
@@ -452,7 +454,7 @@ impl WorkspaceApp {
                 self.open_saved_connection_prompt(
                     &host_id,
                     SavedConnectionPromptAction::Tunnel,
-                    None,
+                    Some(self.i18n.t(message_key)),
                     window,
                     cx,
                 );
@@ -468,6 +470,7 @@ impl WorkspaceApp {
         host_id: String,
         ids: Vec<String>,
         config: SshConfig,
+        auth_to_save: Option<super::new_connection::SavedAuthSaveTarget>,
         cx: &mut Context<Self>,
     ) -> Option<NodeId> {
         let host = self.connection_store.get(&host_id)?;
@@ -495,6 +498,7 @@ impl WorkspaceApp {
         } else {
             self.materialize_ssh_root_node(config, title, Some(host_id))
         };
+        self.arm_saved_auth_save(&node, auth_to_save, cx);
         self.queue_ssh_tunnel_starts(ids, node.clone(), cx);
         Some(node)
     }
@@ -577,6 +581,7 @@ impl WorkspaceApp {
         if let Some(ids) = self.ssh_tunnels.pending_starts.remove(node)
             && !ids.is_empty()
         {
+            self.discard_unstarted_auth_save(node);
             self.push_command_palette_toast(
                 self.tunnel_names(&Vec::from(ids)),
                 Some(self.i18n.t("ssh_tunnel.start_failed")),

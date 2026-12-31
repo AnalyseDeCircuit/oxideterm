@@ -905,8 +905,11 @@ async fn authenticate_flow(
                     )
                     .await?
             {
-                if !password_confirmed {
-                    *password_to_save = None;
+                if !password_confirmed
+                    && password_to_save.take().is_some()
+                    && let Some(handler) = password_prompt_handler
+                {
+                    handler.prompted_password_unconfirmed();
                 }
                 tracing::debug!("SSH password keyboard-interactive fallback succeeded");
                 return Ok(password_confirmed && !prompt);

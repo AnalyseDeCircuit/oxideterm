@@ -97,6 +97,8 @@
       "save_credentials_after_login": "Anmeldedaten nach erfolgreicher Anmeldung speichern",
       "credentials_saved": "Anmeldedaten gespeichert",
       "save_credentials_failed": "Anmeldedaten konnten nicht gespeichert werden",
+      "credentials_unconfirmed": "Die eingegebenen Anmeldedaten wurden für diese Verbindung nicht bestätigt und daher nicht gespeichert.",
+      "saved_config_unavailable": "Die gespeicherte Verbindung konnte nicht geladen werden. Prüfen Sie die Authentifizierungs- und Proxy-Einstellungen.",
       "group": "Gruppe",
       "notes": "Notizen",
       "notes_placeholder": "Optionale Hinweise zu dieser Verbindung",

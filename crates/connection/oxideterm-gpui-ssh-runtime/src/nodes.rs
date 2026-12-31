@@ -6,7 +6,7 @@
 
 use oxideterm_connections::{ConnectionStore, ConnectionTerminalOptions, SshChannelStrategy};
 use oxideterm_gpui_connections::{
-    preflight::ssh_connection_display_title, saved_auth::SavedAuthSaveTarget,
+    launch::AuthReceipt, preflight::ssh_connection_display_title, saved_auth::SavedAuthSaveTarget,
 };
 use oxideterm_session_adapter::{
     restore::{deduplicate_restored_routes, saved_tree_node_profile},
@@ -43,6 +43,12 @@ impl WorkspaceSshNodeEndpoint {
 }
 
 #[derive(Clone, Debug)]
+pub struct PendingAuthSave {
+    pub target: SavedAuthSaveTarget,
+    pub receipt: Option<AuthReceipt>,
+}
+
+#[derive(Clone, Debug)]
 pub struct WorkspaceSshNode {
     pub saved_connection_id: Option<String>,
     pub endpoint: WorkspaceSshNodeEndpoint,
@@ -55,7 +61,7 @@ pub struct WorkspaceSshNode {
     pub ssh_channel_strategy: SshChannelStrategy,
     pub terminal_ids: Vec<TerminalSessionId>,
     pub readiness: NodeReadiness,
-    pub pending_auth_save_target: Option<SavedAuthSaveTarget>,
+    pub pending_auth_save_target: Option<PendingAuthSave>,
 }
 
 impl WorkspaceSshNode {

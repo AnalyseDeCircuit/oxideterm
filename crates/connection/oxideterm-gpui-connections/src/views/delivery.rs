@@ -269,18 +269,10 @@ impl ConnectionFlowEntity {
                 prompt,
                 response_tx,
             }),
+            Result::PromptedPasswordUnconfirmed => Some(Request::PromptedPasswordUnconfirmed),
             Result::PasswordAuthenticated { target, password } => {
                 Some(Request::SaveAuthenticatedPassword { target, password })
             }
-            Result::AuthenticationCompleted {
-                node_id,
-                connection_id,
-                configured_credentials_confirmed,
-            } => Some(Request::SaveConfirmedAuthentication {
-                node_id,
-                connection_id,
-                configured_credentials_confirmed,
-            }),
         }
     }
 

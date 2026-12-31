@@ -111,6 +111,8 @@
       "save_credentials_after_login": "Zapisz dane uwierzytelniania po pomyślnym zalogowaniu",
       "credentials_saved": "Zapisano dane uwierzytelniania",
       "save_credentials_failed": "Nie udało się zapisać danych uwierzytelniania",
+      "credentials_unconfirmed": "Wprowadzone dane logowania nie zostały zweryfikowane dla tego połączenia, więc ich nie zapisano.",
+      "saved_config_unavailable": "Nie udało się wczytać zapisanego połączenia. Sprawdź ustawienia uwierzytelniania i serwera proxy.",
       "group": "Grupa",
       "notes": "Notatki",
       "notes_placeholder": "Dodaj opcjonalny opis tego połączenia",

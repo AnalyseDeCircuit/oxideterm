@@ -110,6 +110,8 @@
       "save_credentials_after_login": "Save authentication information after successful login",
       "credentials_saved": "Authentication information saved",
       "save_credentials_failed": "Failed to save authentication information",
+      "credentials_unconfirmed": "The credentials you entered weren’t verified for this connection and weren’t saved.",
+      "saved_config_unavailable": "Couldn’t load the saved connection. Check the authentication and proxy settings.",
       "group": "Group",
       "notes": "Notes",
       "notes_placeholder": "Add optional context for this connection",

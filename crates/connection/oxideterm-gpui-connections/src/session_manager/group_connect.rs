@@ -201,7 +201,7 @@ fn plan_ssh_member(
                 })
             }
         }
-        (SavedSshOpen::Authenticate(connection), open_sftp_on_connect) => {
+        (SavedSshOpen::Authenticate { connection, .. }, open_sftp_on_connect) => {
             // The password modal cannot be batch-opened; a live terminal for
             // this exact saved route is focused instead.
             GroupConnectDecision::ReuseOrSkip {

@@ -386,18 +386,29 @@ pub enum SshConnectionWorkerResult {
         target: super::saved_auth::SavedPasswordTarget,
         password: zeroize::Zeroizing<String>,
     },
-    AuthenticationCompleted {
-        node_id: NodeId,
-        connection_id: String,
-        configured_credentials_confirmed: bool,
-    },
+    PromptedPasswordUnconfirmed,
+}
+
+/// One receipt per opted-in transport attempt. A pooled transport never authenticates
+/// the credentials from the new form, so its receipt remains empty.
+#[derive(Clone, Debug, Default)]
+pub struct AuthReceipt(Arc<std::sync::OnceLock<bool>>);
+
+impl AuthReceipt {
+    pub fn same_attempt(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn confirmed(&self) -> bool {
+        self.0.get() == Some(&true)
+    }
 }
 
 #[derive(Clone)]
 pub struct NativeSshPromptHandler {
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
     node_id: Option<NodeId>,
-    connection_id: Option<String>,
+    receipt: Option<AuthReceipt>,
     discovery: Option<(String, Arc<dyn oxideterm_discovery::DiscoveryOpenObserver>)>,
 }
 
@@ -406,7 +417,7 @@ impl NativeSshPromptHandler {
         Self {
             tx,
             node_id: None,
-            connection_id: None,
+            receipt: None,
             discovery: None,
         }
     }
@@ -440,8 +451,8 @@ impl NativeSshPromptHandler {
         }
     }
 
-    pub fn for_connection(mut self, connection_id: String) -> Self {
-        self.connection_id = Some(connection_id);
+    pub fn with_auth_receipt(mut self, receipt: Option<AuthReceipt>) -> Self {
+        self.receipt = receipt;
         self
     }
 }
@@ -473,15 +484,17 @@ impl SshPromptHandler for NativeSshPromptHandler {
             flow_id: uuid::Uuid::new_v4().to_string(),
         }))
     }
-    fn authentication_completed(&self, configured_credentials_confirmed: bool) {
-        if let (Some(node_id), Some(connection_id)) = (&self.node_id, &self.connection_id) {
+    fn prompted_password_unconfirmed(&self) {
+        if self.receipt.is_none() {
             let _ = self
                 .tx
-                .send(SshConnectionWorkerResult::AuthenticationCompleted {
-                    node_id: node_id.clone(),
-                    connection_id: connection_id.clone(),
-                    configured_credentials_confirmed,
-                });
+                .send(SshConnectionWorkerResult::PromptedPasswordUnconfirmed);
+        }
+    }
+
+    fn authentication_completed(&self, configured_credentials_confirmed: bool) {
+        if let Some(receipt) = &self.receipt {
+            let _ = receipt.0.set(configured_credentials_confirmed);
         }
     }
 

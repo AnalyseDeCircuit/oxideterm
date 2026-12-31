@@ -111,6 +111,7 @@ impl WorkspaceApp {
                 self.i18n.clone(),
                 Some((config, snapshot)),
                 Some(&self.connection_store),
+                None,
             )
         });
         match result {

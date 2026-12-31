@@ -288,6 +288,7 @@ impl WorkspaceApp {
                 runtime_entity::ReconnectRuntimeEffect::NodeConnected {
                     node_id,
                     connection,
+                    auth_receipt,
                     reconnecting,
                 } => {
                     let connection_id = connection.connection_id();
@@ -295,6 +296,9 @@ impl WorkspaceApp {
                         != Some(connection_id)
                     {
                         continue;
+                    }
+                    if let Some(receipt) = auth_receipt {
+                        self.save_confirmed_connection_auth(&node_id, connection_id, &receipt, cx);
                     }
                     if let Some(metadata) = self.node_router.node_metadata(&node_id)
                         && let Some(node) = self.ssh_nodes.get_mut(&node_id)
@@ -1927,6 +1931,17 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
         let managed_key_resolver =
             oxideterm_session_adapter::managed_key_resolver_from_store(&self.connection_store);
         let i18n = self.i18n.clone();
+        let auth_receipt = self.ssh_nodes.get_mut(node_id).and_then(|node| {
+            // A cancelled or superseded attempt must not hand consent to a retry.
+            let pending = node.pending_auth_save_target.as_mut()?;
+            if pending.receipt.is_some() {
+                node.pending_auth_save_target = None;
+                return None;
+            }
+            let receipt = oxideterm_gpui_connections::launch::AuthReceipt::default();
+            pending.receipt = Some(receipt.clone());
+            Some(receipt)
+        });
         let start_result = self.workspace_runtime.update(cx, |runtime, _cx| {
             runtime.start_node_transport_attempt(
                 node_id,
@@ -1934,6 +1949,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
                 i18n,
                 None,
                 Some(&self.connection_store),
+                auth_receipt,
             )
         });
         if let Err(error) = start_result {
@@ -1945,6 +1961,7 @@ runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections
             };
             if let Some(node) = self.ssh_nodes.get_mut(node_id) {
                 node.readiness = NodeReadiness::Error;
+                node.pending_auth_save_target = None;
             }
             self.workspace_runtime.update(cx, |runtime, cx| {
                 runtime.record_node_transport_start_failure(node_id, detail, cx);
@@ -2237,6 +2254,7 @@ mod session_retention_tests {
                     runtime_entity::ReconnectRuntimeEffect::NodeConnected {
                         node_id: node.clone(),
                         connection: handoff,
+                        auth_receipt: None,
                         reconnecting: false,
                     },
                     window,
@@ -2363,6 +2381,7 @@ mod session_retention_tests {
                     runtime_entity::ReconnectRuntimeEffect::NodeConnected {
                         node_id: node.clone(),
                         connection: handoff,
+                        auth_receipt: None,
                         reconnecting: true,
                     },
                     window,

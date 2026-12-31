@@ -96,6 +96,8 @@
       "save_credentials_after_login": "Lưu thông tin xác thực sau khi đăng nhập thành công",
       "credentials_saved": "Đã lưu thông tin xác thực",
       "save_credentials_failed": "Không thể lưu thông tin xác thực",
+      "credentials_unconfirmed": "Thông tin xác thực bạn nhập chưa được xác minh cho kết nối này nên không được lưu.",
+      "saved_config_unavailable": "Không thể tải kết nối đã lưu. Hãy kiểm tra cài đặt xác thực và proxy.",
       "group": "Nhóm",
       "notes": "Ghi chú",
       "notes_placeholder": "Thêm thông tin tùy chọn cho kết nối này",
