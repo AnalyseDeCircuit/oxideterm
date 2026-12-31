@@ -199,6 +199,7 @@ mod tests {
             label: "Test".to_string(),
             section: PaletteSection::Commands,
             icon: LucideIcon::Search,
+            icon_appearance: None,
             detail: None,
             shortcut: None,
             count: None,

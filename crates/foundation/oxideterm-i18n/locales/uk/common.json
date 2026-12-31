@@ -163,7 +163,6 @@
     "cmd_broadcast_toggle": "Перемкнути трансляцію введення",
     "cmd_show_shortcuts": "Комбінації клавіш",
     "cmd_show_welcome": "Показати вітальний екран",
-    "cmd_show_version_migration": "Показати новинки OxideTerm 2",
     "section_help": "Довідка",
     "placeholder_commands": "Пошук команд...",
     "placeholder_sessions": "Пошук відкритих вкладок...",

@@ -81,7 +81,6 @@ pub enum Command {
     ReloadWindow,
     ShowShortcuts,
     ShowWelcome,
-    ShowVersionMigration,
     ShowUiStylePrompt,
     OpenFiles,
     DeviceFolderIde,
@@ -686,13 +685,6 @@ const HELP: &[Entry] = &[
         "cmd:show_welcome",
         "command_palette.cmd_show_welcome",
         LucideIcon::Home,
-        None,
-    ),
-    (
-        ShowVersionMigration,
-        "cmd:show_version_migration",
-        "command_palette.cmd_show_version_migration",
-        LucideIcon::Sparkles,
         None,
     ),
 ];

@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "Alihkan Siaran Input",
     "cmd_show_shortcuts": "Pintasan Keyboard",
     "cmd_show_welcome": "Tampilkan Selamat Datang",
-    "cmd_show_version_migration": "Tampilkan yang Baru di OxideTerm 2",
     "section_help": "Bantuan",
     "placeholder_commands": "Cari perintah...",
     "placeholder_sessions": "Cari tab terbuka...",

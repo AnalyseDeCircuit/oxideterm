@@ -161,7 +161,6 @@
     "cmd_broadcast_toggle": "Broadcast-Eingabe umschalten",
     "cmd_show_shortcuts": "Tastaturkürzel",
     "cmd_show_welcome": "Willkommen anzeigen",
-    "cmd_show_version_migration": "Neuerungen in OxideTerm 2 anzeigen",
     "section_help": "Hilfe",
     "placeholder_commands": "Befehle suchen...",
     "placeholder_sessions": "Geöffnete Tabs suchen...",

@@ -3,12 +3,13 @@
 
 use super::*;
 use oxideterm_connections::{ConnectionStore, SshConfigHost};
-use oxideterm_gpui_connections::session_manager::{
-    SessionManagerDisplayItem, saved_session_manager_items,
+use oxideterm_gpui_connections::{
+    icons::SessionIcon,
+    session_manager::{SessionManagerDisplayItem, saved_session_manager_items},
 };
 use oxideterm_gpui_shell::palette::{
     PaletteResults, Source, catalog as palette_catalog,
-    model::resolve_command_palette_selected_index,
+    model::{PaletteIconAppearance, resolve_command_palette_selected_index},
 };
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_i18n::I18n;
@@ -19,6 +20,42 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
+fn parse_palette_hex_color(raw: Option<&str>) -> Option<u32> {
+    let trimmed = raw?.trim().strip_prefix('#')?;
+    if trimmed.len() == 6 {
+        u32::from_str_radix(trimmed, 16).ok()
+    } else {
+        None
+    }
+}
+
+fn connection_icon_for_palette(
+    item: &SessionManagerDisplayItem,
+    fallback: LucideIcon,
+) -> (LucideIcon, Option<PaletteIconAppearance>) {
+    let (icon, artwork_path, artwork_dark_tint, artwork_aspect) = match item.icon() {
+        SessionIcon::Lucide(lucide) => (lucide, None, None, None),
+        SessionIcon::Distro(distro) => (
+            fallback,
+            Some(distro.path),
+            distro.dark_tint,
+            distro.viewbox_aspect,
+        ),
+    };
+    let color = parse_palette_hex_color(item.icon_color());
+    let background = parse_palette_hex_color(item.icon_background_color());
+    let appearance = (artwork_path.is_some() || color.is_some() || background.is_some()).then_some(
+        PaletteIconAppearance {
+            artwork_path,
+            artwork_dark_tint,
+            artwork_aspect,
+            color,
+            background,
+        },
+    );
+    (icon, appearance)
+}
+
 fn revision(input: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
     input.hash(&mut h);
@@ -209,6 +246,7 @@ impl Catalog<'_> {
                 label: self.quick_connect_label(&target),
                 section: PaletteSection::QuickConnect,
                 icon: LucideIcon::Monitor,
+                icon_appearance: None,
                 detail: None,
                 shortcut: None,
                 count: None,
@@ -225,6 +263,7 @@ impl Catalog<'_> {
                 label: self.quick_connect_label(&target),
                 section: PaletteSection::QuickConnect,
                 icon: LucideIcon::Zap,
+                icon_appearance: None,
                 detail: None,
                 shortcut: None,
                 count: None,
@@ -304,6 +343,7 @@ impl Catalog<'_> {
                     label: command.name.clone(),
                     section: PaletteSection::QuickCommands,
                     icon,
+                    icon_appearance: None,
                     detail: Some(detail),
                     shortcut: None,
                     count: (!command.send_enter).then(|| text_only_badge.clone()),
@@ -331,6 +371,7 @@ impl Catalog<'_> {
             label: label.clone(),
             section,
             icon: spec.icon,
+            icon_appearance: None,
             detail: None,
             shortcut,
             count: None,
@@ -385,6 +426,7 @@ impl Catalog<'_> {
                     },
                     section: PaletteSection::Sessions,
                     icon: tab_kind_icon(&tab.kind),
+                    icon_appearance: None,
                     detail: Some(detail),
                     shortcut: None,
                     count: None,
@@ -405,36 +447,60 @@ impl Catalog<'_> {
         saved_session_manager_items(store, tunnels)
             .into_iter()
             .filter_map(|item| {
-                let (prefix, icon) = match &item {
-                    SessionManagerDisplayItem::Connection(_) => ("conn", LucideIcon::Server),
+                let (prefix, icon, type_badge): (&str, LucideIcon, String) = match &item {
+                    SessionManagerDisplayItem::Connection(_) => {
+                        ("conn", LucideIcon::Server, "SSH".to_owned())
+                    }
                     SessionManagerDisplayItem::LocalTerminal(_) => {
-                        ("local-profile", LucideIcon::Terminal)
+                        ("local-profile", LucideIcon::Terminal, "Local".to_owned())
                     }
-                    SessionManagerDisplayItem::Tunnel(_) => ("tunnel", LucideIcon::Network),
-                    SessionManagerDisplayItem::Plugin(_) => ("plugin-profile", LucideIcon::Puzzle),
-                    SessionManagerDisplayItem::Serial(_) => ("serial-profile", LucideIcon::Radio),
-                    SessionManagerDisplayItem::Container(_) => {
-                        ("container-profile", LucideIcon::Docker)
+                    SessionManagerDisplayItem::Tunnel(_) => {
+                        ("tunnel", LucideIcon::Network, "Tunnel".to_owned())
                     }
+                    SessionManagerDisplayItem::Plugin(_) => {
+                        ("plugin-profile", LucideIcon::Puzzle, "Plugin".to_owned())
+                    }
+                    SessionManagerDisplayItem::Serial(_) => {
+                        ("serial-profile", LucideIcon::Radio, "Serial".to_owned())
+                    }
+                    SessionManagerDisplayItem::Container(_) => (
+                        "container-profile",
+                        LucideIcon::Docker,
+                        "Container".to_owned(),
+                    ),
                     SessionManagerDisplayItem::Sqlite(_) => {
-                        ("sqlite-profile", LucideIcon::Database)
+                        ("sqlite-profile", LucideIcon::Database, "SQLite".to_owned())
                     }
-                    SessionManagerDisplayItem::Ble(_) => ("ble-profile", LucideIcon::Bluetooth),
+                    SessionManagerDisplayItem::Ble(_) => {
+                        ("ble-profile", LucideIcon::Bluetooth, "BLE".to_owned())
+                    }
                     SessionManagerDisplayItem::Telnet(_) => {
-                        ("telnet-profile", LucideIcon::Terminal)
+                        ("telnet-profile", LucideIcon::Terminal, "Telnet".to_owned())
                     }
-                    SessionManagerDisplayItem::Ftp(_) => ("ftp-profile", LucideIcon::FolderSync),
-                    SessionManagerDisplayItem::Mosh(_) => ("mosh-profile", LucideIcon::Wifi),
-                    SessionManagerDisplayItem::Et(_) => ("et-profile", LucideIcon::Wifi),
+                    SessionManagerDisplayItem::Ftp(_) => (
+                        "ftp-profile",
+                        LucideIcon::FolderSync,
+                        item.protocol_badge()?,
+                    ),
+                    SessionManagerDisplayItem::Mosh(_) => {
+                        ("mosh-profile", LucideIcon::Wifi, "Mosh".to_owned())
+                    }
+                    SessionManagerDisplayItem::Et(_) => {
+                        ("et-profile", LucideIcon::Wifi, "ET".to_owned())
+                    }
                     SessionManagerDisplayItem::StandaloneSftp(_) => {
-                        ("sftp-profile", LucideIcon::FolderSync)
+                        ("sftp-profile", LucideIcon::FolderSync, "SFTP".to_owned())
                     }
-                    SessionManagerDisplayItem::RemoteDesktop(_) => {
-                        ("remote-desktop-profile", LucideIcon::Monitor)
-                    }
-                    SessionManagerDisplayItem::SshConfig(_) => {
-                        ("ssh-config", LucideIcon::FileTerminal)
-                    }
+                    SessionManagerDisplayItem::RemoteDesktop(profile) => (
+                        "remote-desktop-profile",
+                        LucideIcon::Monitor,
+                        profile.protocol.provider_id().to_uppercase(),
+                    ),
+                    SessionManagerDisplayItem::SshConfig(_) => (
+                        "ssh-config",
+                        LucideIcon::FileTerminal,
+                        "SSH Config".to_owned(),
+                    ),
                     SessionManagerDisplayItem::Discovery(_) => return None,
                 };
                 let privacy_mode = oxideterm_gpui_ui::privacy_mode_enabled();
@@ -495,13 +561,7 @@ impl Catalog<'_> {
                         } else {
                             raw_subtitle
                         };
-                        let mut detail = subtitle;
-                        if let SessionManagerDisplayItem::RemoteDesktop(profile) = &item {
-                            detail = format!(
-                                "{} · {detail}",
-                                profile.protocol.provider_id().to_uppercase()
-                            );
-                        }
+                        let detail = subtitle;
                         let label = if item.name().trim().is_empty() {
                             detail.clone()
                         } else if privacy_mode {
@@ -525,18 +585,20 @@ impl Catalog<'_> {
                     }
                     detail.push_str(group);
                 }
+                let (icon, icon_appearance) = connection_icon_for_palette(&item, icon);
                 Some(PaletteItem {
                     id: format!("{prefix}:{}", item.id()),
                     label,
                     section: PaletteSection::Connections,
                     icon,
+                    icon_appearance,
                     detail: Some(if privacy_mode {
                         oxideterm_gpui_ui::mask_text_endpoints(&detail)
                     } else {
                         detail
                     }),
                     shortcut: None,
-                    count: None,
+                    count: Some(type_badge),
                     active: false,
                     value: if search {
                         item.search_text()
@@ -581,6 +643,7 @@ impl Catalog<'_> {
                     },
                     section: PaletteSection::Discovery,
                     icon: LucideIcon::FileTerminal,
+                    icon_appearance: None,
                     value,
                     detail: Some(detail),
                     shortcut: None,
@@ -608,6 +671,7 @@ impl Catalog<'_> {
                 label: format!("{}: {}", command.plugin_name, command.command),
                 section: PaletteSection::Plugins,
                 icon: LucideIcon::Puzzle,
+                icon_appearance: None,
                 detail: Some(self.i18n.t("plugin.command_runtime_pending")),
                 shortcut: None,
                 count: None,
@@ -632,6 +696,7 @@ impl Catalog<'_> {
                 label: format!("{}: {}", command.plugin_name, command.label),
                 section: PaletteSection::Plugins,
                 icon: LucideIcon::Puzzle,
+                icon_appearance: None,
                 detail: Some(self.i18n.t("plugin.command_detail")),
                 shortcut: command.shortcut.clone(),
                 count: None,
@@ -659,6 +724,7 @@ impl Catalog<'_> {
                 label: format!("{}: {}", keybinding.plugin_name, keybinding.label),
                 section: PaletteSection::Plugins,
                 icon: LucideIcon::Keyboard,
+                icon_appearance: None,
                 detail: Some(self.i18n.t("plugin.keybinding_detail")),
                 shortcut: (self.plugin_shortcut)(keybinding),
                 count: None,
@@ -689,6 +755,7 @@ impl Catalog<'_> {
                     label: format!("{}: {}", shortcut.plugin_name, shortcut.definition.command),
                     section: PaletteSection::Plugins,
                     icon: LucideIcon::Keyboard,
+                    icon_appearance: None,
                     detail: Some(self.i18n.t("plugin.terminal_shortcut_pending")),
                     shortcut: Some(shortcut.definition.key.clone()),
                     count: None,
@@ -773,9 +840,10 @@ fn ssh_config_rows(
                 },
                 section: PaletteSection::Connections,
                 icon: LucideIcon::FileTerminal,
+                icon_appearance: None,
                 detail: Some(detail),
                 shortcut: None,
-                count: None,
+                count: Some("SSH Config".to_owned()),
                 active: false,
                 value,
                 action: PaletteAction::QuickConnectAlias(alias),
@@ -922,7 +990,6 @@ fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
         C::ReloadWindow => PaletteAction::ReloadWindow,
         C::ShowShortcuts => PaletteAction::Keybinding("app.showShortcuts"),
         C::ShowWelcome => PaletteAction::ShowWelcome,
-        C::ShowVersionMigration => PaletteAction::ShowVersionMigration,
         C::ShowUiStylePrompt => PaletteAction::ShowUiStylePrompt,
         C::PrivacyCurtain => PaletteAction::TogglePrivacyCurtain,
         C::ScreenCaptureProtection if cfg!(any(target_os = "macos", target_os = "windows")) => {
@@ -1110,6 +1177,7 @@ mod panel_layout_tests {
                 label: label.into(),
                 section,
                 icon: LucideIcon::Terminal,
+                icon_appearance: None,
                 detail: Some("zone-on".into()),
                 shortcut: None,
                 count: None,
@@ -1177,6 +1245,7 @@ mod panel_layout_tests {
                         PaletteSection::Connections
                     },
                     icon: LucideIcon::Terminal,
+                    icon_appearance: None,
                     detail: None,
                     shortcut: None,
                     count: None,

@@ -2863,7 +2863,10 @@
       "description": "Przeglądaj, podglądaj i dostosowuj motywy aplikacji oraz terminala.",
       "filter_all": "Wszystkie",
       "match_app": "Dopasuj do aplikacji",
-      "empty_custom": "Brak własnych motywów."
+      "empty_custom": "Brak własnych motywów.",
+      "filter_classic": "Klasyczne",
+      "filter_mineral": "Minerały",
+      "filter_poetic": "Poetyckie"
     }
   },
   "terminal": {

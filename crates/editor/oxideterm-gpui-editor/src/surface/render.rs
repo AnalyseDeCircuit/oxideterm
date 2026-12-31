@@ -983,17 +983,20 @@ impl TextEditorView {
         }
 
         for (start_x, width) in bracket_rects {
-            let left = content_left + start_x;
+            // Give the bracket glyph 1px horizontal breathing room and use a soft
+            // translucent fill + subtle outline instead of a full-opacity box.
+            let left = content_left + start_x - 1.0;
             content = content.child(
                 div()
                     .absolute()
-                    .top(px(line_height * 0.12))
+                    .top(px(line_height * 0.08))
                     .left(px(left))
-                    .w(px(width))
-                    .h(px(line_height * 0.76))
-                    .rounded(px(CM_SELECTION_RADIUS))
+                    .w(px(width + 2.0))
+                    .h(px(line_height * 0.84))
+                    .rounded(px(3.0))
+                    .bg(rgba((self.appearance.accent_hex << 8) | 0x20))
                     .border_1()
-                    .border_color(rgb(self.appearance.accent_hex)),
+                    .border_color(rgba((self.appearance.accent_hex << 8) | 0x58)),
             );
         }
 

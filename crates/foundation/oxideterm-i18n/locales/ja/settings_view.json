@@ -2796,7 +2796,10 @@
       "description": "アプリとターミナルのカラーテーマを閲覧・プレビュー・カスタマイズします。",
       "filter_all": "すべて",
       "match_app": "アプリに合わせる",
-      "empty_custom": "カスタムテーマはまだありません。"
+      "empty_custom": "カスタムテーマはまだありません。",
+      "filter_classic": "クラシック",
+      "filter_mineral": "鉱物",
+      "filter_poetic": "情景"
     }
   },
   "terminal": {

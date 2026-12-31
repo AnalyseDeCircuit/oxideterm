@@ -13,6 +13,7 @@ use anyhow::{Context, Result, anyhow};
 
 const PRE_2_0_SOURCE_VERSION: &str = "pre-2.0.0";
 const SNAPSHOT_MARKER_CONTENT: &[u8] = b"OxideTerm migration snapshot complete\n";
+#[cfg(test)]
 const NOTICE_MARKER_CONTENT: &[u8] = b"OxideTerm 2.0 migration notice acknowledged\n";
 const MAX_TEMP_PATH_ATTEMPTS: usize = 128;
 static TEMP_PATH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -39,6 +40,7 @@ pub(crate) fn ensure_pre_2_0_migration_snapshot(
     ensure_versioned_snapshot(data_dir, PRE_2_0_SOURCE_VERSION)
 }
 
+#[cfg(test)]
 pub(crate) fn pre_2_0_migration_notice_pending(settings_path: &Path) -> Result<bool> {
     let data_dir = settings_path
         .parent()
@@ -51,6 +53,7 @@ pub(crate) fn pre_2_0_migration_notice_pending(settings_path: &Path) -> Result<b
     Ok(paths.snapshot.is_dir() && !paths.notice_marker.exists())
 }
 
+#[cfg(test)]
 pub(crate) fn acknowledge_pre_2_0_migration_notice(settings_path: &Path) -> Result<()> {
     let data_dir = settings_path
         .parent()
@@ -140,6 +143,7 @@ fn directory_contains_migration_source_data(
 struct SnapshotPaths {
     snapshot: PathBuf,
     marker: PathBuf,
+    #[cfg(test)]
     notice_marker: PathBuf,
 }
 
@@ -161,12 +165,17 @@ impl SnapshotPaths {
 
         let mut marker_name = snapshot.as_os_str().to_os_string();
         marker_name.push(".complete");
-        let mut notice_marker_name = snapshot.as_os_str().to_os_string();
-        notice_marker_name.push(".notice-complete");
+        #[cfg(test)]
+        let notice_marker = {
+            let mut notice_marker_name = snapshot.as_os_str().to_os_string();
+            notice_marker_name.push(".notice-complete");
+            PathBuf::from(notice_marker_name)
+        };
         Ok(Self {
             snapshot,
             marker: PathBuf::from(marker_name),
-            notice_marker: PathBuf::from(notice_marker_name),
+            #[cfg(test)]
+            notice_marker,
         })
     }
 }

@@ -2796,7 +2796,10 @@
       "description": "浏览、实时预览并自定义应用与终端配色主题。",
       "filter_all": "全部",
       "match_app": "跟随应用主题",
-      "empty_custom": "暂无自定义主题。"
+      "empty_custom": "暂无自定义主题。",
+      "filter_classic": "经典",
+      "filter_mineral": "矿物",
+      "filter_poetic": "意境"
     }
   },
   "terminal": {

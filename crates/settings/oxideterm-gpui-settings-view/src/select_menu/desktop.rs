@@ -192,11 +192,12 @@ impl<'a> SettingsSelectMenu<'a> {
                 | SettingsSelect::AiMcpAuthMode,
             ) => self.external_popup(open_select, width),
             (
-                SettingsTab::Knowledge,
-                SettingsSelect::AiEmbeddingProvider
-                | SettingsSelect::KnowledgeCollectionScope
-                | SettingsSelect::KnowledgeDocumentFormat,
-            ) => self.knowledge_popup(open_select, width),
+                _,
+                SettingsSelect::KnowledgeCollectionScope | SettingsSelect::KnowledgeDocumentFormat,
+            )
+            | (SettingsTab::Ai, SettingsSelect::AiEmbeddingProvider) => {
+                self.knowledge_popup(open_select, width)
+            }
             (SettingsTab::Discovery, SettingsSelect::DiscoveryProvider) => {
                 let mut popup = select_overlay_popup(self.tokens, width);
                 for provider in &self.settings_workspace.read(cx).discovery.providers {

@@ -147,10 +147,7 @@ impl SettingsSurfaceBindings {
                         let _ = weak.update(cx, |host, cx| host.prepare_portable(cx));
                         None
                     }
-                    KnowledgeError
-                    | KnowledgeCollections
-                    | KnowledgeDocuments
-                    | KnowledgeEmbeddingConfig => weak
+                    KnowledgeEmbeddingConfig => weak
                         .update(cx, |host, cx| host.prepare_knowledge(data, section, cx))
                         .ok()
                         .map(PreparedSettingsPage::Knowledge),
@@ -284,10 +281,7 @@ impl<'a> SettingsPageFrame<'a> {
             KeybindingsToolbar | KeybindingsScope(_) => {
                 SettingsPageData::Keybindings(state.shortcuts.catalog.borrow().clone())
             }
-            KnowledgeError
-            | KnowledgeCollections
-            | KnowledgeDocuments
-            | KnowledgeEmbeddingConfig => {
+            KnowledgeEmbeddingConfig => {
                 let Some(PreparedSettingsPage::Knowledge(content)) = prepared else {
                     return None;
                 };

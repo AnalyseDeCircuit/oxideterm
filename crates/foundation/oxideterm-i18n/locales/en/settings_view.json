@@ -2820,7 +2820,10 @@
       "description": "Browse, preview, and customize application and terminal color themes.",
       "filter_all": "All",
       "match_app": "Match App",
-      "empty_custom": "No custom themes yet."
+      "empty_custom": "No custom themes yet.",
+      "filter_classic": "Classic",
+      "filter_mineral": "Mineral",
+      "filter_poetic": "Poetic"
     }
   },
   "terminal": {

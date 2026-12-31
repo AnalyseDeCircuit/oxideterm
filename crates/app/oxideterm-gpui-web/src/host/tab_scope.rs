@@ -217,6 +217,7 @@ impl Workspace {
                         label,
                         detail,
                         icon,
+                        icon_appearance: None,
                         section,
                         value,
                         count: Some(count.to_string()),

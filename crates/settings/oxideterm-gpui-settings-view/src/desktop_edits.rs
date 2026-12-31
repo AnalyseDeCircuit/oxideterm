@@ -270,7 +270,8 @@ impl SettingsWorkspaceEntity {
                 self.set_active_tab(SettingsTab::Connections, cx);
             }
             Destination::Knowledge => {
-                self.set_active_tab(SettingsTab::Knowledge, cx);
+                self.set_active_tab(SettingsTab::Ai, cx);
+                self.set_ai_page(oxideterm_settings_model::AiSettingsPage::Providers, cx);
             }
             Destination::PublicMcp => {
                 self.set_active_tab(SettingsTab::Ai, cx);
@@ -290,7 +291,11 @@ impl SettingsWorkspaceEntity {
                 item_ix: 0,
                 offset_in_item: gpui::px(0.),
             }),
-            Destination::Knowledge => {}
+            Destination::Knowledge => self.section_list.scroll_to_section(
+                SettingsTab::Ai,
+                SettingsSectionId::KnowledgeEmbeddingConfig,
+                counts(),
+            ),
             Destination::Import => self.section_list.scroll_to_section(
                 SettingsTab::Connections,
                 SettingsSectionId::ConnectionsImporters,

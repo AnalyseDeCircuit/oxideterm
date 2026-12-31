@@ -37,12 +37,22 @@ pub enum PaletteSection {
     Help,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PaletteIconAppearance {
+    pub artwork_path: Option<&'static str>,
+    pub artwork_dark_tint: Option<u32>,
+    pub artwork_aspect: Option<(u32, u32)>,
+    pub color: Option<u32>,
+    pub background: Option<u32>,
+}
+
 #[derive(Clone)]
 pub struct PaletteItem<A> {
     pub id: String,
     pub label: String,
     pub section: PaletteSection,
     pub icon: LucideIcon,
+    pub icon_appearance: Option<PaletteIconAppearance>,
     pub detail: Option<String>,
     pub shortcut: Option<String>,
     pub count: Option<String>,

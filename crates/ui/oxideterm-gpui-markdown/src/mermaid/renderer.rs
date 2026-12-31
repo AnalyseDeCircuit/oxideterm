@@ -128,9 +128,13 @@ impl MermaidRenderRequest {
             }
         };
         let mut theme = Theme::modern();
+        let css_family = if self.font_family == ".SystemUIFont" {
+            "-apple-system, 'Segoe UI'"
+        } else {
+            self.font_family.as_str()
+        };
         theme.font_family = format!(
-            "{}, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Heiti SC', system-ui, sans-serif",
-            self.font_family
+            "{css_family}, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Heiti SC', system-ui, sans-serif",
         );
         theme.font_size = f32::from_bits(self.font_size);
         theme.background = "transparent".into();

@@ -339,6 +339,7 @@ impl Workspace {
             label,
             section,
             icon: spec.icon,
+            icon_appearance: None,
             detail: None,
             shortcut,
             count: None,
@@ -371,6 +372,7 @@ impl Workspace {
             ),
             section: PaletteSection::QuickConnect,
             icon: LucideIcon::Zap,
+            icon_appearance: None,
             detail: needs_auth.then(|| self.i18n.t("command_palette.gateway_auth_unavailable")),
             shortcut: None,
             count: None,
@@ -399,6 +401,7 @@ impl Workspace {
                         label,
                         detail: None,
                         icon,
+                        icon_appearance: None,
                         section: PaletteSection::QuickCommands,
                         count: None,
                         active: key.as_deref() == selected,
@@ -542,6 +545,7 @@ impl Workspace {
                             } else {
                                 tab_icon(&tab.kind)
                             },
+                            icon_appearance: None,
                             detail: Some(detail),
                             shortcut: None,
                             count: None,
@@ -618,6 +622,7 @@ impl Workspace {
                             } else {
                                 LucideIcon::Server
                             },
+                            icon_appearance: None,
                             detail: Some(if self.privacy_mode {
                                 oxideterm_gpui_ui::mask_endpoint(&detail)
                             } else {
@@ -697,6 +702,7 @@ impl Workspace {
                     label: command.name.clone(),
                     section: PaletteSection::QuickCommands,
                     icon: LucideIcon::Terminal,
+                    icon_appearance: None,
                     detail: Some(detail),
                     shortcut: None,
                     count: (!command.send_enter).then(|| text_only_badge.clone()),

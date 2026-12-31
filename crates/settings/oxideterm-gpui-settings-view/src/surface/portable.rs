@@ -212,10 +212,8 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | AiToolsAgents
                 | AiToolsSkills
                 | AiToolsMcpServers
+                | KnowledgeEmbeddingConfig
         ),
-        SettingsTab::Knowledge => {
-            matches!(section, KnowledgeCollections | KnowledgeEmbeddingConfig)
-        }
         SettingsTab::Keybindings => matches!(section, KeybindingsToolbar | KeybindingsScope(_)),
     }
 }
@@ -793,11 +791,6 @@ impl PageState {
             } else {
                 0
             },
-            knowledge_has_error: self.host == SettingsHost::Browser
-                && self.knowledge == PortableKnowledgeLibrary::Failed,
-            knowledge_has_selected_collection: self.host == SettingsHost::Browser
-                && self.selected_collection.is_some()
-                && self.documents.is_some(),
         }
     }
 
@@ -841,14 +834,8 @@ impl PageState {
                 (self.settings.appearance.ui_style as u8).hash(&mut h);
                 (self.settings.appearance.ui_density as u8).hash(&mut h);
                 match section {
-                    Some(
-                        SettingsSectionId::KnowledgeCollections
-                        | SettingsSectionId::KnowledgeEmbeddingConfig
-                        | SettingsSectionId::KnowledgeDocuments,
-                    ) => {
+                    Some(SettingsSectionId::KnowledgeEmbeddingConfig) => {
                         self.knowledge.hash(&mut h);
-                        self.selected_collection.hash(&mut h);
-                        self.document_page.hash(&mut h);
                     }
                     Some(SettingsSectionId::ConnectionsKnownHosts) => {
                         self.known_hosts.revision.hash(&mut h);
@@ -1069,13 +1056,7 @@ impl Render for PortableSettingsSurface {
             Some(nav::SearchPanel {
                 query: &state.query,
                 input: Some(input),
-                results: cached
-                    .iter()
-                    .filter(|r| {
-                        r.section != SettingsSectionId::KnowledgeDocuments
-                            || frame.counts.knowledge_has_selected_collection
-                    })
-                    .collect(),
+                results: cached.iter().collect(),
             })
         } else {
             None

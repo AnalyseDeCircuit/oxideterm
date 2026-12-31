@@ -161,7 +161,6 @@
     "cmd_broadcast_toggle": "Alternar entrada de difusão",
     "cmd_show_shortcuts": "Atalhos de teclado",
     "cmd_show_welcome": "Mostrar boas-vindas",
-    "cmd_show_version_migration": "Ver novidades do OxideTerm 2",
     "section_help": "Ajuda",
     "placeholder_commands": "Pesquisar comandos...",
     "placeholder_sessions": "Pesquisar abas abertas...",

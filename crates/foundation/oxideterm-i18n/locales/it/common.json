@@ -161,7 +161,6 @@
     "cmd_broadcast_toggle": "Attiva/disattiva broadcast input",
     "cmd_show_shortcuts": "Scorciatoie da tastiera",
     "cmd_show_welcome": "Mostra benvenuto",
-    "cmd_show_version_migration": "Mostra le novità di OxideTerm 2",
     "section_help": "Aiuto",
     "placeholder_commands": "Cerca comandi...",
     "placeholder_sessions": "Cerca schede aperte...",

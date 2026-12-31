@@ -635,9 +635,7 @@ impl WebKnowledge {
             request: Rc::new(move |request, window, cx| {
                 let _ = req_owner.update(cx, |h, cx| match request {
                     KnowledgeRequest::Settings => {
-                        h.settings.update(cx, |s, cx| {
-                            s.open_section(oxideterm_gpui_settings_view::SettingsTab::Knowledge, cx)
-                        });
+                        h.settings.update(cx, |s, cx| s.open_ai_providers(cx));
                         if let Some(w) = window {
                             h.action(Action::Settings, w, cx);
                         }

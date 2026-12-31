@@ -596,7 +596,6 @@ impl WorkspaceApp {
                 self.start_active_terminal_kermit_receive(cx);
             }
             PaletteAction::ShowWelcome => self.open_onboarding_from_palette(Some(window), cx),
-            PaletteAction::ShowVersionMigration => self.open_version_migration_from_palette(cx),
             PaletteAction::ShowUiStylePrompt => self.open_modern_ui_prompt_from_palette(cx),
             PaletteAction::TogglePrivacyCurtain => self.toggle_privacy_curtain(cx),
             PaletteAction::ToggleScreenCaptureProtection => {

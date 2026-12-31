@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Rgba, Styled,
-    div, prelude::FluentBuilder, px, rgb, rgba,
+    div, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -369,7 +369,15 @@ pub fn dialog_enter(
     crate::motion::zoom_fade_y(
         tokens,
         id,
-        div().child(card),
+        // Constrain the animated wrapper to the backdrop viewport so tall modals
+        // with internal scroll regions shrink and scroll instead of overflowing.
+        div()
+            .max_w(relative(0.94))
+            .max_h(relative(0.90))
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .child(card),
         8.0,
         0.95,
         gpui::point(0.5, 0.5),

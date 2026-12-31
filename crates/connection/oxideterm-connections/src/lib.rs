@@ -105,8 +105,8 @@ pub use store::{
     StandaloneSftpTransferMode, TelnetProfile, TelnetProfilesSyncSnapshot,
     default_telnet_upstream_proxy, format_local_terminal_args, generate_openssh_keypair,
     is_profile_credential, is_valid_terminal_type, normalize_terminal_type,
-    parse_local_terminal_args, privilege_host_pattern_matches,
-    privilege_host_scope_matches, validate_group_name,
+    parse_local_terminal_args, privilege_host_pattern_matches, privilege_host_scope_matches,
+    validate_group_name,
 };
 pub use store::{
     LaunchProfile, ProfileEdit, ProfileKind, SshToolPreferences, UsageKind, UsageWriter,

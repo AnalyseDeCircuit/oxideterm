@@ -2796,7 +2796,10 @@
       "description": "瀏覽、即時預覽並自訂應用程式與終端機配色主題。",
       "filter_all": "全部",
       "match_app": "與應用主題一致",
-      "empty_custom": "尚無自訂主題。"
+      "empty_custom": "尚無自訂主題。",
+      "filter_classic": "經典",
+      "filter_mineral": "礦物",
+      "filter_poetic": "意境"
     }
   },
   "terminal": {

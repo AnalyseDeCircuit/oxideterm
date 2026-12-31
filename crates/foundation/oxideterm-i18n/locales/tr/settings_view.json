@@ -2796,7 +2796,10 @@
       "description": "Uygulama ve terminal renk temalarını inceleyin, önizleyin ve özelleştirin.",
       "filter_all": "Tümü",
       "match_app": "Uygulamayla Eşle",
-      "empty_custom": "Henüz özel tema yok."
+      "empty_custom": "Henüz özel tema yok.",
+      "filter_classic": "Klasik",
+      "filter_mineral": "Mineral",
+      "filter_poetic": "Şiirsel"
     }
   },
   "terminal": {

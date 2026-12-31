@@ -23,7 +23,7 @@ impl WorkspaceApp {
         KnowledgePageData {
             frame: self.knowledge_settings(cx).frame(
                 KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT,
-                self.background_surface_active("knowledge"),
+                self.background_surface_active("ai"),
                 cx,
             ),
             provider_has_key: Rc::new({
