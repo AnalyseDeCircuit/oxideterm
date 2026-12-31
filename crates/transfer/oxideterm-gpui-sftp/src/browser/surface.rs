@@ -1074,7 +1074,8 @@ impl SftpBrowserView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(SFTP_BREADCRUMB_ROW_GAP));
+            .gap(px(SFTP_BREADCRUMB_ROW_GAP))
+            .pr(px(16.0));
         for (index, segment) in segments.iter().cloned().enumerate() {
             if index > 0 {
                 inner = inner.child(render_lucide_icon(
@@ -1096,7 +1097,8 @@ impl SftpBrowserView {
             };
             inner = inner.child(
                 div()
-                    .max_w(px(120.0))
+                    // Keep ancestor segments bounded while letting the active leaf expand naturally.
+                    .when(!is_last, |item| item.max_w(px(180.0)))
                     .h(px(ui.size(20.0)))
                     .px(px(SFTP_BREADCRUMB_SEGMENT_PADDING))
                     .flex()
