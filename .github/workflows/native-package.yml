@@ -738,7 +738,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
-          key: native-package-crimson-loongarch64-unknown-linux-gnu
+          key: native-package-crimson-loongarch64-unknown-linux-gnu-gcc12-large
           cache-on-failure: true
 
       - name: Package native app (loongarch64)
@@ -751,6 +751,10 @@ jobs:
           CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=bfd
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
+          # GCC 12's normal model emits B26 calls that cannot reach the PLT
+          # from native objects more than 128 MiB into the executable.
+          CFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large
+          CXXFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
           LIBGSSAPI_IMPL: mit
           PKG_CONFIG_ALLOW_CROSS: '1'

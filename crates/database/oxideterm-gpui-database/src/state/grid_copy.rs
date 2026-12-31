@@ -557,15 +557,22 @@ mod tests {
             db.read_cell(&key, 1).unwrap(),
             SqliteValue::Text("original".into())
         );
-        let view = crate::convert::result_set_to_snapshot(
+        let mut view = crate::convert::result_set_to_snapshot(
             &page,
             None,
-            Some(&changes),
+            None,
             true,
             Some(&structure),
             true,
             Default::default(),
         );
+        // Match the SQLite row refresh: keep the column metadata and replace only the source.
+        assert_eq!(view.cell(0, 1).unwrap().raw.as_deref(), Some("original"));
+        Arc::get_mut(&mut view).unwrap().source = Some(Arc::new(crate::convert::SqliteCells {
+            page: page.clone(),
+            edits: changes.grid_lookup(),
+            backend: None,
+        }));
         assert_eq!(view.cell(0, 1).unwrap().raw.as_deref(), Some("new\tvalue"));
         let source = view.source.as_ref().unwrap();
         assert!(source.editable(0, 1));
