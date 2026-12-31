@@ -959,6 +959,7 @@ pub fn theme_display_name(id: &str) -> String {
     // Preserve product capitalization that title-casing an identifier cannot infer.
     if let Some(display_name) = match id {
         "github-dark" => Some("GitHub Dark"),
+        "github-light" => Some("GitHub Light"),
         _ => None,
     } {
         return display_name.to_string();

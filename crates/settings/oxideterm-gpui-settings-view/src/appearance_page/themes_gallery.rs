@@ -24,7 +24,36 @@ pub enum ThemeGalleryFilter {
     All,
     Dark,
     Light,
+    Classic,
+    Mineral,
+    Poetic,
     Custom,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ThemeCollection {
+    Classic,
+    Mineral,
+    Poetic,
+    Custom,
+}
+
+fn builtin_theme_collection(id: &str) -> ThemeCollection {
+    match id {
+        "default" | "code-light" | "dracula" | "nord" | "nord-light" | "solarized-dark"
+        | "solarized-light" | "one-dark" | "one-light" | "monokai" | "catppuccin-mocha"
+        | "catppuccin-latte" | "github-dark" | "github-light" | "tokyo-night"
+        | "tokyo-night-day" | "gruvbox-dark" | "gruvbox-light" | "rose-pine"
+        | "rose-pine-dawn" | "kanagawa" | "kanagawa-lotus" | "synthwave-84" => {
+            ThemeCollection::Classic
+        }
+        "oxide" | "verdigris" | "silver-oxide" | "cuprite" | "chromium-oxide" | "paper-oxide"
+        | "magnetite" | "cobalt" | "ochre" | "azurite" | "malachite" | "hematite" | "bismuth"
+        | "porcelain" | "alabaster" | "celadon" | "wisteria" | "sandstone" => {
+            ThemeCollection::Mineral
+        }
+        _ => ThemeCollection::Poetic,
+    }
 }
 
 struct ThemeGalleryItem {
@@ -32,6 +61,7 @@ struct ThemeGalleryItem {
     label: String,
     is_custom: bool,
     is_light: bool,
+    collection: ThemeCollection,
     ui: AppUiColors,
     terminal: TerminalTheme,
 }
@@ -92,6 +122,9 @@ impl CoreAppearancePage<'_> {
                 ThemeGalleryFilter::All => true,
                 ThemeGalleryFilter::Dark => !item.is_light,
                 ThemeGalleryFilter::Light => item.is_light,
+                ThemeGalleryFilter::Classic => item.collection == ThemeCollection::Classic,
+                ThemeGalleryFilter::Mineral => item.collection == ThemeCollection::Mineral,
+                ThemeGalleryFilter::Poetic => item.collection == ThemeCollection::Poetic,
                 ThemeGalleryFilter::Custom => item.is_custom,
             })
             .collect();
@@ -228,6 +261,18 @@ impl CoreAppearancePage<'_> {
         let total = items.len();
         let dark_count = items.iter().filter(|i| !i.is_light).count();
         let light_count = items.iter().filter(|i| i.is_light).count();
+        let classic_count = items
+            .iter()
+            .filter(|i| i.collection == ThemeCollection::Classic)
+            .count();
+        let mineral_count = items
+            .iter()
+            .filter(|i| i.collection == ThemeCollection::Mineral)
+            .count();
+        let poetic_count = items
+            .iter()
+            .filter(|i| i.collection == ThemeCollection::Poetic)
+            .count();
         let custom_count = items.iter().filter(|i| i.is_custom).count();
 
         let specs = [
@@ -250,6 +295,27 @@ impl CoreAppearancePage<'_> {
                 format!(
                     "{} ({light_count})",
                     self.i18n.t("settings_view.appearance.mode_light")
+                ),
+            ),
+            (
+                ThemeGalleryFilter::Classic,
+                format!(
+                    "{} ({classic_count})",
+                    self.i18n.t("settings_view.themes.filter_classic")
+                ),
+            ),
+            (
+                ThemeGalleryFilter::Mineral,
+                format!(
+                    "{} ({mineral_count})",
+                    self.i18n.t("settings_view.themes.filter_mineral")
+                ),
+            ),
+            (
+                ThemeGalleryFilter::Poetic,
+                format!(
+                    "{} ({poetic_count})",
+                    self.i18n.t("settings_view.themes.filter_poetic")
                 ),
             ),
             (
@@ -482,8 +548,15 @@ fn collect_theme_gallery_items(
                 ThemeTarget::Terminal => is_light_hex_color(terminal.background),
             };
             let label = custom_theme_display_name(settings, &id);
+            let is_custom = is_custom || is_custom_theme_id(&id);
+            let collection = if is_custom {
+                ThemeCollection::Custom
+            } else {
+                builtin_theme_collection(&id)
+            };
             ThemeGalleryItem {
-                is_custom: is_custom || is_custom_theme_id(&id),
+                is_custom,
+                collection,
                 id,
                 label,
                 is_light,

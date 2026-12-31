@@ -2796,7 +2796,10 @@
       "description": "앱과 터미널 색상 테마를 탐색하고 미리 보고 사용자 지정합니다.",
       "filter_all": "전체",
       "match_app": "앱 테마와 일치",
-      "empty_custom": "사용자 지정 테마가 아직 없습니다."
+      "empty_custom": "사용자 지정 테마가 아직 없습니다.",
+      "filter_classic": "클래식",
+      "filter_mineral": "광물",
+      "filter_poetic": "감성"
     }
   },
   "terminal": {

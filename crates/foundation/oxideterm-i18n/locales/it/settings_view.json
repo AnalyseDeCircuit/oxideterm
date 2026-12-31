@@ -2820,7 +2820,10 @@
       "description": "Esplora, visualizza in anteprima e personalizza i temi di app e terminale.",
       "filter_all": "Tutti",
       "match_app": "Uguale all’app",
-      "empty_custom": "Nessun tema personalizzato ancora."
+      "empty_custom": "Nessun tema personalizzato ancora.",
+      "filter_classic": "Classico",
+      "filter_mineral": "Minerale",
+      "filter_poetic": "Poetico"
     }
   },
   "terminal": {

@@ -2796,7 +2796,10 @@
       "description": "Jelajahi, pratinjau, dan sesuaikan tema warna aplikasi dan terminal.",
       "filter_all": "Semua",
       "match_app": "Samakan dengan Aplikasi",
-      "empty_custom": "Belum ada tema kustom."
+      "empty_custom": "Belum ada tema kustom.",
+      "filter_classic": "Klasik",
+      "filter_mineral": "Mineral",
+      "filter_poetic": "Puitis"
     }
   },
   "terminal": {

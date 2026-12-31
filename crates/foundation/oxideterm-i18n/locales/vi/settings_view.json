@@ -2796,7 +2796,10 @@
       "description": "Duyệt, xem trước và tùy chỉnh chủ đề màu ứng dụng và terminal.",
       "filter_all": "Tất cả",
       "match_app": "Theo ứng dụng",
-      "empty_custom": "Chưa có chủ đề tùy chỉnh nào."
+      "empty_custom": "Chưa có chủ đề tùy chỉnh nào.",
+      "filter_classic": "Cổ điển",
+      "filter_mineral": "Khoáng chất",
+      "filter_poetic": "Thi vị"
     }
   },
   "terminal": {
