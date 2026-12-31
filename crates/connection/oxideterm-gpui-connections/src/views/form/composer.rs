@@ -389,6 +389,165 @@ impl ConnectionFormView {
         cx.notify();
     }
 
+    fn studio_protocol_page_state(&self, cx: &App) -> (bool, u8) {
+        let has_page_two =
+            self.environment.browser.is_none() && !matches!(&self.flow, FormOwner::Portable(..));
+        if !has_page_two || self.environment.tunnel.is_some() {
+            return (has_page_two, 1);
+        }
+        let active_plugin = self
+            .environment
+            .plugin_form
+            .as_ref()
+            .map(|form| (form.plugin_id.as_str(), form.type_id.as_str()));
+        let active_is_db_plugin = active_plugin.is_some_and(|(plugin_id, type_id)| {
+            self.environment
+                .plugin_types
+                .iter()
+                .any(|(p, def)| def.is_database() && p.as_str() == plugin_id && def.id.as_str() == type_id)
+        });
+        let active_transport = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .map(|form| form.transport)
+            .unwrap_or(NewConnectionTransport::Ssh);
+        let active_page = if active_is_db_plugin
+            || (active_plugin.is_none() && active_transport == NewConnectionTransport::Sqlite)
+        {
+            2
+        } else {
+            1
+        };
+        (has_page_two, active_page)
+    }
+
+    fn render_studio_protocol_pager(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (has_page_two, active_page) = self.studio_protocol_page_state(cx);
+        if !has_page_two {
+            return None;
+        }
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let active_page_index = usize::from(active_page.saturating_sub(1));
+        let page_transitioning = self
+            .user_motion
+            .is_active_for(STUDIO_PROTOCOL_PAGE_SELECTOR_ID, active_page_index);
+        let previous_page_index = self
+            .user_motion
+            .previous_index_for(STUDIO_PROTOCOL_PAGE_SELECTOR_ID, active_page_index)
+            .unwrap_or(active_page_index)
+            .min(1);
+        let item_width = 0.5_f32;
+        let indicator = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(gpui::relative(item_width))
+            .rounded(px(self.tokens.radii.sm))
+            .bg(rgb(theme.bg_card))
+            .border_1()
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgb(theme.border).into()
+            })
+            .when(modern, |pill| {
+                pill.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
+            });
+        let indicator = oxideterm_gpui_ui::segmented_control::selection_indicator(
+            &self.tokens,
+            STUDIO_PROTOCOL_PAGE_SELECTOR_ID,
+            indicator,
+            previous_page_index as f32 * item_width,
+            active_page_index as f32 * item_width,
+            page_transitioning,
+        );
+        let page_button = |page: u8, active: bool| {
+            let target_index = usize::from(page.saturating_sub(1));
+            div()
+                .id(("studio-protocol-page", page as u64))
+                .relative()
+                .h(px(24.0))
+                .rounded(px(self.tokens.radii.sm))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .font_weight(if active {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(rgb(if active {
+                    theme.text_heading
+                } else {
+                    theme.text_muted
+                }))
+                .when(!active, |pill| {
+                    pill.hover(|hover| {
+                        hover
+                            .bg(rgba((theme.bg_hover << 8) | 0x99))
+                            .text_color(rgb(theme.text))
+                    })
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, window, cx| {
+                        if target_index != active_page_index {
+                            this.begin_user_segmented_control_transition_with_history(
+                                STUDIO_PROTOCOL_PAGE_SELECTOR_ID,
+                                Some(active_page_index),
+                                target_index,
+                                None,
+                                cx,
+                            );
+                        }
+                        if page == 1 && active_page != 1 {
+                            this.select_composer_transport(
+                                NewConnectionTransport::Ssh,
+                                NewConnectionField::Name,
+                                window,
+                                cx,
+                            );
+                        } else if page == 2 && active_page != 2 {
+                            this.select_composer_transport(
+                                NewConnectionTransport::Sqlite,
+                                NewConnectionField::SqlitePath,
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.stop_propagation();
+                    }),
+                )
+                .child(page.to_string())
+        };
+        Some(
+            div()
+                .flex_none()
+                .w(px(68.0))
+                .p(px(2.0))
+                .rounded(px(self.tokens.radii.md))
+                .bg(rgb(theme.bg))
+                .border_1()
+                .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .grid()
+                        .grid_cols(2)
+                        .child(indicator)
+                        .child(page_button(1, active_page == 1))
+                        .child(page_button(2, active_page == 2)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Left vertical rail listing all connection protocols grouped by domain so every built-in
     /// transport stays visible at once without horizontal scrolling. Collapses cleanly to a
     /// compact icon-only vertical rail on narrow viewports.
@@ -423,22 +582,7 @@ impl ConnectionFormView {
             .into_iter()
             .partition(|(_, definition)| definition.is_database());
 
-        let has_page_two =
-            self.environment.browser.is_none() && !matches!(&self.flow, FormOwner::Portable(..));
-        let active_is_db_plugin = active_plugin.is_some_and(|(plugin_id, type_id)| {
-            db_plugins
-                .iter()
-                .any(|(p, def)| p.as_str() == plugin_id && def.id.as_str() == type_id)
-        });
-        let active_page: u8 = if has_page_two
-            && !tunnel_active
-            && (active_is_db_plugin
-                || (active_plugin.is_none() && active_transport == NewConnectionTransport::Sqlite))
-        {
-            2
-        } else {
-            1
-        };
+        let (_, active_page) = self.studio_protocol_page_state(cx);
 
         let mut groups: Vec<Vec<ProtocolEntry>> = if active_page == 2 {
             let mut db_groups = vec![vec![ProtocolEntry::BuiltIn(
@@ -790,121 +934,6 @@ impl ConnectionFormView {
             .previous_index_for(STUDIO_PROTOCOL_PAGE_SELECTOR_ID, active_page_index)
             .unwrap_or(active_page_index)
             .min(1);
-        let pager = has_page_two.then(|| {
-            let item_width = 0.5_f32;
-            let indicator = div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(gpui::relative(item_width))
-                .rounded(px(self.tokens.radii.sm))
-                .bg(rgb(theme.bg_card))
-                .border_1()
-                .border_color(if modern {
-                    oxideterm_gpui_ui::control_border_color(&self.tokens)
-                } else {
-                    rgb(theme.border).into()
-                })
-                .when(modern, |pill| {
-                    pill.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
-                });
-            let indicator = oxideterm_gpui_ui::segmented_control::selection_indicator(
-                &self.tokens,
-                STUDIO_PROTOCOL_PAGE_SELECTOR_ID,
-                indicator,
-                previous_page_index as f32 * item_width,
-                active_page_index as f32 * item_width,
-                page_transitioning,
-            );
-            let page_button = |page: u8, active: bool| {
-                let target_index = usize::from(page.saturating_sub(1));
-                div()
-                    .id(("studio-protocol-page", page as u64))
-                    .relative()
-                    .h(px(24.0))
-                    .rounded(px(self.tokens.radii.sm))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .font_weight(if active {
-                        gpui::FontWeight::SEMIBOLD
-                    } else {
-                        gpui::FontWeight::NORMAL
-                    })
-                    .text_color(rgb(if active {
-                        theme.text_heading
-                    } else {
-                        theme.text_muted
-                    }))
-                    .when(!active, |pill| {
-                        pill.hover(|hover| {
-                            hover
-                                .bg(rgba((theme.bg_hover << 8) | 0x99))
-                                .text_color(rgb(theme.text))
-                        })
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, window, cx| {
-                            if target_index != active_page_index {
-                                this.begin_user_segmented_control_transition_with_history(
-                                    STUDIO_PROTOCOL_PAGE_SELECTOR_ID,
-                                    Some(active_page_index),
-                                    target_index,
-                                    None,
-                                    cx,
-                                );
-                            }
-                            if page == 1 && active_page != 1 {
-                                this.select_composer_transport(
-                                    NewConnectionTransport::Ssh,
-                                    NewConnectionField::Name,
-                                    window,
-                                    cx,
-                                );
-                            } else if page == 2 && active_page != 2 {
-                                this.select_composer_transport(
-                                    NewConnectionTransport::Sqlite,
-                                    NewConnectionField::SqlitePath,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(page.to_string())
-            };
-            div()
-                .flex_none()
-                .px(px(if icon_only { 6.0 } else { 10.0 }))
-                .pt(px(8.0))
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
-                .child(
-                    div()
-                        .w_full()
-                        .p(px(2.0))
-                        .rounded(px(self.tokens.radii.md))
-                        .bg(rgb(theme.bg))
-                        .border_1()
-                        .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .relative()
-                                .w_full()
-                                .grid()
-                                .grid_cols(2)
-                                .child(indicator)
-                                .child(page_button(1, active_page == 1))
-                                .child(page_button(2, active_page == 2)),
-                        ),
-                )
-        });
 
         let animated_list: AnyElement = if page_transitioning {
             let offset_x = if active_page_index >= previous_page_index {
@@ -932,7 +961,6 @@ impl ConnectionFormView {
             .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
             .flex()
             .flex_col()
-            .when_some(pager, |rail, pager| rail.child(pager))
             .child(
                 div()
                     .flex_1()
@@ -1049,6 +1077,12 @@ impl ConnectionFormView {
                                 },
                             ),
                     ),
+            )
+            .when_some(
+                shows_transport_rail
+                    .then(|| self.render_studio_protocol_pager(cx))
+                    .flatten(),
+                |header, pager| header.child(pager),
             )
             .into_any_element()
     }
