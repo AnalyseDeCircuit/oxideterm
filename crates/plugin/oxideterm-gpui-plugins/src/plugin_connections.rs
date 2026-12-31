@@ -227,6 +227,21 @@ impl PluginConnectionSession {
 }
 
 impl PluginConnections {
+    pub fn session(&self, instance: &str) -> Option<&PluginConnectionSession> {
+        self.sessions.get(instance)
+    }
+
+    pub fn mark_started(&mut self, instance: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(instance) else {
+            return false;
+        };
+        if session.started || session.cancel.is_cancelled() {
+            return false;
+        }
+        session.started = true;
+        true
+    }
+
     pub fn profile_for_instance(&self, instance: &str) -> Option<&str> {
         self.sessions
             .get(instance)

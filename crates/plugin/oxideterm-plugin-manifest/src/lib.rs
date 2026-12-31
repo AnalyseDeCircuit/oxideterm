@@ -14,7 +14,9 @@ mod registry;
 mod runtime;
 
 pub use config::{NativePluginConfigEntry, NativePluginGlobalConfig};
-pub use connection::NativePluginConnectionDef;
+pub use connection::{
+    NativePluginConnectionDef, NativePluginConnectionWorkbench, NativePluginDatabaseConfig,
+};
 pub use contributions::*;
 pub use language::NativePluginLanguageDefinition;
 pub use manifest::*;

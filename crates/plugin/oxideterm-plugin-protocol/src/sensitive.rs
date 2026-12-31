@@ -14,9 +14,9 @@ pub enum PluginHostCallSensitivity {
 impl PluginHostCallSensitivity {
     pub fn classify(namespace: &str, method: &str) -> Self {
         match (namespace, method) {
-            ("secrets", _) | ("sync", "exportOxide" | "previewImport" | "importOxide") => {
-                Self::Sensitive
-            }
+            ("secrets", _)
+            | ("db", "connect")
+            | ("sync", "exportOxide" | "previewImport" | "importOxide") => Self::Sensitive,
             _ => Self::Public,
         }
     }
@@ -54,6 +54,7 @@ mod tests {
     #[test]
     fn classifies_all_credential_bearing_host_calls() {
         for (namespace, method) in [
+            ("db", "connect"),
             ("secrets", "get"),
             ("secrets", "set"),
             ("sync", "exportOxide"),
@@ -69,5 +70,32 @@ mod tests {
             PluginHostCallSensitivity::classify("sync", "validateOxide"),
             PluginHostCallSensitivity::Public
         );
+    }
+
+    #[test]
+    fn database_dispatch_protects_nested_credentials_even_with_a_custom_prefix() {
+        use crate::{PluginRequest, PluginRequestKind};
+
+        for command in ["db.connect", "pg.connect"] {
+            let mut request = PluginRequest {
+                request_id: "open".into(),
+                kind: PluginRequestKind::DispatchCommand {
+                    command: command.into(),
+                    args: serde_json::json!({"fields": {"password": "private-db-password"}}),
+                },
+                timeout_ms: None,
+            };
+            let debug = format!("{request:?}");
+            assert!(debug.contains(command));
+            assert!(!debug.contains("private-db-password"));
+            request.zeroize_sensitive_host_call_args();
+            assert!(matches!(
+                request.kind,
+                PluginRequestKind::DispatchCommand {
+                    args: Value::Null,
+                    ..
+                }
+            ));
+        }
     }
 }

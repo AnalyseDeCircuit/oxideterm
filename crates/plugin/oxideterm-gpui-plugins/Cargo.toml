@@ -21,6 +21,7 @@ image.workspace = true
 oxideterm-ai.workspace = true
 oxideterm-audit.workspace = true
 oxideterm-connections.workspace = true
+oxideterm-db-core.workspace = true
 oxideterm-discovery.workspace = true
 oxideterm-editor-syntax.workspace = true
 oxideterm-environment.workspace = true

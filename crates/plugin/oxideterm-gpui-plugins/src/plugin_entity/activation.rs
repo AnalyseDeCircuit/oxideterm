@@ -140,6 +140,22 @@ impl PluginWorkspaceEntity {
         &self.runtime_hosts
     }
 
+    pub fn database_transport(
+        &self,
+        plugin_id: &str,
+    ) -> Option<std::sync::Arc<crate::database_backend::HostPluginDbTransport>> {
+        let generation = self.runtime_generations.get(plugin_id).copied()?;
+        let host = self.runtime_hosts.for_plugin(plugin_id);
+        Some(std::sync::Arc::new(
+            crate::database_backend::HostPluginDbTransport::new(
+                host,
+                plugin_id.to_owned(),
+                generation,
+                self.task_runtime.handle().clone(),
+            ),
+        ))
+    }
+
     pub(super) fn spawn_owned_task<F>(&self, future: F)
     where
         F: Future<Output = ()> + Send + 'static,

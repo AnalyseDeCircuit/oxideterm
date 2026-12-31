@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Native plugin tasks, managed installations, and GPUI control state.
+pub mod database_backend;
 pub mod plugin_connections;
 pub mod plugin_entity;
 pub mod plugin_manager;
