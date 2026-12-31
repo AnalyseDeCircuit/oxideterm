@@ -179,6 +179,8 @@ pub enum TerminalPaneEvent {
     // CWD payloads stay pane-owned; Workspace only recomputes the active metadata key.
     CurrentDirectoryChanged,
     CommandCompleted,
+    // DEC alternate-screen entry (?1049h / ?47h / ?1047h) signals a full-screen TUI took over.
+    AlternateScreenEntered,
     // Recording contents stay pane-owned; consumers only reschedule visible elapsed chrome.
     RecordingStatusChanged,
     // Session log contents and paths stay pane-owned; consumers only refresh log controls.
@@ -765,6 +767,7 @@ pub struct TerminalPane {
     bell_flash_started_at: Option<Instant>,
     bell_flash_generation: u64,
     terminal_exited: bool,
+    last_alt_screen: bool,
     crt_power_off_started_at: Option<Instant>,
     ssh_reconnect_state: SshReconnectState,
     discovery_reopen_label: Option<String>,
@@ -1912,6 +1915,7 @@ impl TerminalPane {
             bell_flash_started_at: None,
             bell_flash_generation: 0,
             terminal_exited: false,
+            last_alt_screen: false,
             crt_power_off_started_at: None,
             ssh_reconnect_state: SshReconnectState::Idle,
             discovery_reopen_label: None,
@@ -2309,8 +2313,7 @@ impl TerminalPane {
         }
         self.set_horizontal_offset(px(0.0));
         self.horizontal_scrollbar_drag = None;
-        // Timestamp visibility is paint-only. Do not restamp or resize here:
-        // both would make old scrollback look like it was modified at toggle time.
+        self.command_folding.release_snapshot();
         cx.notify();
     }
 
@@ -2322,6 +2325,7 @@ impl TerminalPane {
         self.terminal_line_numbers_enabled = !self.terminal_line_numbers_enabled;
         self.set_horizontal_offset(px(0.0));
         self.horizontal_scrollbar_drag = None;
+        self.command_folding.release_snapshot();
         cx.notify();
     }
 
@@ -5130,8 +5134,15 @@ impl TerminalPane {
             cx.emit(TerminalPaneEvent::CommandCompleted);
         }
 
+        let alt_screen = mode.contains(TermMode::ALT_SCREEN);
+        let entered_alt_screen = alt_screen && !self.last_alt_screen;
+        self.last_alt_screen = alt_screen;
+        if entered_alt_screen && self.is_presented() {
+            cx.emit(TerminalPaneEvent::AlternateScreenEntered);
+        }
+
         let cleared_command_mark_selection = self.clear_command_mark_selection_for_tui_mode(mode);
-        let cleared_privilege_prompt_hint = if mode.contains(TermMode::ALT_SCREEN) {
+        let cleared_privilege_prompt_hint = if alt_screen {
             // Full-screen applications own the alternate screen and Enter.
             // Clear terminal-local ghost text even when no tracker event fires
             // during the mode transition.
@@ -7147,7 +7158,7 @@ impl TerminalPane {
         let width = terminal_grid_span_for_viewport(
             bounds.size.width,
             cell_width,
-            self.command_mark_gutter_width(),
+            self.timestamp_gutter_width() + self.command_mark_gutter_width(),
         );
         let height =
             (f32::from(bounds.size.height) - TERMINAL_CONTENT_PADDING * 2.0).max(line_height * 2.0);
@@ -7306,10 +7317,8 @@ impl TerminalPane {
     }
 
     fn terminal_horizontal_scroll_limit(&self) -> Pixels {
-        self.logical_viewport().map_or_else(
-            || px(self.timestamp_gutter_width()),
-            |view| self.long_line_limit(view),
-        )
+        self.logical_viewport()
+            .map_or(px(0.0), |view| self.long_line_limit(view))
     }
 
     fn command_mark_gutter_width(&self) -> f32 {
@@ -7442,8 +7451,8 @@ fn terminal_grid_span_for_viewport(
     left_gutter_width: f32,
 ) -> f32 {
     // Overlay scrollbars never subtract from the PTY grid width.
-    // Timestamp labels are a visual overlay and must not change PTY columns;
-    // toggling them should never reflow scrollback or restamp old rows.
+    // Timestamps, line numbers, and command-fold gutters fit within the viewport;
+    // horizontal overflow is handled explicitly by Long Line View.
     (f32::from(viewport_width) - TERMINAL_CONTENT_PADDING * 2.0 - left_gutter_width)
         .max(cell_width * 2.0)
 }

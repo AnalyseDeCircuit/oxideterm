@@ -1334,6 +1334,95 @@ fn paint_cell_drawing_run(
     true
 }
 
+const ACTIVE_LINE_NUMBER_ACCENT_ALPHA: u32 = 0xcc;
+const SELECTED_LINE_NUMBER_ACCENT_ALPHA: u32 = 0x18;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_highlighted_line_numbers(
+    runs: &[BatchedTextRun],
+    selections: &[TerminalRect],
+    current_cursor_row: Option<usize>,
+    origin: gpui::Point<Pixels>,
+    metrics: &TerminalMetrics,
+    theme: &TerminalUiTheme,
+    transparent_background: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if current_cursor_row.is_none() && selections.is_empty() {
+        return;
+    }
+    let accent = theme.tokens.ui.accent;
+    let cell_width = metrics.cell_width_f32();
+    let line_height = metrics.line_height_f32();
+    let pad_x = 3.0_f32;
+    let base_bg: Hsla = rgb(theme.background).into();
+
+    for run in runs {
+        // Line numbers always occupy column 0; timestamps start after the inter-gutter gap.
+        if run.col != 0 {
+            continue;
+        }
+        let is_current = current_cursor_row == Some(run.row);
+        let is_selected = !selections.is_empty()
+            && selections.binary_search_by_key(&run.row, |r| r.row).is_ok();
+        if !is_current && !is_selected {
+            continue;
+        }
+
+        let (bg_color, text_color): (Hsla, Hsla) = if is_current {
+            let tint: Hsla = rgba((accent << 8) | ACTIVE_LINE_NUMBER_ACCENT_ALPHA).into();
+            let bg = if transparent_background {
+                tint
+            } else {
+                gpui::ColorExt::blend(&base_bg, &tint)
+            };
+            (bg, rgb(theme.background).into())
+        } else {
+            let tint: Hsla = rgba((accent << 8) | SELECTED_LINE_NUMBER_ACCENT_ALPHA).into();
+            let bg = if transparent_background {
+                tint
+            } else {
+                gpui::ColorExt::blend(&base_bg, &tint)
+            };
+            (bg, rgb(theme.foreground).into())
+        };
+
+        let y = origin.y + px(run.row as f32 * line_height);
+        let bounds = Bounds::new(
+            point(origin.x, y),
+            size(
+                px(run.cells as f32 * cell_width + pad_x),
+                px(line_height),
+            ),
+        );
+        window.paint_quad(fill(bounds, bg_color).corner_radii(Corners::all(px(3.0))));
+
+        let mut style = run.style.clone();
+        style.color = text_color;
+        paint_grid_run(
+            TerminalPaintRun {
+                row: run.row,
+                col: run.col,
+                text: &run.text,
+                cells: run.cells,
+                style: &style,
+                custom_underline: None,
+                color: text_color,
+                dilation_color_hint: None,
+                cache: None,
+                fit: run.fit,
+            },
+            origin,
+            metrics,
+            gpui::GlyphEdgeEnhancement::None,
+            None,
+            window,
+            cx,
+        );
+    }
+}
+
 pub(crate) fn paint_text_runs_in_layer(
     runs: &[BatchedTextRun],
     origin: gpui::Point<Pixels>,

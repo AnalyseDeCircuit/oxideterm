@@ -1708,8 +1708,8 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     && !layout.timestamp_runs.is_empty()
                 {
                     let ts_metrics = terminal_timestamp_metrics(&self.metrics);
+                    let at = timestamp_origin - point(gutter_shift, px(0.0));
                     window.paint_layer(|window| {
-                        let at = timestamp_origin - point(gutter_shift, px(0.0));
                         let reuse_timestamp = stable && layers.timestamp_origin == Some(at);
                         layers.timestamp_origin = Some(at);
                         layers.timestamps.paint(
@@ -1729,6 +1729,27 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             },
                         );
                     });
+                    if self.line_numbers_enabled {
+                        let pane_focused = self
+                            .input
+                            .as_ref()
+                            .is_some_and(|input| input.focus_handle.is_focused(window));
+                        let current_cursor_row = (pane_focused
+                            && self.snapshot.display_offset == 0
+                            && self.snapshot.cursor_row < self.snapshot.lines.len())
+                        .then_some(self.snapshot.cursor_row);
+                        paint_highlighted_line_numbers(
+                            &layout.timestamp_runs,
+                            &interaction.selections,
+                            current_cursor_row,
+                            at,
+                            &ts_metrics,
+                            &self.theme,
+                            self.transparent_background,
+                            window,
+                            cx,
+                        );
+                    }
                 }
             },
         );

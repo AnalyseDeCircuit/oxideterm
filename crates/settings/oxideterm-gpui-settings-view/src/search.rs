@@ -415,12 +415,6 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         terminal_search_entry(
             TerminalSettingsPage::Input,
-            SettingsSectionId::TerminalCommandBarFocusHandoff,
-            "settings_view.terminal.command_bar_focus_handoff",
-            &["settings_view.terminal.command_bar_focus_handoff_hint"],
-        ),
-        terminal_search_entry(
-            TerminalSettingsPage::Input,
             SettingsSectionId::TerminalCommandBarQuickCommands,
             "settings_view.terminal.quick_commands",
             if host == SettingsHost::Browser {

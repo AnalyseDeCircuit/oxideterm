@@ -562,6 +562,28 @@ impl WorkspaceApp {
                         .update(cx, |terminal, cx| terminal.metadata_activity(cx));
                 }
             }
+            TerminalPaneEvent::AlternateScreenEntered => {
+                if self.active_pane_id(cx) == Some(pane_id) {
+                    cx.spawn(async move |weak, cx| {
+                        let _ = cx.update_window(window_handle, |_, window, cx| {
+                            let _ = weak.update(cx, |workspace, cx| {
+                                if workspace.active_pane_id(cx) != Some(pane_id) {
+                                    return;
+                                }
+                                let sender_focused =
+                                    workspace.terminal_command_sender.read(cx).compact_focused()
+                                        || workspace
+                                            .terminal_command_sender_editor_focused(window, cx);
+                                if sender_focused {
+                                    workspace.blur_compact_terminal_command_sender(cx);
+                                    workspace.focus_active_pane(window, cx);
+                                }
+                            });
+                        });
+                    })
+                    .detach();
+                }
+            }
             TerminalPaneEvent::CurrentDirectoryChanged => {
                 self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 if self.active_pane_id(cx) == Some(pane_id) {

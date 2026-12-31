@@ -329,7 +329,6 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalInputKeyboard,
             SettingsSectionId::TerminalCommandHistory,
             SettingsSectionId::TerminalCommandBarControls,
-            SettingsSectionId::TerminalCommandBarFocusHandoff,
             SettingsSectionId::TerminalCommandBarQuickCommands,
         ],
         // The dedicated keybindings page owns shortcut discovery and editing.

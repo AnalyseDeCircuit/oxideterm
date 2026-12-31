@@ -149,21 +149,19 @@ impl TerminalPane {
 
     pub(super) fn long_line_limit(&self, view: &LogicalViewport) -> Pixels {
         let overflow = view.max_logical_cols.saturating_sub(view.physical_cols);
-        px(self.timestamp_gutter_width() + overflow as f32 * self.metrics.cell_width_f32())
+        px(overflow as f32 * self.metrics.cell_width_f32())
     }
 
     pub(super) fn pinned_horizontal_offset(&self) -> Pixels {
-        self.horizontal_scroll_offset_px
-            .min(px(self.timestamp_gutter_width()))
+        px(0.0)
     }
 
     pub(super) fn output_slice_offset(&self) -> Pixels {
         let Some(view) = self.logical_viewport() else {
-            return self.horizontal_scroll_offset_px;
+            return px(0.0);
         };
-        let pinned = self.pinned_horizontal_offset();
-        let output = f32::from(self.horizontal_scroll_offset_px - pinned);
-        pinned + px((output - view.first_col as f32 * self.metrics.cell_width_f32()).max(0.0))
+        let output = f32::from(self.horizontal_scroll_offset_px);
+        px((output - view.first_col as f32 * self.metrics.cell_width_f32()).max(0.0))
     }
 
     pub(super) fn set_horizontal_offset(&mut self, offset: Pixels) {
@@ -451,15 +449,14 @@ mod tests {
             check(pane, 1.0, 4.0 / 12.0);
             pane.seek_long_lines(Some(-8), 0);
             check(pane, 0.0, 6.0 / 12.0);
-            let gutter = px(pane.timestamp_gutter_width());
-            let limit = gutter + px(20.0 * pane.metrics.cell_width_f32());
+            let limit = px(20.0 * pane.metrics.cell_width_f32());
             assert_eq!(pane.terminal_horizontal_scroll_limit(), limit);
             pane.set_horizontal_offset(limit);
             assert_eq!(pane.displayed_snapshot().lines[0].text(), "ABCDEFGHIJ");
             pane.begin_long_line_drag();
             pane.drag_long_lines(0.5);
             check(pane, 0.5, 0.5);
-            assert_eq!(pane.horizontal_scroll_offset_px, gutter);
+            assert_eq!(pane.horizontal_scroll_offset_px, px(0.0));
             pane.drag_long_lines(1.0);
             check(pane, 1.0, 0.5);
             pane.end_long_line_drag();
@@ -467,7 +464,7 @@ mod tests {
             pane.seek_long_lines(Some(-8), 0);
             assert_eq!(pane.displayed_snapshot().lines[0].text(), "ABCDEFGHIJ");
             pane.toggle_long_line_view(cx);
-            assert_eq!(pane.horizontal_scroll_offset_px, gutter);
+            assert_eq!(pane.horizontal_scroll_offset_px, px(0.0));
             assert_eq!(pane.snapshot.display_offset, 8);
         });
     }

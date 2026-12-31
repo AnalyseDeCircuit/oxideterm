@@ -8830,10 +8830,8 @@ mod tests {
             assert_eq!(pane.selected_command_mark_id, None)
         });
         pane.update(cx, |pane, _| {
-            let shift = px(pane.timestamp_gutter_width());
-            pane.horizontal_scroll_offset_px = shift;
             let mut text = row(1.);
-            text.x = pane.content_origin().x + px(pane.terminal_content_padding_x() + 1.) - shift;
+            text.x = pane.content_origin().x + px(pane.terminal_content_padding_x() + 1.);
             assert_eq!(
                 pane.command_at_position(text),
                 Some(pane.command_marks[0].command_id.as_str())
