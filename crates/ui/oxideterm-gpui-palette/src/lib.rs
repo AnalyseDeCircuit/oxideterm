@@ -94,7 +94,6 @@ pub enum PaletteAction {
     KermitUpload,
     KermitReceive,
     ShowWelcome,
-    ShowVersionMigration,
     ShowUiStylePrompt,
     TogglePrivacyCurtain,
     ToggleScreenCaptureProtection,

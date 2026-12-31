@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "切換廣播輸入",
     "cmd_show_shortcuts": "鍵盤快捷鍵",
     "cmd_show_welcome": "顯示歡迎頁",
-    "cmd_show_version_migration": "查看 OxideTerm 2 更新內容",
     "section_help": "幫助",
     "placeholder_commands": "搜尋命令...",
     "placeholder_sessions": "搜尋已開啟的標籤頁...",

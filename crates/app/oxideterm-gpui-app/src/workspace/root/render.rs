@@ -1864,10 +1864,6 @@ impl WorkspaceApp {
             .when(self.command_palette.read(cx).is_open(), |root| {
                 root.child(self.palette_surface.clone())
             })
-            .at(DesktopPortal::VersionMigration as u16)
-            .when(self.version_migration.open, |root| {
-                root.child(self.render_version_migration_modal(window, cx))
-            })
             .at(DesktopPortal::ModernUiPrompt as u16)
             .when(self.modern_ui_prompt_visible(), |root| {
                 root.child(self.render_modern_ui_prompt_modal(cx))

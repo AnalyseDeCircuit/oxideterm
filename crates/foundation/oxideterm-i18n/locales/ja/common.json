@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "ブロードキャスト入力の切替",
     "cmd_show_shortcuts": "キーボードショートカット",
     "cmd_show_welcome": "ウェルカムを表示",
-    "cmd_show_version_migration": "OxideTerm 2 の新機能を表示",
     "section_help": "ヘルプ",
     "placeholder_commands": "コマンドを検索...",
     "placeholder_sessions": "開いているタブを検索...",

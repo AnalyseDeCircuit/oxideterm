@@ -163,7 +163,6 @@
     "cmd_broadcast_toggle": "Переключить общий ввод",
     "cmd_show_shortcuts": "Горячие клавиши",
     "cmd_show_welcome": "Показать приветствие",
-    "cmd_show_version_migration": "Что нового в OxideTerm 2",
     "section_help": "Справка",
     "placeholder_commands": "Поиск команд...",
     "placeholder_sessions": "Поиск открытых вкладок...",

@@ -37,10 +37,7 @@ impl WorkspaceApp {
             .to_string();
         let Some(result) = settings_search_results(&self.i18n, &query)
             .into_iter()
-            .find(|result| {
-                result.section != SettingsSectionId::KnowledgeDocuments
-                    || self.knowledge_has_selected_collection(cx)
-            })
+            .next()
         else {
             return false;
         };

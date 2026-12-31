@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "Toplu Girişi Aç/Kapat",
     "cmd_show_shortcuts": "Klavye Kısayolları",
     "cmd_show_welcome": "Karşılamayı Göster",
-    "cmd_show_version_migration": "OxideTerm 2 Yeniliklerini Göster",
     "section_help": "Yardım",
     "placeholder_commands": "Komut ara...",
     "placeholder_sessions": "Açık sekmelerde ara...",

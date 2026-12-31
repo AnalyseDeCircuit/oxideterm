@@ -45,11 +45,6 @@ mod tests {
         assert!(
             crate::migration_snapshot::pre_2_0_migration_notice_pending(&settings_path).unwrap()
         );
-        assert!(
-            VersionMigrationState::from_settings_path(&settings_path, true)
-                .unwrap()
-                .open
-        );
         cx.executor().allow_parking();
         let (shell, cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
@@ -59,7 +54,6 @@ mod tests {
         cx.run_until_parked();
         workspace.read_with(cx, |this, cx| {
             assert!(this.onboarding.open);
-            assert!(!this.version_migration.open);
             assert!(this.onboarding_disclaimer_locked());
             assert!(
                 this.tabs(cx)
@@ -144,15 +138,12 @@ mod tests {
         assert!(restarted.settings().ai.enabled_confirmed);
         assert!(restarted.settings().ai.tool_use.enabled);
         assert!(!OnboardingState::from_settings(restarted.settings()).open);
-        assert!(
-            !crate::migration_snapshot::pre_2_0_migration_notice_pending(&settings_path).unwrap()
-        );
     }
 }
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn onboarding_disclaimer_locked(&self) -> bool {
-        self.onboarding.open && !self.onboarding.disclaimer_accepted && !self.version_migration.open
+        self.onboarding.open && !self.onboarding.disclaimer_accepted
     }
 
     pub(in crate::workspace) fn ensure_onboarding_tab(

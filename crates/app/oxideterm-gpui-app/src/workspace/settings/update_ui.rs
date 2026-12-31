@@ -15,8 +15,7 @@ impl WorkspaceApp {
                 move |cx| {
                     let owner = owner.upgrade()?;
                     let app = owner.read(cx);
-                    if app.version_migration.open
-                        || app.onboarding.open
+                    if app.onboarding.open
                         || app
                             .overlay
                             .read(cx)

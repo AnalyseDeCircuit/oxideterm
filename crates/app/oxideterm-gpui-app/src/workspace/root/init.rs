@@ -194,10 +194,6 @@ impl WorkspaceApp {
         );
         let window_button_layout_subscription =
             cx.observe_button_layout_changed(window, |_workspace, _window, cx| cx.notify());
-        let version_migration = VersionMigrationState::from_settings_path(
-            settings_store.path(),
-            settings_store.settings().onboarding_completed,
-        )?;
         let audit_state =
             oxideterm_gpui_audit::AuditState::new(oxideterm_audit::AuditService::start(
                 settings_store.path().with_file_name("audit.sqlite3"),
@@ -1216,12 +1212,8 @@ impl WorkspaceApp {
             command_palette,
             palette_surface,
             _command_palette_observation: command_palette_observation,
-            modern_ui_prompt_open: Self::should_open_modern_ui_prompt(
-                settings,
-                version_migration.open,
-            ),
+            modern_ui_prompt_open: Self::should_open_modern_ui_prompt(settings),
             modern_ui_prompt_initial_style: settings.appearance.ui_style,
-            version_migration,
             onboarding: OnboardingState::from_settings(settings),
             onboarding_view,
             shortcuts_modal: ShortcutsModalState {
@@ -1516,9 +1508,6 @@ impl WorkspaceApp {
         if workspace.ai_sidebar_visible() {
             workspace.ensure_ai_chat_initialized(cx);
             workspace.bootstrap_ai_mcp_registry(cx);
-        }
-        if workspace.version_migration.open {
-            workspace.refresh_cli_companion_status(cx);
         }
         workspace.bootstrap_cloud_sync_controller(cx);
         workspace.sync_et_plugin_availability(cx);

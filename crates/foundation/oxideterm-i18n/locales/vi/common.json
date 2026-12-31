@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "Bật/tắt phát đầu vào",
     "cmd_show_shortcuts": "Phím tắt bàn phím",
     "cmd_show_welcome": "Hiển thị chào mừng",
-    "cmd_show_version_migration": "Xem điểm mới trong OxideTerm 2",
     "section_help": "Trợ giúp",
     "placeholder_commands": "Tìm kiếm lệnh...",
     "placeholder_sessions": "Tìm kiếm tab đang mở...",

@@ -94,7 +94,7 @@ impl SettingsWorkspaceEntity {
                     }))
                 })
             }
-            AppearanceBorderRadius | OnboardingBorderRadius | VersionMigrationBorderRadius => {
+            AppearanceBorderRadius | OnboardingBorderRadius => {
                 let value =
                     scale(APPEARANCE_BORDER_RADIUS_MIN, APPEARANCE_BORDER_RADIUS_MAX) as i64;
                 (settings.appearance.border_radius != value).then(|| {

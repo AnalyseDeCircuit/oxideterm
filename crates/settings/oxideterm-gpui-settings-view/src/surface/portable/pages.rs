@@ -197,9 +197,7 @@ pub(super) fn render_section(
                     .into_any_element(),
             ],
         ),
-        KnowledgeCollections | KnowledgeEmbeddingConfig | KnowledgeDocuments | KnowledgeError => {
-            library::render(&c, section, owner, cx)
-        }
+        KnowledgeEmbeddingConfig => library::render(&c, section, owner, cx),
         ConnectionsKnownHosts => {
             let hosts = &state.known_hosts;
             let owner = owner.downgrade();

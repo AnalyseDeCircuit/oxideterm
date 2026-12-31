@@ -9,12 +9,10 @@ use oxideterm_theme::UiShellStyle;
 impl WorkspaceApp {
     pub(in crate::workspace) fn should_open_modern_ui_prompt(
         settings: &oxideterm_settings::PersistedSettings,
-        version_migration_open: bool,
     ) -> bool {
         settings.onboarding_completed
             && !settings.modern_ui_prompt_dismissed
             && settings.appearance.ui_style == UiStyle::Classic
-            && !version_migration_open
     }
 
     pub(in crate::workspace) fn open_modern_ui_prompt_from_palette(
@@ -32,10 +30,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn modern_ui_prompt_visible(&self) -> bool {
-        self.modern_ui_prompt_open
-            && !self.app_lock.locked
-            && !self.onboarding.open
-            && !self.version_migration.open
+        self.modern_ui_prompt_open && !self.app_lock.locked && !self.onboarding.open
     }
 
     pub(in crate::workspace) fn preview_modern_ui_prompt_style(

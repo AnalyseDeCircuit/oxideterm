@@ -23,25 +23,10 @@ impl KnowledgeSettings<'_> {
     pub fn prepare(
         &self,
         section: SettingsSectionId,
-        collections: &std::rc::Rc<[oxideterm_ai::RagCollectionResponse]>,
-        cx: &mut App,
+        _collections: &std::rc::Rc<[oxideterm_ai::RagCollectionResponse]>,
+        _cx: &mut App,
     ) -> KnowledgeSection {
-        let ai = &self.page;
-        let model = ai.read(cx);
-        let selected = model.knowledge_selected_collection_id().map(str::to_owned);
-        let error = model.knowledge_error().map(str::to_owned);
-        KnowledgeSection::load(
-            section,
-            collections,
-            selected.as_deref(),
-            error.as_deref(),
-            |collection| {
-                let stats = ai.update(cx, |ai, cx| {
-                    ai.request_knowledge_collection_stats(collection, cx)
-                });
-                (ai.read(cx).knowledge_document_page(collection), stats)
-            },
-        )
+        KnowledgeSection::load(section)
     }
 
     pub fn frame<'a>(

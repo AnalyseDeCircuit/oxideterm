@@ -7,8 +7,8 @@ mod session;
 mod state;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, Context, Corner, CursorStyle, Entity,
-    MouseButton, MouseDownEvent, Pixels, Rgba, SharedString, Window, anchored, div, point,
-    prelude::*, px, rgb, rgba, svg,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Rgba, SharedString, StyledImage, Window,
+    anchored, div, img, point, prelude::*, px, rgb, rgba, svg,
 };
 use model::*;
 use oxideterm_gpui_ui::{
@@ -740,6 +740,8 @@ impl PaletteStyle {
             })
             .child(self.render_command_palette_icon_slot(
                 ranked.item.icon,
+                ranked.item.icon_appearance,
+                selected,
                 if selected {
                     rgb(self.tokens.ui.accent)
                 } else {
@@ -755,17 +757,30 @@ impl PaletteStyle {
                     .items_center()
                     .gap(px(8.0));
                 if let Some(count) = ranked.item.count.as_ref() {
-                    trailing = trailing.child(
-                        div()
-                            .font_family(self.mono_font.clone())
-                            .text_size(px(self.tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(if ranked.item.active {
-                                self.tokens.ui.accent
+                    let badge = div()
+                        .font_family(self.mono_font.clone())
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(if ranked.item.active {
+                            self.tokens.ui.accent
+                        } else {
+                            self.tokens.ui.text_muted
+                        }))
+                        .child(count.clone());
+                    trailing = trailing.child(if ranked.item.section == PaletteSection::Connections {
+                        badge
+                            .px(px(6.0))
+                            .py(px(1.5))
+                            .rounded(px(self.tokens.radii.xs))
+                            .bg(if modern {
+                                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
                             } else {
-                                self.tokens.ui.text_muted
-                            }))
-                            .child(count.clone()),
-                    );
+                                rgba((self.tokens.ui.bg_panel << 8) | 0x99)
+                            })
+                            .border_1()
+                            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                    } else {
+                        badge
+                    });
                 }
                 if ranked.item.active {
                     trailing = trailing.child(icon_element(
@@ -838,16 +853,96 @@ impl PaletteStyle {
         }
     }
 
-    fn render_command_palette_icon_slot(&self, icon: LucideIcon, color: Rgba) -> AnyElement {
-        div()
-            .w(px(COMMAND_PALETTE_ICON_SLOT))
-            .h(px(COMMAND_PALETTE_ICON_SLOT))
+    fn render_command_palette_icon_slot(
+        &self,
+        icon: LucideIcon,
+        appearance: Option<PaletteIconAppearance>,
+        selected: bool,
+        fallback_color: Rgba,
+    ) -> AnyElement {
+        let Some(appearance) = appearance else {
+            return div()
+                .w(px(COMMAND_PALETTE_ICON_SLOT))
+                .h(px(COMMAND_PALETTE_ICON_SLOT))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_element(icon, COMMAND_PALETTE_ICON_SLOT, fallback_color))
+                .into_any_element();
+        };
+
+        let has_bg = appearance.background.is_some();
+        let draw_size = if has_bg {
+            13.0
+        } else {
+            COMMAND_PALETTE_ICON_SLOT
+        };
+        let dark_surface = !self.tokens.ui.is_light();
+        let glyph = if let Some(path) = appearance.artwork_path {
+            if dark_surface && let Some(tint) = appearance.artwork_dark_tint {
+                let tinted = rgba((tint << 8) | if selected { 0xff } else { 0xd4 });
+                if let Some((w, h)) = appearance.artwork_aspect {
+                    let aspect = w as f32 / h as f32;
+                    let (draw_w, draw_h) = if aspect >= 1.0 {
+                        (draw_size, draw_size / aspect)
+                    } else {
+                        (draw_size * aspect, draw_size)
+                    };
+                    svg()
+                        .path(path)
+                        .w(px(draw_w))
+                        .h(px(draw_h))
+                        .text_color(tinted)
+                        .into_any_element()
+                } else {
+                    svg()
+                        .path(path)
+                        .size(px(draw_size))
+                        .text_color(tinted)
+                        .into_any_element()
+                }
+            } else {
+                img(path)
+                    .size(px(draw_size))
+                    .object_fit(ObjectFit::Contain)
+                    .opacity(if selected { 1.0 } else { 0.86 })
+                    .into_any_element()
+            }
+        } else {
+            let color = appearance
+                .color
+                .map(rgb)
+                .unwrap_or(fallback_color);
+            icon_element(icon, draw_size, color).into_any_element()
+        };
+
+        let mut slot = div()
+            .w(px(if has_bg {
+                20.0
+            } else {
+                COMMAND_PALETTE_ICON_SLOT
+            }))
+            .h(px(if has_bg {
+                20.0
+            } else {
+                COMMAND_PALETTE_ICON_SLOT
+            }))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .child(icon_element(icon, COMMAND_PALETTE_ICON_SLOT, color))
-            .into_any_element()
+            .child(glyph);
+
+        if let Some(bg_hex) = appearance.background {
+            slot = slot
+                .rounded(px(5.0))
+                .bg(rgba((bg_hex << 8) | 0x2e))
+                .border_1()
+                .border_color(rgba((bg_hex << 8) | 0x55));
+        }
+
+        slot.into_any_element()
     }
 
     fn render_highlighted_palette_text(

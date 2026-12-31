@@ -34,7 +34,7 @@ pub fn settings_tab_from_ai_section(section: &str) -> Option<SettingsTab> {
         "sftp" => Some(SettingsTab::Sftp),
         "ide" => Some(SettingsTab::Ide),
         "ai" | "assistant" | "mcp" => Some(SettingsTab::Ai),
-        "knowledge" | "rag" => Some(SettingsTab::Knowledge),
+        "knowledge" | "rag" => Some(SettingsTab::Ai),
         "keybindings" | "keyboard" => Some(SettingsTab::Keybindings),
         "help" => Some(SettingsTab::Help),
         _ => None,

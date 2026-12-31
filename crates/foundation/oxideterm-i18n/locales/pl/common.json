@@ -163,7 +163,6 @@
     "cmd_broadcast_toggle": "Przełącz rozgłaszanie wpisywania",
     "cmd_show_shortcuts": "Skróty klawiszowe",
     "cmd_show_welcome": "Pokaż ekran powitalny",
-    "cmd_show_version_migration": "Pokaż nowości w OxideTerm 2",
     "section_help": "Pomoc",
     "placeholder_commands": "Szukaj poleceń...",
     "placeholder_sessions": "Szukaj otwartych kart...",

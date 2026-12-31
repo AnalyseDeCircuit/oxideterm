@@ -161,7 +161,6 @@
     "cmd_broadcast_toggle": "Toggle Broadcast Input",
     "cmd_show_shortcuts": "Keyboard Shortcuts",
     "cmd_show_welcome": "Show Welcome",
-    "cmd_show_version_migration": "Show What's New in OxideTerm 2",
     "section_help": "Help",
     "placeholder_commands": "Search commands...",
     "placeholder_sessions": "Search open tabs...",

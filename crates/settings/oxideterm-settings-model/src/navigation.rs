@@ -99,10 +99,7 @@ pub enum SettingsSectionId {
     AiToolsAgents,
     AiToolsSkills,
     AiToolsMcpServers,
-    KnowledgeError,
-    KnowledgeCollections,
     KnowledgeEmbeddingConfig,
-    KnowledgeDocuments,
     KeybindingsToolbar,
     KeybindingsScope(usize),
     HelpVersion,
@@ -372,6 +369,7 @@ pub fn ai_settings_sections(page: AiSettingsPage) -> &'static [SettingsSectionId
         AiSettingsPage::Providers => &[
             SettingsSectionId::AiPageSwitcher,
             SettingsSectionId::AiProvidersSettings,
+            SettingsSectionId::KnowledgeEmbeddingConfig,
         ],
         // Prompt, memory, and model windows are separate cards so each virtual
         // row owns one stable responsibility.
@@ -450,18 +448,6 @@ pub fn settings_tab_sections(
             SettingsSectionId::IdeAgentPrivacy,
         ],
         SettingsTab::Ai => ai_settings_sections(dynamic.ai_page).to_vec(),
-        SettingsTab::Knowledge => {
-            let mut sections = Vec::with_capacity(4);
-            if dynamic.knowledge_has_error {
-                sections.push(SettingsSectionId::KnowledgeError);
-            }
-            sections.push(SettingsSectionId::KnowledgeCollections);
-            sections.push(SettingsSectionId::KnowledgeEmbeddingConfig);
-            if dynamic.knowledge_has_selected_collection {
-                sections.push(SettingsSectionId::KnowledgeDocuments);
-            }
-            sections
-        }
         SettingsTab::Keybindings => {
             let scope_count = dynamic.visible_keybinding_scope_count.max(1);
             let mut sections = Vec::with_capacity(1 + scope_count);
@@ -529,10 +515,6 @@ pub fn settings_tab_section_count(
         SettingsTab::Keybindings => {
             keybinding_settings_section_count(dynamic.visible_keybinding_scope_count)
         }
-        SettingsTab::Knowledge => knowledge_settings_section_count(
-            dynamic.knowledge_has_error,
-            dynamic.knowledge_has_selected_collection,
-        ),
         _ => settings_tab_sections(tab, dynamic).len(),
     }
 }
@@ -553,10 +535,6 @@ pub fn keybinding_settings_section_count(visible_scope_count: usize) -> usize {
     1 + visible_scope_count.max(1)
 }
 
-pub fn knowledge_settings_section_count(has_error: bool, has_selected_collection: bool) -> usize {
-    2 + usize::from(has_error) + usize::from(has_selected_collection)
-}
-
 pub fn settings_section_list_identity(
     tab: SettingsTab,
     connections_page: ConnectionsSettingsPage,
@@ -574,8 +552,6 @@ pub struct SettingsDynamicSectionCounts {
     pub terminal_page: TerminalSettingsPage,
     pub ai_page: AiSettingsPage,
     pub visible_keybinding_scope_count: usize,
-    pub knowledge_has_error: bool,
-    pub knowledge_has_selected_collection: bool,
 }
 
 #[cfg(test)]
@@ -649,31 +625,25 @@ mod tests {
         for connections_page in ConnectionsSettingsPage::all() {
             for terminal_page in TerminalSettingsPage::all() {
                 for ai_page in AiSettingsPage::all() {
-                    for knowledge_has_error in [false, true] {
-                        for knowledge_has_selected_collection in [false, true] {
-                            let dynamic = SettingsDynamicSectionCounts {
-                                connections_page: *connections_page,
-                                terminal_page: *terminal_page,
-                                ai_page: *ai_page,
-                                visible_keybinding_scope_count: 3,
-                                knowledge_has_error,
-                                knowledge_has_selected_collection,
-                            };
-                            for tab in SettingsTab::all() {
-                                let sections = settings_tab_sections(*tab, dynamic);
-                                let unique = sections.iter().copied().collect::<HashSet<_>>();
-                                assert_eq!(
-                                    unique.len(),
-                                    sections.len(),
-                                    "duplicate section in {tab:?}"
-                                );
-                                assert_eq!(
-                                    settings_tab_section_count(*tab, dynamic),
-                                    sections.len(),
-                                    "count mismatch in {tab:?}"
-                                );
-                            }
-                        }
+                    let dynamic = SettingsDynamicSectionCounts {
+                        connections_page: *connections_page,
+                        terminal_page: *terminal_page,
+                        ai_page: *ai_page,
+                        visible_keybinding_scope_count: 3,
+                    };
+                    for tab in SettingsTab::all() {
+                        let sections = settings_tab_sections(*tab, dynamic);
+                        let unique = sections.iter().copied().collect::<HashSet<_>>();
+                        assert_eq!(
+                            unique.len(),
+                            sections.len(),
+                            "duplicate section in {tab:?}"
+                        );
+                        assert_eq!(
+                            settings_tab_section_count(*tab, dynamic),
+                            sections.len(),
+                            "count mismatch in {tab:?}"
+                        );
                     }
                 }
             }
@@ -681,40 +651,30 @@ mod tests {
     }
 
     #[test]
-    fn section_item_indices_track_dynamic_error_and_platform_offsets() {
-        let without_error = SettingsDynamicSectionCounts {
+    fn section_item_indices_track_dynamic_and_platform_offsets() {
+        let dynamic = SettingsDynamicSectionCounts {
             connections_page: ConnectionsSettingsPage::KeysAndTrust,
             terminal_page: TerminalSettingsPage::Highlight,
             ai_page: AiSettingsPage::Mcp,
             visible_keybinding_scope_count: 1,
-            knowledge_has_error: false,
-            knowledge_has_selected_collection: true,
         };
-        let with_error = SettingsDynamicSectionCounts {
-            knowledge_has_error: true,
-            ..without_error
+        let ai_providers = SettingsDynamicSectionCounts {
+            ai_page: AiSettingsPage::Providers,
+            ..dynamic
         };
         assert_eq!(
             settings_section_list_item_index(
-                SettingsTab::Knowledge,
-                SettingsSectionId::KnowledgeDocuments,
-                without_error,
+                SettingsTab::Ai,
+                SettingsSectionId::KnowledgeEmbeddingConfig,
+                ai_providers,
             ),
             Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 2)
         );
         assert_eq!(
             settings_section_list_item_index(
-                SettingsTab::Knowledge,
-                SettingsSectionId::KnowledgeDocuments,
-                with_error,
-            ),
-            Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 3)
-        );
-        assert_eq!(
-            settings_section_list_item_index(
                 SettingsTab::Terminal,
                 SettingsSectionId::TerminalAwarenessTriggers,
-                without_error,
+                dynamic,
             ),
             Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 6)
         );
@@ -722,7 +682,7 @@ mod tests {
             settings_section_list_item_index(
                 SettingsTab::Connections,
                 SettingsSectionId::ConnectionsKnownHosts,
-                without_error,
+                dynamic,
             ),
             Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 2)
         );
@@ -730,7 +690,7 @@ mod tests {
             settings_section_list_item_index(
                 SettingsTab::Ai,
                 SettingsSectionId::NetworkPublicMcp,
-                without_error,
+                dynamic,
             ),
             Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 2)
         );

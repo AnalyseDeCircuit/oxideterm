@@ -136,7 +136,10 @@ impl SettingsSurfaceView {
         cx: &mut Context<Self>,
     ) {
         cx.observe(source, |surface, _, cx| {
-            if surface.settings.read(cx).route_snapshot().active_tab == SettingsTab::Knowledge {
+            let route = surface.settings.read(cx).route_snapshot();
+            if route.active_tab == SettingsTab::Ai
+                && route.ai_page == oxideterm_settings_model::AiSettingsPage::Providers
+            {
                 cx.notify();
             }
         })
@@ -446,17 +449,7 @@ impl Render for SettingsSurfaceView {
                         == Some(crate::SettingsInput::SettingsSearch),
                     cx,
                 ),
-                results: cached
-                    .iter()
-                    .filter(|result| {
-                        result.section != SettingsSectionId::KnowledgeDocuments
-                            || if tab == SettingsTab::Knowledge {
-                                !data.collections.is_empty()
-                            } else {
-                                (self.bindings.knowledge_available)(cx)
-                            }
-                    })
-                    .collect(),
+                results: cached.iter().collect(),
             })
         } else {
             None
@@ -791,8 +784,6 @@ mod tests {
                             terminal_page: route.terminal_page,
                             ai_page: route.ai_page,
                             visible_keybinding_scope_count: 0,
-                            knowledge_has_error: false,
-                            knowledge_has_selected_collection: false,
                         };
                         Some(SettingsSurfaceFrame {
                             tokens: oxideterm_theme::default_tokens(),

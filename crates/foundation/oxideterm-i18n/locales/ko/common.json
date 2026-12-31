@@ -159,7 +159,6 @@
     "cmd_broadcast_toggle": "브로드캐스트 입력 전환",
     "cmd_show_shortcuts": "키보드 단축키",
     "cmd_show_welcome": "시작 화면 표시",
-    "cmd_show_version_migration": "OxideTerm 2의 새로운 기능 보기",
     "section_help": "도움말",
     "placeholder_commands": "명령 검색...",
     "placeholder_sessions": "열린 탭 검색...",

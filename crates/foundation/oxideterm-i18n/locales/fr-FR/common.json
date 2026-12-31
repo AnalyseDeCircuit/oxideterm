@@ -161,7 +161,6 @@
     "cmd_broadcast_toggle": "Basculer la diffusion d'entrée",
     "cmd_show_shortcuts": "Raccourcis clavier",
     "cmd_show_welcome": "Afficher l'accueil",
-    "cmd_show_version_migration": "Afficher les nouveautés d’OxideTerm 2",
     "section_help": "Aide",
     "placeholder_commands": "Rechercher des commandes...",
     "placeholder_sessions": "Rechercher les onglets ouverts...",

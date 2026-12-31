@@ -12,15 +12,6 @@ impl WorkspaceApp {
             ai.set_knowledge_document_page(collection_id, page);
             cx.notify();
         });
-        self.sync_settings_section_list_state(cx);
-        self.settings_workspace
-            .read(cx)
-            .section_list
-            .scroll_to_section(
-                SettingsTab::Knowledge,
-                SettingsSectionId::KnowledgeDocuments,
-                self.settings_dynamic_section_counts(cx),
-            );
         cx.notify();
     }
 

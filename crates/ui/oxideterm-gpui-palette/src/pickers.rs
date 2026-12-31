@@ -35,6 +35,7 @@ pub fn background_items(
                     label,
                     section,
                     icon,
+                    icon_appearance: None,
                     detail: Some(detail),
                     shortcut: None,
                     count: None,
@@ -72,6 +73,7 @@ pub fn category_items(
                     value: label.clone(),
                     label,
                     icon,
+                    icon_appearance: None,
                     detail: None,
                     section: PaletteSection::Commands,
                     shortcut: None,
@@ -116,6 +118,7 @@ pub fn scope_items(
                     label,
                     detail,
                     icon,
+                    icon_appearance: None,
                     section: if index < 3 {
                         PaletteSection::Commands
                     } else {

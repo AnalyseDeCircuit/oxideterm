@@ -55,6 +55,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.knowledge_page(cx).update(cx, |ai, cx| {
+            ai.expand_knowledge_embedding_config();
+            cx.notify();
+        });
         self.open_settings_destination(Destination::Knowledge, window, cx);
     }
 
@@ -174,22 +178,10 @@ impl WorkspaceApp {
                     &self.ai.skills.read(),
                     hasher,
                 );
-            }
-            SettingsTab::Knowledge => {
-                let ai = self.knowledge_page(cx).read(cx);
-                ai.knowledge_selected_collection_id().hash(hasher);
-                ai.knowledge_document_page_index().hash(hasher);
-                ai.knowledge_stats_cache_key().hash(hasher);
-                ai.knowledge_embedding_config_expanded().hash(hasher);
-                ai.knowledge_error().is_some().hash(hasher);
-                // Counters repaint in place. Only a change in label width can reflow the toolbar.
-                for progress in [
-                    ai.knowledge_import_progress(),
-                    ai.knowledge_embedding_progress(),
-                    ai.knowledge_reindex_progress(),
-                ] {
-                    progress
-                        .map(|(current, total)| (current.max(1).ilog10(), total))
+                if section == Some(SettingsSectionId::KnowledgeEmbeddingConfig) {
+                    self.knowledge_page(cx)
+                        .read(cx)
+                        .knowledge_embedding_config_expanded()
                         .hash(hasher);
                 }
             }
@@ -219,20 +211,15 @@ impl WorkspaceApp {
 
     pub(super) fn settings_counts_for_layout(
         &self,
-        data: &mut SettingsLayoutData,
+        _data: &mut SettingsLayoutData,
         cx: &App,
     ) -> SettingsDynamicSectionCounts {
         let route = self.settings_workspace.read(cx).route_snapshot();
-        if route.active_tab == SettingsTab::Knowledge {
-            data.collections = self.settings_collections(cx);
-        }
         SettingsDynamicSectionCounts {
             connections_page: route.connections_page,
             terminal_page: route.terminal_page,
             ai_page: route.ai_page,
             visible_keybinding_scope_count: self.visible_keybinding_scope_count(cx),
-            knowledge_has_error: self.knowledge_page(cx).read(cx).knowledge_error().is_some(),
-            knowledge_has_selected_collection: !data.collections.is_empty(),
         }
     }
 

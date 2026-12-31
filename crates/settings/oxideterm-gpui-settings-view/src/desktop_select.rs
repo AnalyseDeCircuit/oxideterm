@@ -131,11 +131,7 @@ pub fn overlay<H: SelectHost>(
             });
         }
         let inputs = host.inputs(window_id, cx);
-        let active_tab = if inputs.knowledge_dialog {
-            SettingsTab::Knowledge
-        } else {
-            host.settings_state().read(cx).route_snapshot().active_tab
-        };
+        let active_tab = host.settings_state().read(cx).route_snapshot().active_tab;
         let owner = cx.weak_entity();
         let dispatch = Rc::new(move |request, window: &mut Window, cx: &mut App| {
             let _ = owner.update(cx, |app, cx| handle(app, request, window, cx));
