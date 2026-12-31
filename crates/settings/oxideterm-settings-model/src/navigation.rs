@@ -634,11 +634,7 @@ mod tests {
                     for tab in SettingsTab::all() {
                         let sections = settings_tab_sections(*tab, dynamic);
                         let unique = sections.iter().copied().collect::<HashSet<_>>();
-                        assert_eq!(
-                            unique.len(),
-                            sections.len(),
-                            "duplicate section in {tab:?}"
-                        );
+                        assert_eq!(unique.len(), sections.len(), "duplicate section in {tab:?}");
                         assert_eq!(
                             settings_tab_section_count(*tab, dynamic),
                             sections.len(),

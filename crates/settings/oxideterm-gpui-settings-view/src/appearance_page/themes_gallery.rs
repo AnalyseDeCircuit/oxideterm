@@ -43,10 +43,8 @@ fn builtin_theme_collection(id: &str) -> ThemeCollection {
         "default" | "code-light" | "dracula" | "nord" | "nord-light" | "solarized-dark"
         | "solarized-light" | "one-dark" | "one-light" | "monokai" | "catppuccin-mocha"
         | "catppuccin-latte" | "github-dark" | "github-light" | "tokyo-night"
-        | "tokyo-night-day" | "gruvbox-dark" | "gruvbox-light" | "rose-pine"
-        | "rose-pine-dawn" | "kanagawa" | "kanagawa-lotus" | "synthwave-84" => {
-            ThemeCollection::Classic
-        }
+        | "tokyo-night-day" | "gruvbox-dark" | "gruvbox-light" | "rose-pine" | "rose-pine-dawn"
+        | "kanagawa" | "kanagawa-lotus" | "synthwave-84" => ThemeCollection::Classic,
         "oxide" | "verdigris" | "silver-oxide" | "cuprite" | "chromium-oxide" | "paper-oxide"
         | "magnetite" | "cobalt" | "ochre" | "azurite" | "malachite" | "hematite" | "bismuth"
         | "porcelain" | "alabaster" | "celadon" | "wisteria" | "sandstone" => {

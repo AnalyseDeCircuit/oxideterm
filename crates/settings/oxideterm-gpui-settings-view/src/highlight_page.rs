@@ -323,22 +323,20 @@ impl HighlightPage<'_> {
                 dialog_footer(&self.tokens)
                     .flex_shrink_0()
                     .justify_end()
-                    .child(
-                        self.workspace_toolbar_action_button(
-                            self.i18n.t("settings_view.terminal.command_specs_close"),
-                            None,
-                            ToolbarButtonOptions {
-                                button: ButtonOptions {
-                                    variant: ButtonVariant::Default,
-                                    size: ButtonSize::Sm,
-                                    radius: ButtonRadius::Md,
-                                    disabled: false,
-                                },
-                                ..ToolbarButtonOptions::default()
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.terminal.command_specs_close"),
+                        None,
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                variant: ButtonVariant::Default,
+                                size: ButtonSize::Sm,
+                                radius: ButtonRadius::Md,
+                                disabled: false,
                             },
-                            self.request(HighlightRequest::CloseSemantic),
-                        ),
-                    ),
+                            ..ToolbarButtonOptions::default()
+                        },
+                        self.request(HighlightRequest::CloseSemantic),
+                    )),
             );
 
         Some(
@@ -415,22 +413,20 @@ impl HighlightPage<'_> {
                 dialog_footer(&self.tokens)
                     .flex_shrink_0()
                     .justify_end()
-                    .child(
-                        self.workspace_toolbar_action_button(
-                            self.i18n.t("settings_view.terminal.command_specs_close"),
-                            None,
-                            ToolbarButtonOptions {
-                                button: ButtonOptions {
-                                    variant: ButtonVariant::Default,
-                                    size: ButtonSize::Sm,
-                                    radius: ButtonRadius::Md,
-                                    disabled: false,
-                                },
-                                ..ToolbarButtonOptions::default()
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("settings_view.terminal.command_specs_close"),
+                        None,
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                variant: ButtonVariant::Default,
+                                size: ButtonSize::Sm,
+                                radius: ButtonRadius::Md,
+                                disabled: false,
                             },
-                            self.request(HighlightRequest::CloseRule),
-                        ),
-                    ),
+                            ..ToolbarButtonOptions::default()
+                        },
+                        self.request(HighlightRequest::CloseRule),
+                    )),
             );
 
         Some(
@@ -746,14 +742,16 @@ impl HighlightPage<'_> {
                     .flex_grow(1.0)
                     .flex_basis(px(196.0))
                     .min_w(px(176.0))
-                    .child(self.highlight_color_input_block(
-                        semantic_class_label(class, &self.i18n),
-                        SettingsInput::SemanticSchemeColor(index),
-                        value,
-                        self.i18n
-                            .t("settings_view.terminal.highlight_rules.semantic_color_theme"),
-                        cx,
-                    )),
+                    .child(
+                        self.highlight_color_input_block(
+                            semantic_class_label(class, &self.i18n),
+                            SettingsInput::SemanticSchemeColor(index),
+                            value,
+                            self.i18n
+                                .t("settings_view.terminal.highlight_rules.semantic_color_theme"),
+                            cx,
+                        ),
+                    ),
             );
         }
 
@@ -988,14 +986,17 @@ impl HighlightPage<'_> {
             .rounded(px(self.tokens.radii.md))
             .overflow_hidden()
             .border_1()
-            .border_color(rgba((
-                if expanded {
+            .border_color(rgba(
+                (if expanded {
                     self.tokens.ui.accent
                 } else {
                     self.tokens.ui.border
-                } << 8
-            ) | if expanded { 0x66 } else { 0x55 }))
-            .bg(rgba((self.tokens.ui.bg_panel << 8) | if expanded { 0x38 } else { 0x22 }))
+                } << 8)
+                    | if expanded { 0x66 } else { 0x55 },
+            ))
+            .bg(rgba(
+                (self.tokens.ui.bg_panel << 8) | if expanded { 0x38 } else { 0x22 },
+            ))
             .flex()
             .flex_col()
             .child(header);
@@ -1030,18 +1031,15 @@ impl HighlightPage<'_> {
                             .flex_wrap()
                             .items_end()
                             .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(150.0))
-                                    .child(self.settings_select_control(
-                                        SettingsSelect::SemanticSchemeRuleClass(index),
-                                        semantic_class_label(rule.class, &self.i18n),
-                                        false,
-                                        None,
-                                        cx,
-                                    )),
-                            )
+                            .child(div().flex_1().min_w(px(150.0)).child(
+                                self.settings_select_control(
+                                    SettingsSelect::SemanticSchemeRuleClass(index),
+                                    semantic_class_label(rule.class, &self.i18n),
+                                    false,
+                                    None,
+                                    cx,
+                                ),
+                            ))
                             .child(div().w(px(136.0)).child(self.settings_select_control(
                                 SettingsSelect::SemanticSchemeRuleContext(index),
                                 semantic_context_label(rule.context, &self.i18n),
@@ -1049,18 +1047,16 @@ impl HighlightPage<'_> {
                                 None,
                                 cx,
                             )))
-                            .child(
-                                self.highlight_input_block(
-                                    self.i18n.t(
-                                        "settings_view.terminal.highlight_rules.semantic_rule_capture",
-                                    ),
-                                    SettingsInput::SemanticSchemeRuleCapture(index),
-                                    rule.capture.to_string(),
-                                    "0".to_string(),
-                                    88.0,
-                                    cx,
+                            .child(self.highlight_input_block(
+                                self.i18n.t(
+                                    "settings_view.terminal.highlight_rules.semantic_rule_capture",
                                 ),
-                            )
+                                SettingsInput::SemanticSchemeRuleCapture(index),
+                                rule.capture.to_string(),
+                                "0".to_string(),
+                                88.0,
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .h(px(32.0))

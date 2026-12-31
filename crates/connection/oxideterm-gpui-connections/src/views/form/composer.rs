@@ -401,10 +401,9 @@ impl ConnectionFormView {
             .as_ref()
             .map(|form| (form.plugin_id.as_str(), form.type_id.as_str()));
         let active_is_db_plugin = active_plugin.is_some_and(|(plugin_id, type_id)| {
-            self.environment
-                .plugin_types
-                .iter()
-                .any(|(p, def)| def.is_database() && p.as_str() == plugin_id && def.id.as_str() == type_id)
+            self.environment.plugin_types.iter().any(|(p, def)| {
+                def.is_database() && p.as_str() == plugin_id && def.id.as_str() == type_id
+            })
         });
         let active_transport = self
             .connection_form_state(cx)

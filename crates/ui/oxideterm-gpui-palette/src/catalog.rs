@@ -463,9 +463,11 @@ impl Catalog<'_> {
                     SessionManagerDisplayItem::Serial(_) => {
                         ("serial-profile", LucideIcon::Radio, "Serial".to_owned())
                     }
-                    SessionManagerDisplayItem::Container(_) => {
-                        ("container-profile", LucideIcon::Docker, "Container".to_owned())
-                    }
+                    SessionManagerDisplayItem::Container(_) => (
+                        "container-profile",
+                        LucideIcon::Docker,
+                        "Container".to_owned(),
+                    ),
                     SessionManagerDisplayItem::Sqlite(_) => {
                         ("sqlite-profile", LucideIcon::Database, "SQLite".to_owned())
                     }
@@ -475,9 +477,11 @@ impl Catalog<'_> {
                     SessionManagerDisplayItem::Telnet(_) => {
                         ("telnet-profile", LucideIcon::Terminal, "Telnet".to_owned())
                     }
-                    SessionManagerDisplayItem::Ftp(_) => {
-                        ("ftp-profile", LucideIcon::FolderSync, item.protocol_badge()?)
-                    }
+                    SessionManagerDisplayItem::Ftp(_) => (
+                        "ftp-profile",
+                        LucideIcon::FolderSync,
+                        item.protocol_badge()?,
+                    ),
                     SessionManagerDisplayItem::Mosh(_) => {
                         ("mosh-profile", LucideIcon::Wifi, "Mosh".to_owned())
                     }

@@ -768,21 +768,22 @@ impl PaletteStyle {
                             self.tokens.ui.text_muted
                         }))
                         .child(count.clone());
-                    trailing = trailing.child(if ranked.item.section == PaletteSection::Connections {
-                        badge
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded(px(self.tokens.radii.xs))
-                            .bg(if modern {
-                                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
-                            } else {
-                                rgba((self.tokens.ui.bg_panel << 8) | 0x99)
-                            })
-                            .border_1()
-                            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-                    } else {
-                        badge
-                    });
+                    trailing =
+                        trailing.child(if ranked.item.section == PaletteSection::Connections {
+                            badge
+                                .px(px(6.0))
+                                .py(px(1.5))
+                                .rounded(px(self.tokens.radii.xs))
+                                .bg(if modern {
+                                    oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+                                } else {
+                                    rgba((self.tokens.ui.bg_panel << 8) | 0x99)
+                                })
+                                .border_1()
+                                .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                        } else {
+                            badge
+                        });
                 }
                 if ranked.item.active {
                     trailing = trailing.child(icon_element(
@@ -870,7 +871,11 @@ impl PaletteStyle {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon_element(icon, COMMAND_PALETTE_ICON_SLOT, fallback_color))
+                .child(icon_element(
+                    icon,
+                    COMMAND_PALETTE_ICON_SLOT,
+                    fallback_color,
+                ))
                 .into_any_element();
         };
 
@@ -912,10 +917,7 @@ impl PaletteStyle {
                     .into_any_element()
             }
         } else {
-            let color = appearance
-                .color
-                .map(rgb)
-                .unwrap_or(fallback_color);
+            let color = appearance.color.map(rgb).unwrap_or(fallback_color);
             icon_element(icon, draw_size, color).into_any_element()
         };
 
