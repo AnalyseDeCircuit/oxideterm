@@ -222,12 +222,25 @@ impl SqliteWorkbenchView {
                 div()
                     .h(px(34.0))
                     .flex_none()
-                    .px(px(6.0))
+                    .px(px(10.0))
+                    .gap(px(6.0))
                     .border_b_1()
                     .border_color(seam)
                     .flex()
                     .items_center()
-                    .child(div().w_full().child(session.tree_filter_field.clone())),
+                    .child(
+                        svg()
+                            .path(LucideIcon::Search.path())
+                            .size(px(13.0))
+                            .flex_none()
+                            .text_color(rgb(tokens.ui.text_muted)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(session.tree_filter_field.clone()),
+                    ),
             )
             .child(list)
             .into_any_element()

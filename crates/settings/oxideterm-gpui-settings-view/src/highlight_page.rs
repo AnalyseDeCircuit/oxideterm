@@ -79,6 +79,7 @@ impl Render for HighlightEditor {
 #[derive(Default)]
 pub struct HighlightSettingsState {
     pub semantic_scheme_editor_open: bool,
+    pub expanded_semantic_rule: Option<usize>,
     pub highlight_rule_editor_index: Option<usize>,
     pub semantic_scroll: ScrollHandle,
     pub rule_scroll: ScrollHandle,
@@ -122,6 +123,7 @@ pub enum HighlightRequest {
     ExportRuleSet,
     DeleteRuleSet,
     AddSemanticRule,
+    ToggleExpandSemanticRule(usize),
     ToggleSemanticRule(usize),
     DeleteSemanticRule(usize),
     Priority(usize, i16),
@@ -266,8 +268,11 @@ impl HighlightPage<'_> {
             resolved_terminal_semantic_scheme(settings.terminal.semantic_scheme, Some(scheme));
         let dialog = dialog_content(&self.tokens)
             .w(px(SEMANTIC_SCHEME_MODAL_WIDTH))
-            .max_w(relative(0.92))
-            .max_h(relative(0.86))
+            .max_w_full()
+            .max_h(px(720.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .flex_1()
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -275,12 +280,23 @@ impl HighlightPage<'_> {
             })
             .child(
                 dialog_header(&self.tokens)
+                    .flex_shrink_0()
                     .child(dialog_title(&self.tokens, scheme.name.clone()))
                     .child(dialog_description(
                         &self.tokens,
                         self.i18n
                             .t("settings_view.terminal.highlight_rules.semantic_coloring_hint"),
                     )),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .px(px(20.0))
+                    .py(px(12.0))
+                    .border_b_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                    .child(self.semantic_scheme_preview(&semantic_scheme)),
             )
             .child(
                 div()
@@ -299,28 +315,31 @@ impl HighlightPage<'_> {
                             .flex()
                             .flex_col()
                             .gap(px(16.0))
-                            .child(self.semantic_scheme_editor(scheme, cx))
-                            .child(self.card_separator())
-                            .child(self.semantic_scheme_preview(&semantic_scheme)),
+                            .child(self.semantic_scheme_editor(scheme, cx)),
                     )
                     .vertical_scrollbar(&self.state.semantic_scroll),
             )
-            .child(dialog_footer(&self.tokens).justify_end().child(
-                self.workspace_toolbar_action_button(
-                    self.i18n.t("settings_view.terminal.command_specs_close"),
-                    None,
-                    ToolbarButtonOptions {
-                        button: ButtonOptions {
-                            variant: ButtonVariant::Default,
-                            size: ButtonSize::Sm,
-                            radius: ButtonRadius::Md,
-                            disabled: false,
-                        },
-                        ..ToolbarButtonOptions::default()
-                    },
-                    self.request(HighlightRequest::CloseSemantic),
-                ),
-            ));
+            .child(
+                dialog_footer(&self.tokens)
+                    .flex_shrink_0()
+                    .justify_end()
+                    .child(
+                        self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.terminal.command_specs_close"),
+                            None,
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Default,
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Md,
+                                    disabled: false,
+                                },
+                                ..ToolbarButtonOptions::default()
+                            },
+                            self.request(HighlightRequest::CloseSemantic),
+                        ),
+                    ),
+            );
 
         Some(
             dismissible_dialog_backdrop()
@@ -349,8 +368,11 @@ impl HighlightPage<'_> {
         };
         let dialog = dialog_content(&self.tokens)
             .w(px(HIGHLIGHT_RULE_MODAL_WIDTH))
-            .max_w(relative(0.92))
-            .max_h(relative(0.86))
+            .max_w_full()
+            .max_h(px(720.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .flex_1()
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -358,6 +380,7 @@ impl HighlightPage<'_> {
             })
             .child(
                 dialog_header(&self.tokens)
+                    .flex_shrink_0()
                     .child(dialog_title(&self.tokens, title))
                     .child(dialog_description(
                         &self.tokens,
@@ -388,22 +411,27 @@ impl HighlightPage<'_> {
                     )
                     .vertical_scrollbar(&self.state.rule_scroll),
             )
-            .child(dialog_footer(&self.tokens).justify_end().child(
-                self.workspace_toolbar_action_button(
-                    self.i18n.t("settings_view.terminal.command_specs_close"),
-                    None,
-                    ToolbarButtonOptions {
-                        button: ButtonOptions {
-                            variant: ButtonVariant::Default,
-                            size: ButtonSize::Sm,
-                            radius: ButtonRadius::Md,
-                            disabled: false,
-                        },
-                        ..ToolbarButtonOptions::default()
-                    },
-                    self.request(HighlightRequest::CloseRule),
-                ),
-            ));
+            .child(
+                dialog_footer(&self.tokens)
+                    .flex_shrink_0()
+                    .justify_end()
+                    .child(
+                        self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.terminal.command_specs_close"),
+                            None,
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Default,
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Md,
+                                    disabled: false,
+                                },
+                                ..ToolbarButtonOptions::default()
+                            },
+                            self.request(HighlightRequest::CloseRule),
+                        ),
+                    ),
+            );
 
         Some(
             dismissible_dialog_backdrop()
@@ -707,26 +735,32 @@ impl HighlightPage<'_> {
             .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
             .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
             .p(px(12.0))
-            .grid()
-            .grid_cols(3)
+            .flex()
+            .flex_row()
+            .flex_wrap()
             .gap(px(10.0));
         for (index, &class) in SEMANTIC_CLASSES.iter().enumerate() {
             let value = scheme.colors.get(&class).cloned().unwrap_or_default();
             colors_grid = colors_grid.child(
-                self.highlight_color_input_block(
-                    semantic_class_label(class, &self.i18n),
-                    SettingsInput::SemanticSchemeColor(index),
-                    value,
-                    self.i18n
-                        .t("settings_view.terminal.highlight_rules.semantic_color_theme"),
-                    cx,
-                ),
+                div()
+                    .flex_grow(1.0)
+                    .flex_basis(px(196.0))
+                    .min_w(px(176.0))
+                    .child(self.highlight_color_input_block(
+                        semantic_class_label(class, &self.i18n),
+                        SettingsInput::SemanticSchemeColor(index),
+                        value,
+                        self.i18n
+                            .t("settings_view.terminal.highlight_rules.semantic_color_theme"),
+                        cx,
+                    )),
             );
         }
 
-        let mut rules_section = div().w_full().flex().flex_col().gap(px(10.0)).child(
+        let mut rules_section = div().w_full().flex().flex_col().gap(px(6.0)).child(
             div()
                 .w_full()
+                .pb(px(4.0))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -769,7 +803,12 @@ impl HighlightPage<'_> {
                 ),
         );
         for (index, rule) in scheme.rules.iter().enumerate() {
-            rules_section = rules_section.child(self.semantic_scheme_rule_row(index, rule, cx));
+            let class_color = scheme
+                .colors
+                .get(&rule.class)
+                .and_then(|hex| parse_color_hex(hex));
+            rules_section =
+                rules_section.child(self.semantic_scheme_rule_row(index, rule, class_color, cx));
         }
 
         div()
@@ -814,61 +853,127 @@ impl HighlightPage<'_> {
         &self,
         index: usize,
         rule: &SemanticRuleDefinition,
+        class_color: Option<u32>,
         cx: &App,
     ) -> AnyElement {
-        div()
+        let expanded = self.state.expanded_semantic_rule == Some(index);
+        let mono_font = settings_mono_font_family(self.settings);
+        let dot_color = class_color.unwrap_or(self.tokens.ui.accent);
+
+        let header = div()
+            .id(("semantic-rule-header", index))
             .w_full()
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
-            .p(px(12.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgba((self.tokens.ui.bg_hover << 8) | 0x55)))
+            .on_mouse_down(
+                MouseButton::Left,
+                self.request(HighlightRequest::ToggleExpandSemanticRule(index)),
+            )
             .flex()
-            .flex_col()
-            .gap(px(10.0))
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
             .child(
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
+                    .gap(px(8.0))
+                    .child(
+                        switch(
+                            &self.tokens,
+                            ("semantic-rule-enabled", index),
+                            String::new(),
+                            rule.enabled,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.request(HighlightRequest::ToggleSemanticRule(index)),
+                        ),
+                    )
                     .child(
                         div()
+                            .flex_none()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(self.tokens.radii.xs))
+                            .bg(rgba((self.tokens.ui.bg_hover << 8) | 0x66))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .font_family(mono_font.clone())
+                            .text_color(rgb(if rule.enabled {
+                                self.tokens.ui.text
+                            } else {
+                                self.tokens.ui.text_muted
+                            }))
+                            .child(rule.id.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded_full()
+                            .bg(rgba((dot_color << 8) | 0x1a))
+                            .border_1()
+                            .border_color(rgba((dot_color << 8) | 0x44))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                switch(
-                                    &self.tokens,
-                                    ("semantic-rule-enabled", index),
-                                    String::new(),
-                                    rule.enabled,
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    self.request(HighlightRequest::ToggleSemanticRule(index)),
-                                ),
-                            )
+                            .gap(px(4.0))
+                            .child(div().size(px(6.0)).rounded_full().bg(rgb(dot_color)))
                             .child(
                                 div()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(self.tokens.radii.xs))
-                                    .bg(rgba((self.tokens.ui.bg_hover << 8) | 0x66))
                                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                    .font_family(settings_mono_font_family(self.settings))
-                                    .text_color(rgb(self.tokens.ui.text_muted))
-                                    .child(rule.id.clone()),
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(self.tokens.ui.text_secondary))
+                                    .child(semantic_class_label(rule.class, &self.i18n)),
                             ),
                     )
                     .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .font_family(mono_font)
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(rule.pattern.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(self.tokens.radii.xs))
+                            .bg(rgba((self.tokens.ui.bg_hover << 8) | 0x44))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(format!("P{}", rule.priority)),
+                    )
+                    .child(render_icon(
+                        if expanded {
+                            "lucide/chevron-down.svg"
+                        } else {
+                            "lucide/chevron-right.svg"
+                        },
+                        13.0,
+                        rgb(self.tokens.ui.text_muted),
+                    ))
+                    .child(
                         icon_button(
                             &self.tokens,
-                            render_icon("lucide/trash-2.svg", 14.0, rgb(self.tokens.ui.error)),
+                            render_icon("lucide/trash-2.svg", 13.0, rgb(self.tokens.ui.error)),
                             IconButtonOptions {
                                 hover_background: Some(rgba((self.tokens.ui.error << 8) | 0x1a)),
-                                ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md)
+                                ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Md)
                             },
                         )
                         .on_mouse_down(
@@ -876,89 +981,122 @@ impl HighlightPage<'_> {
                             self.request(HighlightRequest::DeleteSemanticRule(index)),
                         ),
                     ),
-            )
-            .child(
-                self.highlight_fill_input_block(
-                    self.i18n
-                        .t("settings_view.terminal.highlight_rules.pattern"),
-                    SettingsInput::SemanticSchemeRulePattern(index),
-                    rule.pattern.clone(),
-                    self.i18n
-                        .t("settings_view.terminal.highlight_rules.pattern_placeholder"),
-                    cx,
-                ),
-            )
-            .child(
+            );
+
+        let mut card = div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgba((
+                if expanded {
+                    self.tokens.ui.accent
+                } else {
+                    self.tokens.ui.border
+                } << 8
+            ) | if expanded { 0x66 } else { 0x55 }))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | if expanded { 0x38 } else { 0x22 }))
+            .flex()
+            .flex_col()
+            .child(header);
+
+        if expanded {
+            card = card.child(
                 div()
                     .w_full()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .border_t_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
                     .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_end()
+                    .flex_col()
                     .gap(px(10.0))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(150.0))
-                            .child(self.settings_select_control(
-                                SettingsSelect::SemanticSchemeRuleClass(index),
-                                semantic_class_label(rule.class, &self.i18n),
-                                false,
-                                None,
-                                cx,
-                            )),
-                    )
-                    .child(div().w(px(136.0)).child(self.settings_select_control(
-                        SettingsSelect::SemanticSchemeRuleContext(index),
-                        semantic_context_label(rule.context, &self.i18n),
-                        false,
-                        None,
-                        cx,
-                    )))
-                    .child(
-                        self.highlight_input_block(
+                        self.highlight_fill_input_block(
                             self.i18n
-                                .t("settings_view.terminal.highlight_rules.semantic_rule_capture"),
-                            SettingsInput::SemanticSchemeRuleCapture(index),
-                            rule.capture.to_string(),
-                            "0".to_string(),
-                            88.0,
+                                .t("settings_view.terminal.highlight_rules.pattern"),
+                            SettingsInput::SemanticSchemeRulePattern(index),
+                            rule.pattern.clone(),
+                            self.i18n
+                                .t("settings_view.terminal.highlight_rules.pattern_placeholder"),
                             cx,
                         ),
                     )
                     .child(
                         div()
-                            .h(px(32.0))
-                            .px(px(4.0))
-                            .rounded(px(self.tokens.radii.md))
-                            .border_1()
-                            .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
-                            .bg(rgba((self.tokens.ui.bg << 8) | 0x66))
+                            .w_full()
                             .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .child(self.highlight_small_button(
-                                "−".to_string(),
-                                rule.priority > 0,
-                                HighlightRequest::Priority(index, -1),
-                            ))
+                            .flex_row()
+                            .flex_wrap()
+                            .items_end()
+                            .gap(px(10.0))
                             .child(
                                 div()
-                                    .min_w(px(28.0))
-                                    .text_align(gpui::TextAlign::Center)
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(rule.priority.to_string()),
+                                    .flex_1()
+                                    .min_w(px(150.0))
+                                    .child(self.settings_select_control(
+                                        SettingsSelect::SemanticSchemeRuleClass(index),
+                                        semantic_class_label(rule.class, &self.i18n),
+                                        false,
+                                        None,
+                                        cx,
+                                    )),
                             )
-                            .child(self.highlight_small_button(
-                                "+".to_string(),
-                                rule.priority < u8::MAX,
-                                HighlightRequest::Priority(index, 1),
-                            )),
+                            .child(div().w(px(136.0)).child(self.settings_select_control(
+                                SettingsSelect::SemanticSchemeRuleContext(index),
+                                semantic_context_label(rule.context, &self.i18n),
+                                false,
+                                None,
+                                cx,
+                            )))
+                            .child(
+                                self.highlight_input_block(
+                                    self.i18n.t(
+                                        "settings_view.terminal.highlight_rules.semantic_rule_capture",
+                                    ),
+                                    SettingsInput::SemanticSchemeRuleCapture(index),
+                                    rule.capture.to_string(),
+                                    "0".to_string(),
+                                    88.0,
+                                    cx,
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .h(px(32.0))
+                                    .px(px(4.0))
+                                    .rounded(px(self.tokens.radii.md))
+                                    .border_1()
+                                    .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
+                                    .bg(rgba((self.tokens.ui.bg << 8) | 0x66))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .child(self.highlight_small_button(
+                                        "−".to_string(),
+                                        rule.priority > 0,
+                                        HighlightRequest::Priority(index, -1),
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w(px(28.0))
+                                            .text_align(gpui::TextAlign::Center)
+                                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(self.tokens.ui.text))
+                                            .child(rule.priority.to_string()),
+                                    )
+                                    .child(self.highlight_small_button(
+                                        "+".to_string(),
+                                        rule.priority < u8::MAX,
+                                        HighlightRequest::Priority(index, 1),
+                                    )),
+                            ),
                     ),
-            )
-            .into_any_element()
+            );
+        }
+
+        card.into_any_element()
     }
 
     fn highlight_rule_form(&self, index: usize, rule: &HighlightRule, cx: &App) -> AnyElement {

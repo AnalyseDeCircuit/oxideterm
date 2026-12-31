@@ -250,6 +250,21 @@ impl SqliteWorkbenchEntity {
                                     cx,
                                 );
                             });
+                        } else {
+                            let empty_snap = Arc::new(oxideterm_gpui_datagrid::DataGridSnapshot {
+                                empty_label: i18n.t("sqlite.table.empty").into(),
+                                show_row_numbers: true,
+                                ..Default::default()
+                            });
+                            table.data_grid.update(cx, |grid, cx| {
+                                grid.refresh_rows(
+                                    empty_snap,
+                                    tokens,
+                                    mono_font.clone(),
+                                    grid_labels.clone(),
+                                    cx,
+                                );
+                            });
                         }
                         if let Some(ref structure) = table.structure {
                             let snap = structure_columns_snapshot(
@@ -259,6 +274,21 @@ impl SqliteWorkbenchEntity {
                             table.structure_grid.update(cx, |grid, cx| {
                                 grid.refresh_rows(
                                     snap,
+                                    tokens,
+                                    mono_font.clone(),
+                                    grid_labels.clone(),
+                                    cx,
+                                );
+                            });
+                        } else {
+                            let empty_snap = Arc::new(oxideterm_gpui_datagrid::DataGridSnapshot {
+                                empty_label: i18n.t("sqlite.table.empty").into(),
+                                show_row_numbers: true,
+                                ..Default::default()
+                            });
+                            table.structure_grid.update(cx, |grid, cx| {
+                                grid.refresh_rows(
+                                    empty_snap,
                                     tokens,
                                     mono_font.clone(),
                                     grid_labels.clone(),
@@ -313,6 +343,21 @@ impl SqliteWorkbenchEntity {
                                     cx,
                                 );
                             });
+                        } else {
+                            let empty_snap = Arc::new(oxideterm_gpui_datagrid::DataGridSnapshot {
+                                empty_label: i18n.t("sqlite.query.empty_result").into(),
+                                show_row_numbers: true,
+                                ..Default::default()
+                            });
+                            query.result_grid.update(cx, |grid, cx| {
+                                grid.refresh_rows(
+                                    empty_snap,
+                                    tokens,
+                                    mono_font.clone(),
+                                    grid_labels.clone(),
+                                    cx,
+                                );
+                            });
                         }
                     }
                 }
@@ -361,7 +406,7 @@ impl SqliteWorkbenchEntity {
 
         let tokens = self.env.tokens;
         let filter_placeholder = self.env.i18n.t("sqlite.tree.filter_placeholder");
-        let tree_filter_field = cx.new(|cx| LineField::new(tokens, filter_placeholder, false, cx));
+        let tree_filter_field = cx.new(|cx| LineField::new(tokens, filter_placeholder, true, cx));
         let tree_filter_sub = cx.subscribe(
             &tree_filter_field,
             move |this, field, event: &FieldEvent, cx| {

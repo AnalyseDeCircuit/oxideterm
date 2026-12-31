@@ -232,9 +232,37 @@ impl SettingsWorkspaceEntity {
                     HighlightEdit::DeleteSet(id.clone())
                 }
             }
-            AddSemanticRule => HighlightEdit::AddSemanticRule,
+            AddSemanticRule => {
+                if let Some(scheme) = terminal.active_custom_semantic_scheme() {
+                    self.highlight.expanded_semantic_rule = Some(scheme.rules.len());
+                    cx.notify();
+                }
+                HighlightEdit::AddSemanticRule
+            }
+            ToggleExpandSemanticRule(index) => {
+                self.highlight.expanded_semantic_rule =
+                    if self.highlight.expanded_semantic_rule == Some(index) {
+                        None
+                    } else {
+                        Some(index)
+                    };
+                cx.notify();
+                return HighlightOutcome::None;
+            }
             ToggleSemanticRule(index) => HighlightEdit::ToggleSemanticRule(index),
-            DeleteSemanticRule(index) => HighlightEdit::DeleteSemanticRule(index),
+            DeleteSemanticRule(index) => {
+                if let Some(expanded) = self.highlight.expanded_semantic_rule {
+                    self.highlight.expanded_semantic_rule = if expanded == index {
+                        None
+                    } else if expanded > index {
+                        Some(expanded - 1)
+                    } else {
+                        Some(expanded)
+                    };
+                    cx.notify();
+                }
+                HighlightEdit::DeleteSemanticRule(index)
+            }
             Priority(index, delta) => HighlightEdit::Priority(index, delta),
             Move(index, direction) => {
                 let to = if direction < 0 {

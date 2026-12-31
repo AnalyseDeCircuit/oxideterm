@@ -1464,7 +1464,7 @@ impl SqliteWorkbenchEntity {
             false,
             None,
             false,
-            self.env.i18n.t("sqlite.query.empty_result").into(),
+            self.env.i18n.t("sqlite.table.empty").into(),
         );
         q.result_grid.update(cx, |grid, cx| {
             grid.update_definition(

@@ -190,13 +190,15 @@ pub fn split_ratio_badge(tokens: &ThemeTokens, first_pct: f32, second_pct: f32) 
 }
 
 pub fn inactive_pane_dim_scrim(tokens: &ThemeTokens) -> gpui::Div {
-    // Paint a non-occluding scrim over unfocused split panes so clicking
-    // anywhere inside immediately transfers focus without blocking input.
-    div().absolute().inset_0().bg(rgba(if tokens.ui.is_light() {
-        0x0000000d
+    // Paint a non-occluding veil tinted to the surface background so unfocused
+    // text and colors genuinely fade in contrast without making dark panes
+    // look blacker or more vivid than the active pane.
+    let veil = if tokens.ui.is_light() {
+        rgba((tokens.ui.bg_panel << 8) | 0x52)
     } else {
-        0x00000022
-    }))
+        rgba((tokens.terminal.background << 8) | 0x66)
+    };
+    div().absolute().inset_0().bg(veil)
 }
 
 /// Privacy blur curtain rendered over inactive panes or the active viewport
