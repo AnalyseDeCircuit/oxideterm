@@ -69,7 +69,7 @@ class WithdrawalTests(unittest.TestCase):
             return 200, deepcopy(self.atom[tag])
         self.writes.append(("atomgit", tag))
         if method == "DELETE":
-            self.assertTrue(url.endswith("/updater-beta/attach_files/latest.json"))
+            self.assertEqual(url, f"{release.ATOM_API}/releases/updater-beta/attach_files/42")
             self.atom[release.BETA]["assets"].clear()
             del self.beta[release.ATOM]
             return 204, {}
@@ -148,6 +148,7 @@ class WithdrawalTests(unittest.TestCase):
         self.upload.side_effect = RuntimeError("upload failed")
         with self.assertRaisesRegex(RuntimeError, "still need recovery"):
             release.withdraw(BAD, GOOD, "startup failure", "token", False)
+        self.upload.assert_called_once()
         self.assertEqual(self.latest, {release.GITHUB: GOOD, release.ATOM: GOOD})
         self.assertTrue(self.gh[BAD]["prerelease"])
         self.assertEqual(self.atom[BAD]["release_status"], "pre")

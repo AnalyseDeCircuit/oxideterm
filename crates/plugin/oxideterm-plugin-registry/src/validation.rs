@@ -503,7 +503,7 @@ pub(crate) fn validate_native_plugin_contributions(
                 let trimmed = badge.trim();
                 if trimmed.is_empty()
                     || trimmed.chars().count() > 16
-                    || trimmed.chars().any(char::is_control)
+                    || badge.chars().any(char::is_control)
                 {
                     return Err(
                         "connections.badge must be 1 to 16 printable characters".to_string()

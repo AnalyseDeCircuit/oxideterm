@@ -139,7 +139,11 @@ fn connection_declarations_validate_provider_permissions_and_form_boundaries() {
     manifest.contributes = Some(
         serde_json::from_value(serde_json::json!({"connections":[{
             "id":"device", "title":"Device", "icon":"plug", "badge":"PG", "terminalEntry":"bin/terminal",
-            "form":{"controls":[{"kind":"password","id":"token"},{"kind":"textarea","id":"body"}]}
+            "form":{"controls":[
+                {"kind":"password","id":"token"},
+                {"kind":"textarea","id":"body"},
+                {"kind":"button","id":"run","label":"Run"}
+            ]}
         }]}))
         .unwrap(),
     );
@@ -191,7 +195,10 @@ fn connection_declarations_validate_provider_permissions_and_form_boundaries() {
         ),
         (
             "form",
-            serde_json::json!({"controls":[{"kind":"button","id":"run"}]}),
+            serde_json::json!({"controls":[{
+                "kind":"textWorkbench","id":"tools",
+                "options":[{"label":"Encode","value":{"command":"base64.encode"}}]
+            }]}),
             "fields and layout",
         ),
         (
