@@ -1,0 +1,15 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-user-regex"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[dependencies]
+regex.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+fancy-regex.workspace = true

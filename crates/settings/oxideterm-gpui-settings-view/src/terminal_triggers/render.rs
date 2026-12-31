@@ -1170,6 +1170,7 @@ impl TerminalTriggerPage<'_> {
                 &self.i18n,
                 &trigger.matcher,
                 trigger.previous.as_ref(),
+                false,
                 choices.unwrap_or_default(),
                 move |value, w, cx| {
                     let request = if choice {

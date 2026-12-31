@@ -9,7 +9,7 @@ mod model;
 mod previous;
 pub use previous::{
     DEFAULT_HISTORY_LINES, LoginPattern, MAX_HISTORY_LINES, OutputHistory, OutputPattern,
-    PreviousMatch, variable_names,
+    PreviousMatch, compile_login_previous_pattern, login_previous_variable_names, variable_names,
 };
 mod scanner;
 mod store;

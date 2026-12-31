@@ -460,7 +460,8 @@ impl ConnectionFormView {
 
         let step = editor.current();
         use oxideterm_terminal_triggers::{
-            TerminalTriggerMatch, TerminalTriggerMatchMode as Mode, compile_output_pattern,
+            TerminalTriggerMatch, TerminalTriggerMatchMode as Mode, compile_login_previous_pattern,
+            compile_output_pattern,
         };
         let show_errors = editor.variable_menu
             || self
@@ -688,7 +689,7 @@ impl ConnectionFormView {
                 editor_card =
                     editor_card.child(error_hint("settings_view.terminal.triggers.lookback"));
             }
-            if compile_output_pattern(&step.history.matcher).is_err() {
+            if compile_login_previous_pattern(&step.history.matcher).is_err() {
                 editor_card = editor_card.child(error_hint(
                     "settings_view.terminal.triggers.invalid_pattern",
                 ));
@@ -841,6 +842,7 @@ impl ConnectionFormView {
                         &self.i18n,
                         &current,
                         previous,
+                        true,
                         &[],
                         move |value, window, cx| {
                             let _ = view.update(cx, |this, cx| {

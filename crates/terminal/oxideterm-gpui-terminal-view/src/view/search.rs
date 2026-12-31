@@ -122,8 +122,11 @@ impl TerminalView {
         let compiled = (!text.is_empty())
             .then(|| TerminalSearchQuery::new(&text, s.options))
             .transpose();
-        s.invalid = compiled.is_err();
-        s.query = compiled.ok().flatten();
+        // This portable grid is borrowed on the UI thread. Only the desktop
+        // pane has a background search source; WASM rejects advanced syntax
+        // at compile time, and native users of this view must not run it here.
+        s.query = compiled.ok().flatten().filter(|query| !query.is_advanced());
+        s.invalid = !text.is_empty() && s.query.is_none();
         self.refresh_search(cx);
         cx.notify();
     }

@@ -63,6 +63,7 @@ members = [
   "crates/foundation/oxideterm-environment",
   "crates/foundation/oxideterm-i18n",
   "crates/foundation/oxideterm-notification-center",
+  "crates/foundation/oxideterm-user-regex",
   "crates/foundation/oxideterm-workspace",
 
   "crates/gpui/gpui",
@@ -287,6 +288,7 @@ oxideterm-tmux = { path = "crates/terminal/oxideterm-tmux" }
 oxideterm-topology = { path = "crates/connection/oxideterm-topology" }
 oxideterm-trzsz = { path = "crates/transfer/oxideterm-trzsz" }
 oxideterm-update = { path = "crates/app/oxideterm-update" }
+oxideterm-user-regex = { path = "crates/foundation/oxideterm-user-regex" }
 oxideterm-workspace = { path = "crates/foundation/oxideterm-workspace", default-features = false }
 oxideterm-wsl-graphics = { path = "crates/terminal/oxideterm-wsl-graphics" }
 oxideterm-x11-forwarding = { path = "crates/connection/oxideterm-x11-forwarding" }
@@ -339,6 +341,7 @@ embed-resource = "3.0.9"
 encoding_rs = "0.8"
 env_logger = "0.11"
 etagere = "0.2"
+fancy-regex = "0.16"
 foreign-types = "0.5"
 futures-util = "0.3"
 futures = "0.3"

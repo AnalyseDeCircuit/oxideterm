@@ -22,6 +22,7 @@ oxideterm-editor-core.workspace = true
 oxideterm-editor-syntax.workspace = true
 oxideterm-plugin-manifest.workspace = true
 oxideterm-theme.workspace = true
+oxideterm-user-regex.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 

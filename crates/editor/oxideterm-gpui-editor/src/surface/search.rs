@@ -6,6 +6,9 @@ use oxideterm_editor_core::{
     BufferOffset, EditTransaction, FindMatch, FindMatches, FindOptions, Selection, TextEdit,
     TextRange, TextSnapshot,
 };
+use oxideterm_user_regex::{
+    MatchBudget, RegexProfile, UserCaptures, UserRegex, UserRegexError, UserRegexOptions,
+};
 use std::{
     collections::VecDeque,
     sync::{
@@ -20,11 +23,10 @@ pub(super) struct FindPatternCache {
     query: String,
     case_sensitive: bool,
     whole_word: bool,
-    pattern: Result<regex::Regex, regex::Error>,
+    pattern: Result<UserRegex, UserRegexError>,
 }
 
-// Small buffers complete inline to keep navigation and inline inputs immediate.
-// Larger scans belong to one cancellable worker per editor, not the UI executor.
+// Only literals and linear patterns are safe to evaluate inline.
 const INLINE_SEARCH_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -62,7 +64,7 @@ enum FindAction {
     ReplaceAll(String),
 }
 
-fn regex_edits(
+fn linear_regex_edits(
     text: &str,
     pattern: &regex::Regex,
     replacement: &str,
@@ -85,6 +87,90 @@ fn regex_edits(
         ));
     }
     Some(EditTransaction::new(edits))
+}
+
+enum RegexReplacement {
+    Current(TextRange, String),
+    All(EditTransaction),
+}
+
+fn expand_advanced_replacement(
+    pattern: &UserRegex,
+    text: &str,
+    captures: &UserCaptures,
+    replacement: &str,
+) -> Result<String, UserRegexError> {
+    // Repeating a large capture can exhaust memory inside a single expansion,
+    // before the next budget check. Bound that allocation as well as staged text.
+    let limit = pattern.profile().max_haystack_bytes();
+    if replacement.len() > limit {
+        return Err(UserRegexError::ResourceLimit);
+    }
+    let references = replacement.matches('$').count();
+    if references > 1
+        && (0..captures.len())
+            .filter_map(|i| captures.get(i))
+            .any(|range| range.len() > limit / references)
+    {
+        return Err(UserRegexError::ResourceLimit);
+    }
+    let expanded = pattern.expand_editor_replacement(text, captures, replacement);
+    if expanded.len() > limit {
+        return Err(UserRegexError::ResourceLimit);
+    }
+    Ok(expanded)
+}
+
+fn regex_edits(
+    text: &str,
+    pattern: &UserRegex,
+    replacement: &str,
+    budget: &mut MatchBudget,
+) -> Result<EditTransaction, UserRegexError> {
+    let outcome = pattern.captures_all(text, true, budget)?;
+    // A capped result is not a complete replace-all transaction.
+    if outcome.truncated_by_hit_limit {
+        return Err(UserRegexError::ResourceLimit);
+    }
+    let mut edits = Vec::with_capacity(outcome.matches.len());
+    let mut remaining = pattern.profile().max_haystack_bytes();
+    for captures in outcome.matches {
+        budget.check()?;
+        let matched = captures
+            .full_match()
+            .expect("captures_all requires group zero");
+        let expanded = expand_advanced_replacement(pattern, text, &captures, replacement)?;
+        remaining = remaining
+            .checked_sub(expanded.len())
+            .ok_or(UserRegexError::ResourceLimit)?;
+        edits.push(TextEdit::new(
+            TextRange::new(BufferOffset(matched.start), BufferOffset(matched.end)),
+            expanded,
+        ));
+    }
+    Ok(EditTransaction::new(edits))
+}
+
+fn advanced_find(
+    snapshot: &TextSnapshot,
+    pattern: &UserRegex,
+    budget: &mut MatchBudget,
+) -> Result<FindMatches, UserRegexError> {
+    // Reject large piece tables before materializing a contiguous copy.
+    if snapshot.len() > pattern.profile().max_haystack_bytes() {
+        return Err(UserRegexError::InputTooLarge);
+    }
+    let outcome = snapshot.with_text(|text| pattern.find_all(text, true, budget))?;
+    if outcome.truncated_by_hit_limit {
+        return Err(UserRegexError::ResourceLimit);
+    }
+    let mut matches = FindMatches::default();
+    for hit in outcome.matches {
+        matches.push(FindMatch {
+            range: TextRange::new(BufferOffset(hit.start), BufferOffset(hit.end)),
+        });
+    }
+    Ok(matches)
 }
 
 fn search_snapshot(
@@ -214,7 +300,7 @@ impl TextEditorView {
         cx.notify();
     }
 
-    fn find_pattern(&self) -> Result<regex::Regex, regex::Error> {
+    fn find_pattern(&self) -> Result<UserRegex, UserRegexError> {
         let mut cache = self.find_pattern_cache.borrow_mut();
         if let Some(cached) = cache.as_ref()
             && cached.query == self.find_query
@@ -223,15 +309,16 @@ impl TextEditorView {
         {
             return cached.pattern.clone();
         }
-        let pattern = if self.settings.find_whole_word {
-            format!(r"\b(?:{})\b", self.find_query)
-        } else {
-            self.find_query.clone()
-        };
-        let pattern = regex::RegexBuilder::new(&pattern)
-            .case_insensitive(!self.settings.find_case_sensitive)
-            .multi_line(true)
-            .build();
+        let pattern = UserRegex::compile(
+            &self.find_query,
+            UserRegexOptions {
+                case_insensitive: !self.settings.find_case_sensitive,
+                multi_line: true,
+                whole_word: self.settings.find_whole_word,
+                allow_advanced: true,
+            },
+            RegexProfile::EditorSearch,
+        );
         *cache = Some(FindPatternCache {
             query: self.find_query.clone(),
             case_sensitive: self.settings.find_case_sensitive,
@@ -304,6 +391,10 @@ impl TextEditorView {
             let Ok(pattern) = self.find_pattern() else {
                 return;
             };
+            let Some(pattern) = pattern.as_linear() else {
+                self.start_regex_replacement(pattern, Some(hit.range), replacement, cx);
+                return;
+            };
             let expanded = self.buffer.with_temporary_text(|text| {
                 let captures = pattern.captures_at(text, hit.range.start.0)?;
                 let matched = captures.get(0)?;
@@ -341,40 +432,13 @@ impl TextEditorView {
             let Ok(pattern) = self.find_pattern() else {
                 return;
             };
-            if self.buffer.len() > INLINE_SEARCH_BYTES {
-                if self.find_work.replacing.is_some() {
-                    return;
-                }
-                let snapshot = self.buffer.shared_snapshot();
-                let version = self.buffer.version();
-                let token = self.find_work.generation.clone();
-                let generation = token.load(Ordering::Acquire);
-                let worker = cx.background_executor().spawn(async move {
-                    snapshot.with_text(|text| {
-                        regex_edits(text, &pattern, &replacement, || {
-                            token.load(Ordering::Acquire) != generation
-                        })
-                    })
-                });
-                self.find_work.replacing = Some(cx.spawn(async move |weak, cx| {
-                    let transaction = worker.await;
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.find_work.generation.load(Ordering::Acquire) != generation {
-                            return;
-                        }
-                        this.find_work.replacing = None;
-                        if this.buffer.version() == version
-                            && !this.read_only
-                            && let Some(transaction) = transaction
-                        {
-                            this.apply_replacements(transaction, cx);
-                        }
-                    });
-                }));
+            if pattern.is_advanced() || self.buffer.len() > INLINE_SEARCH_BYTES {
+                self.start_regex_replacement(pattern, None, replacement, cx);
                 return;
             }
             self.buffer.with_temporary_text(|text| {
-                regex_edits(text, &pattern, &replacement, || false).unwrap()
+                linear_regex_edits(text, pattern.as_linear().unwrap(), &replacement, || false)
+                    .unwrap()
             })
         } else {
             oxideterm_editor_core::literal_replacements(
@@ -383,6 +447,81 @@ impl TextEditorView {
             )
         };
         self.apply_replacements(transaction, cx);
+    }
+
+    fn start_regex_replacement(
+        &mut self,
+        pattern: UserRegex,
+        current: Option<TextRange>,
+        replacement: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find_work.replacing.is_some() {
+            return;
+        }
+        let snapshot = self.buffer.shared_snapshot();
+        let version = self.buffer.version();
+        let token = self.find_work.generation.clone();
+        let generation = token.load(Ordering::Acquire);
+        let worker = cx.background_executor().spawn(async move {
+            if let Some(linear) = pattern.as_linear() {
+                return snapshot.with_text(|text| {
+                    linear_regex_edits(text, linear, &replacement, || {
+                        token.load(Ordering::Acquire) != generation
+                    })
+                    .map(RegexReplacement::All)
+                    .ok_or(UserRegexError::Cancelled)
+                });
+            }
+            if snapshot.len() > pattern.profile().max_haystack_bytes() {
+                return Err(UserRegexError::InputTooLarge);
+            }
+            let mut budget =
+                MatchBudget::with_generation(RegexProfile::EditorSearch, token, generation);
+            snapshot.with_text(|text| {
+                let Some(range) = current else {
+                    return regex_edits(text, &pattern, &replacement, &mut budget)
+                        .map(RegexReplacement::All);
+                };
+                // Keep the prefix for lookbehind. captures_at may find a later
+                // occurrence, which must never replace the selected range.
+                let captures = pattern
+                    .captures_at(text, range.start.0, &mut budget)?
+                    .filter(|caps| caps.full_match() == Some(range.start.0..range.end.0))
+                    .ok_or(UserRegexError::Cancelled)?;
+                let expanded =
+                    expand_advanced_replacement(&pattern, text, &captures, &replacement)?;
+                Ok(RegexReplacement::Current(range, expanded))
+            })
+        });
+        self.find_work.replacing = Some(cx.spawn(async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.find_work.generation.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                this.find_work.replacing = None;
+                if this.buffer.version() != version || this.read_only {
+                    return;
+                }
+                match result {
+                    Ok(RegexReplacement::Current(range, text)) => {
+                        if this
+                            .active_find_match()
+                            .is_some_and(|hit| hit.range == range)
+                        {
+                            this.replace_range_with_caret(range, text, cx);
+                        }
+                    }
+                    Ok(RegexReplacement::All(edits)) => this.apply_replacements(edits, cx),
+                    Err(UserRegexError::Cancelled) => {}
+                    Err(_) => {
+                        this.find_regex_error = true;
+                        cx.notify();
+                    }
+                }
+            });
+        }));
     }
 
     fn apply_replacements(&mut self, transaction: EditTransaction, cx: &mut Context<Self>) {
@@ -512,22 +651,26 @@ impl TextEditorView {
             match self.find_pattern() {
                 Ok(pattern) => Some(pattern),
                 Err(_) => {
-                    self.find_regex_error = true;
-                    self.publish_find(FindMatches::default(), cx);
+                    self.publish_find_error(cx);
                     return;
                 }
             }
         } else {
             None
         };
+        let advanced = pattern.as_ref().is_some_and(UserRegex::is_advanced);
+        if advanced && self.find_work.task.is_some() {
+            // The obsolete worker will start the latest generation on completion.
+            return;
+        }
         let snapshot = self.buffer.shared_snapshot();
         let options = self.find_options();
-        if snapshot.len() <= INLINE_SEARCH_BYTES {
+        if !advanced && snapshot.len() <= INLINE_SEARCH_BYTES {
             let matches = search_snapshot(
                 &snapshot,
                 &self.find_query,
                 options,
-                pattern.as_ref(),
+                pattern.as_ref().and_then(UserRegex::as_linear),
                 || false,
             )
             .unwrap();
@@ -539,9 +682,19 @@ impl TextEditorView {
         let generation = token.load(Ordering::Acquire);
         let version = self.buffer.version();
         let background = cx.background_executor().spawn(async move {
-            search_snapshot(&snapshot, &query, options, pattern.as_ref(), || {
-                token.load(Ordering::Acquire) != generation
-            })
+            if let Some(pattern) = pattern.as_ref().filter(|p| p.is_advanced()) {
+                let mut budget =
+                    MatchBudget::with_generation(RegexProfile::EditorSearch, token, generation);
+                return advanced_find(&snapshot, pattern, &mut budget);
+            }
+            search_snapshot(
+                &snapshot,
+                &query,
+                options,
+                pattern.as_ref().and_then(UserRegex::as_linear),
+                || token.load(Ordering::Acquire) != generation,
+            )
+            .ok_or(UserRegexError::Cancelled)
         });
         self.find_work.task = Some(cx.spawn(async move |weak, cx| {
             let result = background.await;
@@ -554,11 +707,23 @@ impl TextEditorView {
                     || this.buffer.version() != version
                 {
                     this.start_find(cx);
-                } else if let Some(matches) = result {
-                    this.publish_find(matches, cx);
+                } else {
+                    match result {
+                        Ok(matches) => this.publish_find(matches, cx),
+                        Err(UserRegexError::Cancelled) => {}
+                        Err(_) => this.publish_find_error(cx),
+                    }
                 }
             });
         }));
+    }
+
+    fn publish_find_error(&mut self, cx: &mut Context<Self>) {
+        self.find_regex_error = true;
+        // A queued replace-all must not retry a failed search.
+        self.find_work.actions.clear();
+        self.find_work.painted.get_mut().clear();
+        self.publish_find(FindMatches::default(), cx);
     }
 
     fn restore_find_anchor(&mut self) {
@@ -772,6 +937,79 @@ impl TextEditorView {
 mod tests {
     use super::*;
     use gpui::AppContext;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn advanced_replacements_keep_lookbehind_and_expand_backreferences(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let source = "red red id=red red id=red blue id=tan tan";
+        let editor =
+            cx.new(|cx| TextEditorView::new(source, &oxideterm_theme::default_tokens(), cx));
+        editor.update(cx, |editor, cx| {
+            editor.set_find_regex(true, cx);
+            editor.set_find_query(r"(?<=id=)(?P<name>[a-z]+) (?P=name)", cx);
+            assert!(editor.find_work.pending);
+        });
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.active_find_position(), Some((1, 2)));
+            assert_eq!(
+                editor.cursor.selection().range(),
+                TextRange::new(BufferOffset(11), BufferOffset(18))
+            );
+            editor.replace_current_find_match("$1/${name}", cx);
+            assert_eq!(editor.buffer.text(), source);
+        });
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            let after_current = "red red id=red/red id=red blue id=tan tan";
+            assert_eq!(editor.buffer.text(), after_current);
+            editor.replace_all_find_matches("$1/${name}", cx);
+            assert_eq!(editor.buffer.text(), after_current);
+        });
+        cx.run_until_parked();
+        editor.read_with(cx, |editor, _| {
+            assert_eq!(
+                editor.buffer.text(),
+                "red red id=red/red id=red blue id=tan/tan"
+            );
+            assert!(editor.find_matches.is_empty());
+            assert!(!editor.find_regex_error);
+        });
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[gpui::test]
+    fn backtrack_limit_aborts_replace_all_after_an_earlier_match(cx: &mut gpui::TestAppContext) {
+        let source = format!("abc\n{}\nabc", "ab".repeat(28));
+        let editor = cx
+            .new(|cx| TextEditorView::new(source.clone(), &oxideterm_theme::default_tokens(), cx));
+        editor.update(cx, |editor, cx| {
+            editor.set_find_regex(true, cx);
+            editor.set_find_query(r"(?i)(a|b|ab)*(?>c)", cx);
+        });
+        cx.run_until_parked();
+        let pattern = editor.read_with(cx, |editor, _| {
+            assert!(editor.find_regex_error);
+            assert!(editor.find_matches.is_empty());
+            editor.find_pattern().unwrap()
+        });
+        let mut budget = MatchBudget::for_profile(RegexProfile::EditorSearch);
+        assert_eq!(pattern.find_at(&source, 0, &mut budget), Ok(Some(0..3)));
+        assert_eq!(
+            regex_edits(&source, &pattern, "changed", &mut budget),
+            Err(UserRegexError::BacktrackLimit)
+        );
+        editor.update(cx, |editor, cx| {
+            editor.replace_all_find_matches("changed", cx);
+        });
+        cx.run_until_parked();
+        editor.read_with(cx, |editor, _| {
+            assert_eq!(editor.buffer.text(), source);
+            assert!(editor.find_regex_error);
+        });
+    }
 
     #[gpui::test]
     fn add_next_literal_match_reveals_folded_text_from_the_body_selection(

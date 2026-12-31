@@ -3,7 +3,7 @@
 
 use thiserror::Error;
 
-/// A configuration, persistence, or template-expansion failure.
+/// A configuration, matching, persistence, or template-expansion failure.
 #[derive(Debug, Error)]
 pub enum TerminalTriggerError {
     #[error("terminal trigger field {field} cannot be empty")]
@@ -18,6 +18,8 @@ pub enum TerminalTriggerError {
     UnsupportedSchema(u32),
     #[error("terminal trigger regular expression is invalid")]
     InvalidRegex,
+    #[error("previous output regular expression exceeded its resource limit")]
+    RegexResourceLimit,
     #[error("terminal trigger patterns cannot match empty text")]
     EmptyRegexMatch,
     #[error("terminal trigger template is invalid")]

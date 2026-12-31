@@ -975,7 +975,8 @@ enum SearchReveal {
 #[derive(Clone)]
 struct TerminalSearchCache {
     query: String,
-    content_revision: u64,
+    // Explicit advanced searches remain navigable as output arrives.
+    content_revision: Option<u64>,
     matches: Arc<[oxideterm_terminal::TerminalSearchMatch]>,
 }
 
@@ -1013,7 +1014,10 @@ impl SmoothScrollAnimation {
 
 impl TerminalSearchCache {
     fn is_current(&self, query: &str, content_revision: u64) -> bool {
-        self.query == query && self.content_revision == content_revision
+        self.query == query
+            && self
+                .content_revision
+                .is_none_or(|rev| rev == content_revision)
     }
 }
 
@@ -4251,6 +4255,13 @@ impl TerminalPane {
         self.selection_highlight_cache = None;
         self.memory_stats_dirty = true;
         self.terminal_content_revision = self.terminal_content_revision.wrapping_add(1).max(1);
+        if self
+            .search_pattern
+            .as_ref()
+            .is_some_and(|p| p.is_advanced())
+        {
+            return;
+        }
         self.search_cache = None;
         self.schedule_search_refresh(cx);
     }
@@ -4281,6 +4292,7 @@ impl TerminalPane {
         let Some(pattern) = self.search_pattern.clone() else {
             return;
         };
+        let advanced = pattern.is_advanced();
         let query = query.clone();
         let generation = self.search_generation.load(Ordering::Acquire);
         let cancellation = self.search_generation.clone();
@@ -4300,7 +4312,16 @@ impl TerminalPane {
                 let started = Instant::now();
                 let is_cancelled = || cancellation.load(Ordering::Acquire) != generation;
                 let source = terminal.lock().search_source()?;
-                let matches = source.search_compiled(&pattern, &is_cancelled);
+                let (matches, limited) = if advanced {
+                    let result = source.search(&pattern, &is_cancelled);
+                    if is_cancelled() {
+                        return None;
+                    }
+                    let limited = result.limit_error.is_some();
+                    (source.resolve_search_result(result), limited)
+                } else {
+                    (source.search_compiled(&pattern, &is_cancelled), false)
+                };
                 if is_cancelled() {
                     return None;
                 }
@@ -4308,7 +4329,7 @@ impl TerminalPane {
                 let resolved = source
                     .same_grid(&current)
                     .then(|| Arc::<[TerminalSearchMatch]>::from(matches));
-                Some((resolved, started.elapsed()))
+                Some((resolved, limited, started.elapsed()))
             });
             let result = search_task.await;
             let _ = weak.update(cx, |this, cx| {
@@ -4318,17 +4339,23 @@ impl TerminalPane {
                     return;
                 }
                 this.search_task = None;
-                let Some((matches, elapsed)) = result else {
+                let Some((matches, limited, elapsed)) = result else {
                     return;
                 };
+                this.search_invalid_regex = limited;
                 let Some(matches) = matches else {
-                    this.schedule_search_refresh(cx);
+                    if !advanced {
+                        this.schedule_search_refresh(cx);
+                    } else {
+                        cx.emit(TerminalPaneEvent::SearchStatusChanged);
+                        cx.notify();
+                    }
                     return;
                 };
                 let dirty = this.terminal_content_revision != content_revision;
                 this.search_cache = Some(TerminalSearchCache {
                     query,
-                    content_revision: this.terminal_content_revision,
+                    content_revision: (!advanced).then_some(this.terminal_content_revision),
                     matches: matches.clone(),
                 });
                 this.render_stats.search_micros =
@@ -4351,7 +4378,7 @@ impl TerminalPane {
                 }
                 cx.emit(TerminalPaneEvent::SearchStatusChanged);
                 cx.notify();
-                if dirty {
+                if dirty && !advanced {
                     this.schedule_search_refresh(cx);
                 }
             });

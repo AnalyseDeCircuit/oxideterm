@@ -10,6 +10,9 @@ use oxideterm_terminal_engine::{
         cell::{Cell, Flags},
     },
 };
+use oxideterm_user_regex::{
+    MatchBudget, RegexProfile, UserRegex, UserRegexError, UserRegexOptions,
+};
 
 const CHUNK_ROWS: i32 = 32;
 
@@ -42,29 +45,62 @@ impl TerminalSearchOptions {
     }
 }
 
+#[derive(Clone)]
+enum SearchPattern {
+    Literal,
+    Linear(regex::Regex),
+    Advanced(UserRegex),
+}
+
 /// A compiled query is shared by refreshes until its text or options change.
 #[derive(Clone)]
 pub struct TerminalSearchQuery {
     query: String,
-    pattern: Option<regex::Regex>,
+    pattern: SearchPattern,
     across_lines: bool,
     context_required: bool,
 }
 
 impl TerminalSearchQuery {
-    pub fn new(query: &str, options: TerminalSearchOptions) -> Result<Self, regex::Error> {
-        let across_lines = options.regex || query.contains('\n');
-        let pattern = if options.regex || !options.case_sensitive || across_lines {
-            Some(options.compile(query)?)
+    pub fn new(query: &str, options: TerminalSearchOptions) -> Result<Self, UserRegexError> {
+        let pattern = if options.regex {
+            let compiled = UserRegex::compile(
+                query,
+                UserRegexOptions {
+                    case_insensitive: !options.case_sensitive,
+                    multi_line: true,
+                    whole_word: false,
+                    allow_advanced: true,
+                },
+                RegexProfile::TerminalSearch,
+            )?;
+            match compiled.as_linear() {
+                Some(re) => SearchPattern::Linear(re.clone()),
+                None => SearchPattern::Advanced(compiled),
+            }
+        } else if !options.case_sensitive || query.contains('\n') {
+            SearchPattern::Linear(
+                options
+                    .compile(query)
+                    .map_err(|e| UserRegexError::InvalidPattern(e.to_string()))?,
+            )
         } else {
-            None
+            SearchPattern::Literal
         };
+        // Backtracking never sees multiple logical lines. The resolver's
+        // neighboring-row and buffer-edge checks require a contiguous scan.
+        let across_lines = !matches!(pattern, SearchPattern::Advanced(_))
+            && (options.regex || query.contains('\n'));
         Ok(Self {
             query: query.into(),
             pattern,
             across_lines,
-            context_required: options.regex,
+            context_required: options.regex && across_lines,
         })
+    }
+
+    pub fn is_advanced(&self) -> bool {
+        matches!(self.pattern, SearchPattern::Advanced(_))
     }
 }
 
@@ -151,14 +187,14 @@ impl SearchRow {
     fn from_grid(
         row: &oxideterm_terminal_engine::grid::Row<Cell>,
         cols: usize,
-        across_lines: bool,
+        trim_padding: bool,
         text: &mut String,
     ) -> Self {
         let start = text.len();
         let wrapped = row
             .last()
             .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE));
-        let cols = if across_lines && !wrapped {
+        let cols = if trim_padding && !wrapped {
             row.occupied_len().min(cols)
         } else {
             cols
@@ -264,8 +300,9 @@ pub struct TerminalSearchResult {
     rows: Vec<MatchedRow>,
     matches: Vec<TerminalSearchMatch>,
     cols: usize,
-    across_lines: bool,
+    trim_padding: bool,
     context_required: bool,
+    pub limit_error: Option<UserRegexError>,
 }
 
 impl TerminalSearchResult {
@@ -274,6 +311,7 @@ impl TerminalSearchResult {
         text: &mut String,
         rows: &mut Vec<SearchRow>,
         query: &TerminalSearchQuery,
+        budget: &mut MatchBudget,
         is_cancelled: &(dyn Fn() -> bool + Send + Sync),
     ) {
         let base = self.rows.len();
@@ -311,19 +349,42 @@ impl TerminalSearchResult {
                 });
             }
         };
-        if let Some(pattern) = &query.pattern {
-            for hit in pattern.find_iter(text) {
-                if is_cancelled() {
-                    break;
+        match &query.pattern {
+            SearchPattern::Advanced(pattern) => {
+                let outcome = match pattern.find_all(text, true, budget) {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        self.limit_error = Some(error);
+                        return;
+                    }
+                };
+                // find_all caps one line, but the hit allowance belongs to the scan.
+                let remaining = pattern.profile().max_hits() - previous_matches;
+                if outcome.truncated_by_hit_limit || outcome.matches.len() > remaining {
+                    self.limit_error = Some(UserRegexError::ResourceLimit);
                 }
-                add_match(hit.start(), hit.end());
+                for hit in outcome.matches.into_iter().take(remaining) {
+                    if is_cancelled() {
+                        break;
+                    }
+                    add_match(hit.start, hit.end);
+                }
             }
-        } else {
-            for (start, matched) in text.match_indices(&query.query) {
-                if is_cancelled() {
-                    break;
+            SearchPattern::Linear(pattern) => {
+                for hit in pattern.find_iter(text) {
+                    if is_cancelled() {
+                        break;
+                    }
+                    add_match(hit.start(), hit.end());
                 }
-                add_match(start, start + matched.len());
+            }
+            SearchPattern::Literal => {
+                for (start, matched) in text.match_indices(&query.query) {
+                    if is_cancelled() {
+                        break;
+                    }
+                    add_match(start, start + matched.len());
+                }
             }
         }
         if self.matches.len() != previous_matches {
@@ -346,6 +407,7 @@ impl TerminalSearchResult {
 /// holding the grid while matching text or waiting for another frame.
 pub struct ScrollbackScan {
     result: TerminalSearchResult,
+    budget: MatchBudget,
     query: TerminalSearchQuery,
     next: i32,
     bottom: i32,
@@ -362,9 +424,11 @@ impl ScrollbackScan {
                 rows: Vec::new(),
                 matches: Vec::new(),
                 cols,
-                across_lines: query.across_lines,
+                trim_padding: query.across_lines || query.is_advanced(),
                 context_required: query.context_required,
+                limit_error: None,
             },
+            budget: MatchBudget::for_profile(RegexProfile::TerminalSearch),
             query: query.clone(),
             next: -(term.history_size() as i32),
             bottom,
@@ -381,7 +445,11 @@ impl ScrollbackScan {
         is_cancelled: &(dyn Fn() -> bool + Send + Sync),
     ) -> bool {
         let start = self.next;
-        if start >= self.bottom || self.query.query.is_empty() || is_cancelled() {
+        if start >= self.bottom
+            || self.query.query.is_empty()
+            || self.result.limit_error.is_some()
+            || is_cancelled()
+        {
             return true;
         }
         let end = start.saturating_add(CHUNK_ROWS).min(self.bottom);
@@ -395,7 +463,7 @@ impl ScrollbackScan {
                     let mut row = SearchRow::from_grid(
                         &term.grid()[Line(line)],
                         self.result.cols,
-                        self.query.across_lines,
+                        self.result.trim_padding,
                         &mut self.chunk_text,
                     );
                     row.line = line;
@@ -407,6 +475,16 @@ impl ScrollbackScan {
         let pending_rows = &mut self.pending;
         for mut row in rows {
             let row_text = row.text(&self.chunk_text);
+            // A single wrapped line can span arbitrarily many grid chunks.
+            if self.query.is_advanced() {
+                if is_cancelled() {
+                    return true;
+                }
+                if text.len() + row_text.len() > RegexProfile::TerminalSearch.max_haystack_bytes() {
+                    self.result.limit_error = Some(UserRegexError::InputTooLarge);
+                    return true;
+                }
+            }
             row.start = text.len();
             text.push_str(row_text);
             let wrapped = row.wrapped;
@@ -415,10 +493,18 @@ impl ScrollbackScan {
                 if self.query.across_lines {
                     text.push('\n');
                 } else {
-                    self.result
-                        .scan_text(text, pending_rows, &self.query, is_cancelled);
+                    self.result.scan_text(
+                        text,
+                        pending_rows,
+                        &self.query,
+                        &mut self.budget,
+                        is_cancelled,
+                    );
                     pending_rows.clear();
                     text.clear();
+                    if self.result.limit_error.is_some() {
+                        return true;
+                    }
                 }
             }
         }
@@ -431,12 +517,17 @@ impl ScrollbackScan {
         mut self,
         is_cancelled: &(dyn Fn() -> bool + Send + Sync),
     ) -> TerminalSearchResult {
-        if !is_cancelled() && !self.pending.is_empty() {
+        if self.result.limit_error.is_none() && !is_cancelled() && !self.pending.is_empty() {
             if self.text.ends_with('\n') {
                 self.text.pop();
             }
-            self.result
-                .scan_text(&mut self.text, &mut self.pending, &self.query, is_cancelled);
+            self.result.scan_text(
+                &mut self.text,
+                &mut self.pending,
+                &self.query,
+                &mut self.budget,
+                is_cancelled,
+            );
         }
         self.result
     }
@@ -566,7 +657,7 @@ impl TerminalSearchResult {
                 let current = SearchRow::from_grid(
                     &term.grid()[Line(line)],
                     result.cols,
-                    result.across_lines,
+                    result.trim_padding,
                     &mut current_text,
                 );
                 if current.text(&current_text) == live.text.as_ref()
@@ -622,6 +713,65 @@ impl TerminalSearchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_family = "wasm"))]
+    use oxideterm_terminal_engine::{TerminalParser, event::VoidListener, screen::Config};
+
+    #[cfg(not(target_family = "wasm"))]
+    fn scan_logs(pattern: &str, logs: &str) -> (TerminalSearchResult, Term<VoidListener>) {
+        let size = crate::TerminalSize {
+            cols: 80,
+            rows: 40,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        TerminalParser::new().advance(&mut term, logs.as_bytes());
+        let query = TerminalSearchQuery::new(
+            pattern,
+            TerminalSearchOptions {
+                regex: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(query.is_advanced());
+        assert!(!query.across_lines);
+        let mut scan = ScrollbackScan::new(&term, size.cols, &query);
+        while !scan.advance(|| &term, &|| false) {}
+        (scan.finish(&|| false), term)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn unordered_log_conditions_match_only_complete_logical_lines() {
+        let (result, term) = scan_logs(
+            r"^(?=.*\bERROR\b)(?=.*\buser=alice\b)(?=.*\benv=prod\b).*$",
+            "INFO user=alice env=prod\r\n\
+             ERROR user=alice env=prod\r\n\
+             ERROR user=bob env=prod\r\n\
+             env=prod ERROR user=alice\r\n\
+             user=alice env=prod ERROR\r\n\
+             ERROR user=alice env=test",
+        );
+        assert_eq!(result.limit_error, None);
+        let hits = result.resolve(|| &term);
+        assert_eq!(
+            hits.iter()
+                .map(|hit| (hit.line, hit.start_col, hit.end_col))
+                .collect::<Vec<_>>(),
+            [(1, 0, 25), (3, 0, 25), (4, 0, 25)]
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn backtrack_limit_stops_before_the_next_log_line() {
+        let logs = format!("abc\r\n{}\r\nabc", "ab".repeat(28));
+        let (result, term) = scan_logs(r"(?i)(a|b|ab)*(?>c)", &logs);
+        assert_eq!(result.limit_error, Some(UserRegexError::BacktrackLimit));
+        let hits = result.resolve(|| &term);
+        assert_eq!(hits.iter().map(|hit| hit.line).collect::<Vec<_>>(), [0]);
+    }
 
     #[test]
     #[cfg(target_pointer_width = "64")]
@@ -653,13 +803,20 @@ mod tests {
             rows: Vec::new(),
             matches: Vec::new(),
             cols: 80,
-            across_lines: false,
+            trim_padding: false,
             context_required: false,
+            limit_error: None,
         };
         text.clear();
         let mut row = SearchRow::from_grid(&grid[Line(-1)], 80, false, &mut text);
         row.line = -1;
-        result.scan_text(&mut text, &mut vec![row], &query, &|| false);
+        result.scan_text(
+            &mut text,
+            &mut vec![row],
+            &query,
+            &mut MatchBudget::for_profile(RegexProfile::TerminalSearch),
+            &|| false,
+        );
         assert_eq!(result.matches[0].ranges[0].start_col, 0);
         assert_eq!(result.matches[0].ranges[0].end_col, 1);
         assert!(!result.matches[0].ranges.spilled());

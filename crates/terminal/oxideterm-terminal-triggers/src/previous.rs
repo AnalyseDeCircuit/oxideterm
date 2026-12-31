@@ -1,14 +1,18 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use oxideterm_user_regex::{
+    MatchBudget, RegexProfile, UserRegex, UserRegexError, UserRegexOptions,
+};
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     TerminalTriggerError as Error, TerminalTriggerMatch, TerminalTriggerMatchMode,
-    compiler::compile_pattern,
+    compiler::{MAX_PATTERN_BYTES, compile_pattern},
     scanner::whole_word_matches,
     template::{
         MAX_EXPANDED_ACTION_BYTES, template_variables, valid_capture_reference, valid_variable_name,
@@ -94,45 +98,137 @@ impl OutputHistory {
     }
 }
 
-/// Menu candidates use the regex engine's group indices, including unnamed groups.
-pub fn variable_names(rule: &TerminalTriggerMatch) -> Result<Vec<String>, Error> {
-    let matcher = crate::compile_output_pattern(rule)?;
-    let mut names = vec!["match".to_owned()];
-    for (i, name) in matcher.capture_names().enumerate().skip(1) {
-        names.push(match name {
-            Some(name) if name != "match" && valid_variable_name(name) => name.to_owned(),
-            _ => i.to_string(),
+fn login_regex_error(error: UserRegexError) -> Error {
+    // Never forward engine diagnostics containing user patterns or terminal text.
+    match error {
+        UserRegexError::InvalidPattern(_)
+        | UserRegexError::UnsupportedFeature(_)
+        | UserRegexError::PatternTooLarge
+        | UserRegexError::TooManyCaptures => Error::InvalidRegex,
+        UserRegexError::BacktrackLimit
+        | UserRegexError::InputTooLarge
+        | UserRegexError::ResourceLimit
+        | UserRegexError::Cancelled
+        | UserRegexError::Runtime(_) => Error::RegexResourceLimit,
+    }
+}
+
+fn login_previous_regex(rule: &TerminalTriggerMatch) -> Result<UserRegex, Error> {
+    const FIELD: &str = "trigger.match.pattern";
+    if rule.pattern.trim().is_empty() {
+        return Err(Error::EmptyField { field: FIELD });
+    }
+    if rule.pattern.len() > MAX_PATTERN_BYTES {
+        return Err(Error::FieldTooLong {
+            field: FIELD,
+            limit: MAX_PATTERN_BYTES,
         });
     }
-    Ok(names)
+    let pattern = match rule.mode {
+        TerminalTriggerMatchMode::Literal => {
+            if rule.pattern.contains(['\r', '\n']) {
+                return Err(Error::InvalidHistory);
+            }
+            Cow::Owned(regex::escape(&rule.pattern))
+        }
+        TerminalTriggerMatchMode::Regex => Cow::Borrowed(rule.pattern.as_str()),
+    };
+    let regex = UserRegex::compile(
+        &pattern,
+        UserRegexOptions {
+            case_insensitive: !rule.case_sensitive,
+            multi_line: true,
+            // Apply the terminal's word boundaries to group zero after matching.
+            whole_word: false,
+            allow_advanced: true,
+        },
+        RegexProfile::LoginPrevious,
+    )
+    .map_err(login_regex_error)?;
+    let mut budget = MatchBudget::for_profile(RegexProfile::LoginPrevious);
+    if regex.is_match("", &mut budget).map_err(login_regex_error)? {
+        return Err(Error::EmptyRegexMatch);
+    }
+    Ok(regex)
+}
+
+/// Only completed SSH login history may use advanced syntax, never the live prompt.
+pub fn compile_login_previous_pattern(rule: &TerminalTriggerMatch) -> Result<(), Error> {
+    login_previous_regex(rule).map(|_| ())
+}
+
+/// Menu candidates use the regex engine's group indices, including unnamed groups.
+fn variable_name(group: (usize, Option<String>)) -> String {
+    match group {
+        (0, _) => "match".to_owned(),
+        (_, Some(name)) if name != "match" && valid_variable_name(&name) => name,
+        (i, _) => i.to_string(),
+    }
+}
+
+pub fn variable_names(rule: &TerminalTriggerMatch) -> Result<Vec<String>, Error> {
+    let matcher = crate::compile_output_pattern(rule)?;
+    Ok(matcher
+        .capture_names()
+        .enumerate()
+        .map(|(i, name)| variable_name((i, name.map(str::to_owned))))
+        .collect())
+}
+
+pub fn login_previous_variable_names(rule: &TerminalTriggerMatch) -> Result<Vec<String>, Error> {
+    Ok(login_previous_regex(rule)?
+        .capture_names()
+        .into_iter()
+        .map(variable_name)
+        .collect())
 }
 
 fn capture_index(regex: &Regex, key: &str) -> Option<usize> {
+    resolve_capture(key, regex.captures_len(), || {
+        regex.capture_names().position(|name| name == Some(key))
+    })
+}
+
+fn resolve_capture(
+    key: &str,
+    count: usize,
+    named: impl FnOnce() -> Option<usize>,
+) -> Option<usize> {
     if key == "match" {
         return Some(0);
     }
     if let Ok(i) = key.parse::<usize>() {
-        return (i > 0 && i < regex.captures_len()).then_some(i);
+        return (i > 0 && i < count).then_some(i);
     }
-    regex.capture_names().position(|name| name == Some(key))
+    named()
 }
 
 pub(crate) type PreviousValues = Vec<(String, Zeroizing<String>)>;
 
+enum PreviousRegex {
+    Trigger(Regex),
+    Login(UserRegex),
+}
+
 struct CompiledPrevious {
-    regex: Regex,
+    regex: PreviousRegex,
     lines: u8,
     whole_word: bool,
     references: Vec<(String, usize)>,
 }
 
 impl CompiledPrevious {
-    fn compile(p: &PreviousMatch) -> Result<Self, Error> {
+    fn compile(p: &PreviousMatch, allow_advanced: bool) -> Result<Self, Error> {
         if !(1..=MAX_HISTORY_LINES).contains(&p.lines) {
             return Err(Error::InvalidHistory);
         }
+        let regex = if allow_advanced {
+            PreviousRegex::Login(login_previous_regex(&p.matcher)?)
+        } else {
+            PreviousRegex::Trigger(compile_pattern(&p.matcher, true)?.0)
+        };
         Ok(Self {
-            regex: compile_pattern(&p.matcher, true)?.0,
+            regex,
             lines: p.lines,
             whole_word: p.matcher.whole_word,
             references: Vec::new(),
@@ -143,7 +239,12 @@ impl CompiledPrevious {
         if let Some(index) = self.references.iter().position(|(k, _)| k == name) {
             return Some(index);
         }
-        let capture = capture_index(&self.regex, key)?;
+        let capture = match &self.regex {
+            PreviousRegex::Trigger(regex) => capture_index(regex, key),
+            PreviousRegex::Login(regex) => {
+                resolve_capture(key, regex.captures_len(), || regex.capture_index(key))
+            }
+        }?;
         self.references.push((name.to_owned(), capture));
         Some(self.references.len() - 1)
     }
@@ -152,22 +253,56 @@ impl CompiledPrevious {
         let Some(text) = history.window(self.lines) else {
             return Ok(None);
         };
-        if self.references.is_empty() && !self.whole_word {
-            return Ok(self.regex.is_match(text).then(Vec::new));
+        match &self.regex {
+            PreviousRegex::Trigger(regex) => {
+                if self.references.is_empty() && !self.whole_word {
+                    return Ok(regex.is_match(text).then(Vec::new));
+                }
+                let Some(captures) = regex.captures_iter(text).find(|c| {
+                    let m = c.get(0).unwrap();
+                    whole_word_matches(text, m.start(), m.end(), true, self.whole_word)
+                }) else {
+                    return Ok(None);
+                };
+                self.values(|index| captures.get(index).map(|m| m.as_str()))
+            }
+            PreviousRegex::Login(regex) => {
+                // LoginPrevious allows one hit, but the first raw hit may fail a
+                // word boundary or lack a required capture. Budget the entire scan.
+                let mut budget = MatchBudget::for_profile(RegexProfile::LoginPrevious);
+                let mut start = 0;
+                while let Some(caps) = regex
+                    .captures_at(text, start, &mut budget)
+                    .map_err(login_regex_error)?
+                {
+                    let range = caps.full_match().ok_or(Error::RegexResourceLimit)?;
+                    start = range.end;
+                    if range.is_empty() {
+                        let Some(ch) = text[start..].chars().next() else {
+                            break;
+                        };
+                        start += ch.len_utf8();
+                        continue;
+                    }
+                    // Lookaround groups can lie outside group zero on either side.
+                    if whole_word_matches(text, range.start, range.end, true, self.whole_word)
+                        && let Some(values) = self.values(|index| caps.get_str(text, index))?
+                    {
+                        return Ok(Some(values));
+                    }
+                }
+                Ok(None)
+            }
         }
-        let Some(captures) = self.regex.captures_iter(text).find(|c| {
-            let m = c.get(0).unwrap();
-            whole_word_matches(text, m.start(), m.end(), true, self.whole_word)
-        }) else {
-            return Ok(None);
-        };
+    }
+
+    fn values<'a>(
+        &self,
+        capture: impl Fn(usize) -> Option<&'a str>,
+    ) -> Result<Option<PreviousValues>, Error> {
         let mut values = Vec::with_capacity(self.references.len());
         for (name, index) in &self.references {
-            let Some(value) = captures
-                .get(*index)
-                .map(|m| m.as_str())
-                .filter(|s| !s.is_empty())
-            else {
+            let Some(value) = capture(*index).filter(|s| !s.is_empty()) else {
                 return Ok(None);
             };
             if value.len() > MAX_EXPANDED_ACTION_BYTES {
@@ -198,7 +333,9 @@ impl OutputPattern {
         templates: impl IntoIterator<Item = &'a str>,
         strict: bool,
     ) -> Result<Self, Error> {
-        let mut previous = previous.map(CompiledPrevious::compile).transpose()?;
+        let mut previous = previous
+            .map(|p| CompiledPrevious::compile(p, false))
+            .transpose()?;
         let mut fields = Vec::new();
         let mut numeric = Vec::new();
         for template in templates {
@@ -296,7 +433,9 @@ impl LoginPattern {
         previous: Option<&PreviousMatch>,
         text: Option<&str>,
     ) -> Result<Self, Error> {
-        let mut previous = previous.map(CompiledPrevious::compile).transpose()?;
+        let mut previous = previous
+            .map(|p| CompiledPrevious::compile(p, true))
+            .transpose()?;
         let mut variables = Vec::new();
         if let Some(text) = text {
             for (range, name) in Self::references(text) {
@@ -371,5 +510,128 @@ impl LoginPattern {
             return Err(Error::ExpandedActionTooLarge);
         }
         Ok(Some(reply))
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    const JUMPSERVER: &str =
+        r"(?m)^\t*(?P<id>\d+)\t*\|(?=[^|\r\n]*work)(?![^|\r\n]*vnc)[^|\r\n]*\|";
+
+    fn previous(pattern: &str) -> PreviousMatch {
+        let mut previous = PreviousMatch::default();
+        previous.matcher.mode = TerminalTriggerMatchMode::Regex;
+        previous.matcher.pattern = pattern.into();
+        previous
+    }
+
+    #[test]
+    fn jumpserver_reply_selects_the_non_vnc_account_in_either_order() {
+        let prompt = Regex::new("ID>").unwrap();
+        let captures = prompt.captures("ID>").unwrap();
+        let template = Some("${prev.id}");
+        let login = LoginPattern::new(&prompt, Some(&previous(JUMPSERVER)), template).unwrap();
+        for (first, second, expected) in [
+            ("vnc_work", "work-app01", "2"),
+            ("work-db02", "work-vnc", "1"),
+        ] {
+            let mut history = OutputHistory::new(login.lines());
+            history.push("ID\t| 名称          | 用户名");
+            history.push("----+---------------+--------");
+            history.push(&format!("1\t| {first} | work"));
+            history.push(&format!("2\t| {second} | work"));
+            history.push("3\t| admin | admin");
+            let reply = login.reply(&history, &captures, template).unwrap().unwrap();
+            assert_eq!(reply.as_str(), expected);
+        }
+    }
+
+    #[test]
+    fn jumpserver_captures_are_available_only_for_login_history() {
+        let previous = previous(JUMPSERVER);
+        let rule = &previous.matcher;
+        assert_eq!(
+            login_previous_variable_names(rule).unwrap(),
+            ["match", "id"]
+        );
+        assert!(matches!(variable_names(rule), Err(Error::InvalidRegex)));
+        assert!(matches!(
+            crate::compile_login_prompt(rule),
+            Err(Error::InvalidRegex)
+        ));
+        let current = Regex::new("ID>").unwrap();
+        assert!(matches!(
+            OutputPattern::new(&current, Some(&previous), ["${prev.id}"], true),
+            Err(Error::InvalidRegex)
+        ));
+    }
+
+    #[test]
+    fn login_reply_uses_captures_on_both_sides_of_the_full_match() {
+        let prompt = Regex::new("ID>").unwrap();
+        let captures = prompt.captures("ID>").unwrap();
+        let previous = previous(r"(?<=(?P<prefix>foo))bar(?=(?P<suffix>baz))");
+        let template = Some("${prev.prefix}/${prev.match}/${prev.suffix}");
+        let login = LoginPattern::new(&prompt, Some(&previous), template).unwrap();
+        let mut history = OutputHistory::new(login.lines());
+        history.push("猫 foobarbaz");
+        let reply = login.reply(&history, &captures, template).unwrap().unwrap();
+        assert_eq!(reply.as_str(), "foo/bar/baz");
+    }
+
+    #[test]
+    fn login_history_skips_empty_hits_partial_words_and_empty_captures() {
+        let prompt = Regex::new("ID>").unwrap();
+        let captures = prompt.captures("ID>").unwrap();
+        let mut rule = previous(r"(?=猫)|#(?P<id>[0-9]*)(?=;)");
+        rule.matcher.whole_word = true;
+        let template = Some("${prev.id}");
+        let login = LoginPattern::new(&prompt, Some(&rule), template).unwrap();
+        let mut history = OutputHistory::new(login.lines());
+        history.push("猫 x#1; #; #2; #3;");
+        let reply = login.reply(&history, &captures, template).unwrap().unwrap();
+        assert_eq!(reply.as_str(), "2");
+
+        let assertion = previous("(?=猫)");
+        let login = LoginPattern::new(&prompt, Some(&assertion), Some("go")).unwrap();
+        assert!(matches!(
+            login.reply(&history, &captures, Some("go")),
+            Ok(None)
+        ));
+        assert!(matches!(
+            compile_login_previous_pattern(&previous("(?!猫)").matcher),
+            Err(Error::EmptyRegexMatch)
+        ));
+    }
+
+    #[test]
+    fn login_history_resource_failures_abort_even_a_fixed_reply() {
+        let prompt = Regex::new("ID>").unwrap();
+        let captures = prompt.captures("ID>").unwrap();
+        let template = Some("go");
+        let rule = previous(r"(?i)(a|b|ab)*(?>c)");
+        let login = LoginPattern::new(&prompt, Some(&rule), template).unwrap();
+        let mut history = OutputHistory::new(login.lines());
+        history.push("abab");
+        assert!(matches!(
+            login.reply(&history, &captures, template),
+            Ok(None)
+        ));
+        history.push(&"ab".repeat(28));
+        assert!(matches!(
+            login.reply(&history, &captures, template),
+            Err(Error::RegexResourceLimit)
+        ));
+
+        history.clear();
+        let line = "c".repeat(crate::MAX_LOGICAL_LINE_BYTES);
+        history.push(&line);
+        history.push(&line);
+        assert!(matches!(
+            login.reply(&history, &captures, template),
+            Err(Error::RegexResourceLimit)
+        ));
     }
 }

@@ -1,7 +1,8 @@
 use super::*;
 use oxideterm_gpui_ui::select::{select_label, select_option, select_option_action, select_popup};
 use oxideterm_terminal_triggers::{
-    PreviousMatch, TerminalTriggerMatch, TerminalTriggerMatchMode, variable_names,
+    PreviousMatch, TerminalTriggerMatch, TerminalTriggerMatchMode, login_previous_variable_names,
+    variable_names,
 };
 
 pub fn uses_regex(current: &TerminalTriggerMatch, previous: Option<&PreviousMatch>) -> bool {
@@ -57,6 +58,7 @@ pub fn variable_options(
     i18n: &oxideterm_i18n::I18n,
     current: &TerminalTriggerMatch,
     previous: Option<&PreviousMatch>,
+    allow_advanced_previous: bool,
     choices: &[String],
     insert: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -86,21 +88,28 @@ pub fn variable_options(
     if !uses_regex(current, previous) {
         return menu.into_any_element();
     }
-    for (rule, prefix, title) in [
+    for (rule, prefix, title, allow_advanced) in [
         (
             Some(current),
             "",
             "settings_view.terminal.triggers.current_match",
+            false,
         ),
         (
             previous.map(|p| &p.matcher),
             "prev.",
             "settings_view.terminal.triggers.previous_match",
+            allow_advanced_previous,
         ),
     ] {
         let Some(rule) = rule else { continue };
         menu = menu.child(select_label(tokens, i18n.t(title)));
-        let Ok(names) = variable_names(rule) else {
+        let names = if allow_advanced {
+            login_previous_variable_names(rule)
+        } else {
+            variable_names(rule)
+        };
+        let Ok(names) = names else {
             menu = menu.child(select_label(
                 tokens,
                 i18n.t("settings_view.terminal.triggers.invalid_pattern"),

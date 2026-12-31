@@ -10,6 +10,7 @@ version = "0.1.0"
 oxideterm-terminal-engine.workspace = true
 oxideterm-terminal-graphics.workspace = true
 oxideterm-terminal-model.workspace = true
+oxideterm-user-regex.workspace = true
 web-time.workspace = true
 regex.workspace = true
 smallvec.workspace = true
