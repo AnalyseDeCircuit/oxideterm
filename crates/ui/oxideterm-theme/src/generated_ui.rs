@@ -533,29 +533,31 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xdc2626;
         }
         "spring-rice" => {
-            ui.bg = 0xeaeccf;
-            ui.bg_panel = 0xdfe2bd;
-            ui.bg_card = 0xf5f6e4;
-            ui.bg_secondary = 0xe2e8d4;
-            ui.bg_hover = 0xe5dc9f;
-            ui.bg_elevated = 0xfcfcf0;
-            ui.bg_sunken = 0xd6d9b6;
-            ui.bg_active = 0xd8e6f0;
-            ui.text = 0x1e2350;
-            ui.text_secondary = 0x3a4080;
-            ui.text_muted = 0x5b6e82;
-            ui.text_heading = 0x0e1340;
-            ui.accent = 0xdcde78;
-            ui.accent_hover = 0xd4c86e;
-            ui.accent_text = 0x5c5d2e;
-            ui.accent_secondary = 0x8ca0b4;
-            ui.border = 0xa8bcd0;
-            ui.border_strong = 0x191978;
-            ui.divider = 0xd8d0a0;
-            ui.success = 0x7db9a8;
-            ui.warning = 0xe6c888;
-            ui.error = 0xc97b63;
-            ui.info = 0x191978;
+            // Inspired by Shu (Arknights): warm spring-paddy rice paper,
+            // tender jade-sprout accent, golden rice panicles, and deep ink-indigo text.
+            ui.bg = 0xf4f6eb;
+            ui.bg_panel = 0xe9edd9;
+            ui.bg_card = 0xfbfcf6;
+            ui.bg_secondary = 0xeef1e1;
+            ui.bg_hover = 0xe2e8cb;
+            ui.bg_active = 0xd6e0ba;
+            ui.bg_elevated = 0xffffff;
+            ui.bg_sunken = 0xe3e8d2;
+            ui.text = 0x1d2b3a;
+            ui.text_secondary = 0x3b4e5e;
+            ui.text_muted = 0x566870;
+            ui.text_heading = 0x121e2b;
+            ui.border = 0xcfd8be;
+            ui.border_strong = 0xa7b892;
+            ui.divider = 0xdde3cc;
+            ui.accent = 0x2e7b4e;
+            ui.accent_hover = 0x24643f;
+            ui.accent_text = 0xffffff;
+            ui.accent_secondary = 0xa87818;
+            ui.success = 0x2f7d4a;
+            ui.warning = 0x9e6d12;
+            ui.error = 0xbd4638;
+            ui.info = 0x2a668a;
         }
         "spring-green" => {
             ui.bg = 0xe4f6eb;

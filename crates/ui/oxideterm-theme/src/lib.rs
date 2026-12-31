@@ -1392,6 +1392,7 @@ mod tests {
                 "inverted-castle",
                 "obsidian-beast",
                 "twilight-garden",
+                "spring-rice",
                 "baka",
                 "magnetite",
                 "cobalt",
