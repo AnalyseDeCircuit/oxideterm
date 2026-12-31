@@ -617,6 +617,8 @@ fn local_profile_cloud_merge_and_selection_preserve_independent_edits() {
         name: "Project".into(),
         group: None,
         shell_id: Some("zsh".into()),
+        executable: None,
+        args: Vec::new(),
         cwd: Some("~/base".into()),
         pre_connect_command: None,
         terminal: Default::default(),

@@ -979,6 +979,8 @@ fn domain_mapping_and_recovery_restore_interrupted_writes_then_keep_committed_va
         color: None,
         icon_background_color: None,
         shell_id: Some("zsh".into()),
+        executable: Some("/bin/zsh".into()),
+        args: vec!["-l".into()],
         cwd: Some("/original".into()),
         pre_connect_command: None,
         terminal: Default::default(),
@@ -1088,13 +1090,11 @@ fn domain_mapping_and_recovery_restore_interrupted_writes_then_keep_committed_va
         1
     );
     let store = ReplicaStore::open(&replica_directory, &mut secrets).unwrap();
-    assert_eq!(
-        ConnectionStore::load(&connection_path)
-            .unwrap()
-            .local_terminal_profiles()[0]
-            .name,
-        "Merged terminal"
-    );
+    let restored = ConnectionStore::load(&connection_path).unwrap();
+    let profile = &restored.local_terminal_profiles()[0];
+    assert_eq!(profile.name, "Merged terminal");
+    assert_eq!(profile.executable.as_deref(), Some("/bin/zsh"));
+    assert_eq!(profile.args, ["-l"]);
     assert_eq!(store.load().unwrap().unwrap().effective, next.effective);
     assert!(!RecoveryJournal::recover(&store, &mut connections, &forwards, &mut settings).unwrap());
     drop(store);
