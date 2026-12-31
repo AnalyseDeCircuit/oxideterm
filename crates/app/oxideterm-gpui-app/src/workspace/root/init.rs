@@ -1923,18 +1923,28 @@ impl WorkspaceApp {
         self.workspace_sidebar_background(color)
     }
 
+    pub(in crate::workspace) fn native_vibrancy_active(&self) -> bool {
+        cfg!(target_os = "macos")
+            && super::helpers::effective_vibrancy_mode(
+                self.settings_store.settings(),
+                &self.render_policy,
+            ) != oxideterm_gpui_platform::vibrancy::NativeVibrancyMode::Off
+    }
+
     pub(in crate::workspace) fn workspace_sidebar_background(&self, color: u32) -> Rgba {
         let glass = oxideterm_gpui_ui::in_app_frosted_glass_enabled();
+        let has_window_background = self.window_background_preferences().is_some();
+        if !glass && !has_window_background && self.native_vibrancy_active() {
+            // Root already paints the window vibrancy tint; stacking another fill
+            // on top would compound alpha and hide the native material.
+            return rgba(0x00000000);
+        }
         let alpha = if glass {
             oxideterm_gpui_ui::in_app_frosted_glass_opacity()
         } else {
             self.tokens.metrics.sidebar_vibrancy_alpha
         };
-        sidebar_surface_background(
-            color,
-            self.window_background_preferences().is_some() || glass,
-            alpha,
-        )
+        sidebar_surface_background(color, has_window_background || glass, alpha)
     }
 
     pub(in crate::workspace) fn rail_surface_background(&self, side: RailSide, color: u32) -> Rgba {
@@ -1952,7 +1962,8 @@ impl WorkspaceApp {
             color,
             self.rails.right.floating()
                 || self.window_background_preferences().is_some()
-                || oxideterm_gpui_ui::in_app_frosted_glass_enabled(),
+                || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+                || self.native_vibrancy_active(),
         )
     }
 

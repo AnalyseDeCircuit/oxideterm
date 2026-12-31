@@ -327,6 +327,16 @@ impl Render for WorkspaceShell {
                 .children(slots.tab_bar)
                 .child(main_content)
         };
+        // Tint the whole center wrapper so the sheet's left border column also has
+        // glass fill behind it and cannot leak raw native window backdrop.
+        let center = center.when(
+            cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled(),
+            |wrapper| {
+                wrapper.bg(
+                    oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&env.tokens),
+                )
+            },
+        );
         slots
             .root
             .size_full()

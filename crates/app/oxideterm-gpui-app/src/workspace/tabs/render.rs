@@ -262,7 +262,8 @@ impl WorkspaceApp {
             .into_any_element()
         });
         let translucent = self.window_background_preferences().is_some()
-            || oxideterm_gpui_ui::in_app_frosted_glass_enabled();
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+            || self.native_vibrancy_active();
         let in_titlebar = !right
             && self.tokens.is_modern_shell()
             && !self.settings_store.settings().sidebar_ui.zen_mode
