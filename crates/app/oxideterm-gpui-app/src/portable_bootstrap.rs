@@ -916,8 +916,9 @@ impl Render for BootstrapWindow {
                     .items_center()
                     .justify_center()
                     .py(px(4.0))
-                    .child(lock_screen_visual::render_padlock_mechanism(
+                    .child(lock_screen_visual::render_padlock_mechanism_styled(
                         self.tokens.ui,
+                        self.tokens.is_modern_shell(),
                         padlock_size,
                         padlock,
                     )),

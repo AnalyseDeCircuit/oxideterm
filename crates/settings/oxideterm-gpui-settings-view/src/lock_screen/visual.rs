@@ -248,6 +248,17 @@ pub fn render_padlock_mechanism(
     size_px: f32,
     visual: PadlockVisual,
 ) -> AnyElement {
+    render_padlock_mechanism_styled(theme, false, size_px, visual)
+}
+
+/// Renders the padlock mechanism adapted to either Classic (industrial vault dial)
+/// or Modern (optical glass medallion & anodized pebble) shell aesthetics.
+pub fn render_padlock_mechanism_styled(
+    theme: AppUiColors,
+    modern: bool,
+    size_px: f32,
+    visual: PadlockVisual,
+) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -267,90 +278,159 @@ pub fn render_padlock_mechanism(
                 PadlockTone::Error => theme.error,
             };
 
-            // Soft multi-step radial glow inside the chamber (avoids hard disc edges).
             let chamber_center = point(px(cx), px(cy));
-            let base_glow = if light { 0.022 } else { 0.026 };
-            for i in 0..6 {
-                let frac = i as f32 / 6.0;
-                let r = lerp(52.0, 24.0, frac) * unit;
-                let a = base_glow * (0.45 + 0.55 * frac);
-                if let Some(glow) = filled_circle_path(chamber_center, r) {
-                    window.paint_path(glow, hsla_with_alpha(tone_hex, a));
-                }
-            }
 
-            // Precision 24-tick vault dial ring around the padlock.
-            let dial_r_outer = 54.0 * unit;
-            let mut minor_ticks = PathBuilder::stroke(px(1.0));
-            let mut major_ticks = PathBuilder::stroke(px(1.25));
-            for i in 0..24 {
-                let angle = (i as f32 / 24.0) * TAU - PI * 0.5;
-                let (sin_a, cos_a) = angle.sin_cos();
-                let is_cardinal = i % 6 == 0;
-                let inner_r = if is_cardinal {
-                    dial_r_outer - 5.2 * unit
-                } else {
-                    dial_r_outer - 2.6 * unit
-                };
-                let p0 = point(px(cx + cos_a * inner_r), px(cy + sin_a * inner_r));
-                let p1 = point(px(cx + cos_a * dial_r_outer), px(cy + sin_a * dial_r_outer));
-                if is_cardinal {
-                    major_ticks.move_to(p0);
-                    major_ticks.line_to(p1);
-                } else {
-                    minor_ticks.move_to(p0);
-                    minor_ticks.line_to(p1);
+            if modern {
+                // Soft 8-step optical halo behind the glass medallion.
+                let base_glow = if light { 0.020 } else { 0.028 };
+                for i in 0..8 {
+                    let frac = i as f32 / 7.0;
+                    let r = lerp(57.0, 21.0, frac) * unit;
+                    let a = base_glow * (0.35 + 0.65 * frac);
+                    if let Some(glow) = filled_circle_path(chamber_center, r) {
+                        window.paint_path(glow, hsla_with_alpha(tone_hex, a));
+                    }
                 }
-            }
-            if let Ok(path) = minor_ticks.build() {
-                window.paint_path(
-                    path,
-                    hsla_with_alpha(theme.border, if light { 0.52 } else { 0.36 }),
-                );
-            }
-            if let Ok(path) = major_ticks.build() {
-                window.paint_path(
-                    path,
-                    hsla_with_alpha(tone_hex, if light { 0.48 } else { 0.42 }),
-                );
-            }
 
-            // Crisp inner bezel ring framing the mechanism.
-            if let Some(inner_ring) = circle_path(chamber_center, 44.0 * unit, 1.0) {
-                window.paint_path(
-                    inner_ring,
-                    hsla_with_alpha(tone_hex, if light { 0.24 } else { 0.26 }),
-                );
+                // Translucent glass medallion backing.
+                let medallion_r = 47.0 * unit;
+                if let Some(disc) = filled_circle_path(chamber_center, medallion_r) {
+                    window.paint_path(
+                        disc,
+                        hsla_with_alpha(0xffffff, if light { 0.34 } else { 0.032 }),
+                    );
+                }
+
+                // Outer precision orbit hairline + 12 luminous index dots.
+                if let Some(outer_orbit) = circle_path(chamber_center, 54.5 * unit, 0.9) {
+                    window.paint_path(
+                        outer_orbit,
+                        hsla_with_alpha(theme.border, if light { 0.30 } else { 0.20 }),
+                    );
+                }
+                let dot_orbit = 51.0 * unit;
+                for i in 0..12 {
+                    let angle = (i as f32 / 12.0) * TAU - PI * 0.5;
+                    let (sin_a, cos_a) = angle.sin_cos();
+                    let is_cardinal = i % 3 == 0;
+                    let dot_center = point(px(cx + cos_a * dot_orbit), px(cy + sin_a * dot_orbit));
+                    let dot_r = if is_cardinal {
+                        1.55 * unit
+                    } else {
+                        0.95 * unit
+                    };
+                    if let Some(dot) = filled_circle_path(dot_center, dot_r) {
+                        let color = if is_cardinal {
+                            hsla_with_alpha(tone_hex, if light { 0.62 } else { 0.58 })
+                        } else {
+                            hsla_with_alpha(theme.text_muted, if light { 0.32 } else { 0.26 })
+                        };
+                        window.paint_path(dot, color);
+                    }
+                }
+
+                // Dual concentric optical bezel rings on the medallion edge.
+                if let Some(glass_rim) = circle_path(chamber_center, medallion_r, 1.1) {
+                    window.paint_path(
+                        glass_rim,
+                        hsla_with_alpha(0xffffff, if light { 0.58 } else { 0.11 }),
+                    );
+                }
+                if let Some(tint_rim) = circle_path(chamber_center, medallion_r - 1.1 * unit, 0.9) {
+                    window.paint_path(
+                        tint_rim,
+                        hsla_with_alpha(tone_hex, if light { 0.20 } else { 0.24 }),
+                    );
+                }
+            } else {
+                // Soft multi-step radial glow inside the chamber (avoids hard disc edges).
+                let base_glow = if light { 0.022 } else { 0.026 };
+                for i in 0..6 {
+                    let frac = i as f32 / 6.0;
+                    let r = lerp(52.0, 24.0, frac) * unit;
+                    let a = base_glow * (0.45 + 0.55 * frac);
+                    if let Some(glow) = filled_circle_path(chamber_center, r) {
+                        window.paint_path(glow, hsla_with_alpha(tone_hex, a));
+                    }
+                }
+
+                // Precision 24-tick vault dial ring around the padlock.
+                let dial_r_outer = 54.0 * unit;
+                let mut minor_ticks = PathBuilder::stroke(px(1.0));
+                let mut major_ticks = PathBuilder::stroke(px(1.25));
+                for i in 0..24 {
+                    let angle = (i as f32 / 24.0) * TAU - PI * 0.5;
+                    let (sin_a, cos_a) = angle.sin_cos();
+                    let is_cardinal = i % 6 == 0;
+                    let inner_r = if is_cardinal {
+                        dial_r_outer - 5.2 * unit
+                    } else {
+                        dial_r_outer - 2.6 * unit
+                    };
+                    let p0 = point(px(cx + cos_a * inner_r), px(cy + sin_a * inner_r));
+                    let p1 = point(px(cx + cos_a * dial_r_outer), px(cy + sin_a * dial_r_outer));
+                    if is_cardinal {
+                        major_ticks.move_to(p0);
+                        major_ticks.line_to(p1);
+                    } else {
+                        minor_ticks.move_to(p0);
+                        minor_ticks.line_to(p1);
+                    }
+                }
+                if let Ok(path) = minor_ticks.build() {
+                    window.paint_path(
+                        path,
+                        hsla_with_alpha(theme.border, if light { 0.52 } else { 0.36 }),
+                    );
+                }
+                if let Ok(path) = major_ticks.build() {
+                    window.paint_path(
+                        path,
+                        hsla_with_alpha(tone_hex, if light { 0.48 } else { 0.42 }),
+                    );
+                }
+
+                // Crisp inner bezel ring framing the mechanism.
+                if let Some(inner_ring) = circle_path(chamber_center, 44.0 * unit, 1.0) {
+                    window.paint_path(
+                        inner_ring,
+                        hsla_with_alpha(tone_hex, if light { 0.24 } else { 0.26 }),
+                    );
+                }
             }
 
             // Dual expanding confirmation rings on lock latch or unlock release.
             if visual.ring_progress > 0.001 && visual.ring_progress < 0.999 {
                 let p = ease_out_cubic(visual.ring_progress);
                 let pulse_r = lerp(34.0 * unit, 60.0 * unit, p);
-                let pulse_alpha = (1.0 - p) * 0.58;
-                if let Some(pulse_ring) = circle_path(chamber_center, pulse_r, 1.75) {
+                let pulse_alpha = (1.0 - p) * if modern { 0.52 } else { 0.58 };
+                if let Some(pulse_ring) =
+                    circle_path(chamber_center, pulse_r, if modern { 1.45 } else { 1.75 })
+                {
                     window.paint_path(pulse_ring, hsla_with_alpha(tone_hex, pulse_alpha));
                 }
                 let p2 = ease_out_cubic(segment_progress(visual.ring_progress, 0.14, 1.0));
                 if p2 > 0.001 && p2 < 0.999 {
                     let echo_r = lerp(38.0 * unit, 57.0 * unit, p2);
-                    let echo_alpha = (1.0 - p2) * 0.28;
-                    if let Some(echo_ring) = circle_path(chamber_center, echo_r, 1.0) {
+                    let echo_alpha = (1.0 - p2) * 0.26;
+                    if let Some(echo_ring) =
+                        circle_path(chamber_center, echo_r, if modern { 0.9 } else { 1.0 })
+                    {
                         window.paint_path(echo_ring, hsla_with_alpha(tone_hex, echo_alpha));
                     }
                 }
             }
 
             // Lock body geometry.
-            let body_w = 48.0 * unit;
-            let body_h = 37.5 * unit;
+            let body_w = if modern { 50.0 } else { 48.0 } * unit;
+            let body_h = if modern { 38.5 } else { 37.5 } * unit;
             let body_x = cx - body_w * 0.5;
             let body_y = cy - 3.5 * unit + visual.body_dy * unit;
-            let body_radius = 9.5 * unit;
+            let body_radius = if modern { 13.5 } else { 9.5 } * unit;
 
             // Shackle geometry: left leg stays anchored in its housing socket while the right leg lifts clear.
-            let shackle_r = 13.0 * unit;
-            let shackle_stroke = (4.8 * unit).max(2.2);
+            let shackle_r = if modern { 13.4 } else { 13.0 } * unit;
+            let shackle_stroke = ((if modern { 5.1 } else { 4.8 }) * unit).max(2.2);
             let lift_px = visual.shackle_lift * 10.5 * unit;
             let arch_center_y = body_y - 9.5 * unit - lift_px;
             let left_x = cx - shackle_r;
@@ -374,10 +454,23 @@ pub fn render_padlock_mechanism(
             };
 
             // Layered metallic shackle: soft shadow -> main brushed bar -> subtle top-left specular sheen.
-            if let Some(shadow_path) = build_shackle(shackle_stroke + 1.6, 0.0, 1.2 * unit) {
+            if let Some(shadow_path) = build_shackle(
+                shackle_stroke + if modern { 2.6 } else { 1.6 },
+                0.0,
+                if modern { 1.8 } else { 1.2 } * unit,
+            ) {
                 window.paint_path(
                     shadow_path,
-                    hsla_with_alpha(0x000000, if light { 0.14 } else { 0.36 }),
+                    hsla_with_alpha(
+                        0x000000,
+                        if modern {
+                            if light { 0.09 } else { 0.28 }
+                        } else if light {
+                            0.14
+                        } else {
+                            0.36
+                        },
+                    ),
                 );
             }
             if let Some(main_path) = build_shackle(shackle_stroke, 0.0, 0.0) {
@@ -386,93 +479,220 @@ pub fn render_padlock_mechanism(
                     PadlockTone::Error => theme.error,
                     _ => theme.text_heading,
                 };
-                window.paint_path(main_path, hsla_with_alpha(shackle_hex, 0.94));
+                window.paint_path(main_path, hsla_with_alpha(shackle_hex, 0.95));
             }
-            if let Some(specular_path) =
-                build_shackle((1.35 * unit).max(1.0), -0.6 * unit, -0.7 * unit)
-            {
+            if let Some(specular_path) = build_shackle(
+                ((if modern { 1.5 } else { 1.35 }) * unit).max(1.0),
+                -0.65 * unit,
+                -0.75 * unit,
+            ) {
                 window.paint_path(
                     specular_path,
-                    hsla_with_alpha(0xffffff, if light { 0.45 } else { 0.30 }),
+                    hsla_with_alpha(
+                        0xffffff,
+                        if modern {
+                            if light { 0.56 } else { 0.36 }
+                        } else if light {
+                            0.45
+                        } else {
+                            0.30
+                        },
+                    ),
                 );
             }
 
-            // Soft drop shadow beneath the lock body.
-            let shadow_bounds = Bounds::new(
-                point(px(body_x - 1.0 * unit), px(body_y + 3.5 * unit)),
-                size(px(body_w + 2.0 * unit), px(body_h)),
-            );
-            window.paint_quad(
-                fill(
-                    shadow_bounds,
-                    hsla_with_alpha(0x000000, if light { 0.12 } else { 0.34 }),
-                )
-                .corner_radii(Corners::all(px(body_radius + 1.0 * unit))),
-            );
+            if modern {
+                // Multi-layer diffused elevation shadow + subtle colored ambient underglow.
+                for (expand, dy, alpha_light, alpha_dark) in [
+                    (4.5, 6.5, 0.045, 0.14),
+                    (2.0, 3.8, 0.065, 0.20),
+                    (0.5, 1.8, 0.06, 0.22),
+                ] {
+                    let s_bounds = Bounds::new(
+                        point(px(body_x - expand * unit), px(body_y + dy * unit)),
+                        size(px(body_w + expand * 2.0 * unit), px(body_h)),
+                    );
+                    window.paint_quad(
+                        fill(
+                            s_bounds,
+                            hsla_with_alpha(0x000000, if light { alpha_light } else { alpha_dark }),
+                        )
+                        .corner_radii(Corners::all(px(body_radius + expand * 0.6 * unit))),
+                    );
+                }
+                if visual.tone != PadlockTone::Open {
+                    let glow_bounds = Bounds::new(
+                        point(px(body_x + 4.0 * unit), px(body_y + body_h - 4.0 * unit)),
+                        size(px(body_w - 8.0 * unit), px(9.5 * unit)),
+                    );
+                    window.paint_quad(
+                        fill(
+                            glow_bounds,
+                            hsla_with_alpha(tone_hex, if light { 0.12 } else { 0.18 }),
+                        )
+                        .corner_radii(Corners::all(px(6.0 * unit))),
+                    );
+                }
 
-            // Machined outer chamfer border.
-            let border_pad = 1.3 * unit;
-            let outer_body_bounds = Bounds::new(
-                point(px(body_x - border_pad), px(body_y - border_pad)),
-                size(px(body_w + border_pad * 2.0), px(body_h + border_pad * 2.0)),
-            );
-            window.paint_quad(
-                fill(
-                    outer_body_bounds,
-                    hsla_with_alpha(
-                        match visual.tone {
-                            PadlockTone::Locked | PadlockTone::Unlocked | PadlockTone::Error => {
-                                tone_hex
-                            }
-                            PadlockTone::Open => theme.border,
-                        },
-                        if visual.tone == PadlockTone::Open {
-                            0.68
-                        } else {
-                            0.58
-                        },
-                    ),
-                )
-                .corner_radii(Corners::all(px(body_radius + border_pad * 0.5))),
-            );
+                // Soft anodized rim border.
+                let border_pad = 1.15 * unit;
+                let outer_body_bounds = Bounds::new(
+                    point(px(body_x - border_pad), px(body_y - border_pad)),
+                    size(px(body_w + border_pad * 2.0), px(body_h + border_pad * 2.0)),
+                );
+                window.paint_quad(
+                    fill(
+                        outer_body_bounds,
+                        hsla_with_alpha(
+                            match visual.tone {
+                                PadlockTone::Locked
+                                | PadlockTone::Unlocked
+                                | PadlockTone::Error => tone_hex,
+                                PadlockTone::Open => theme.border,
+                            },
+                            if light { 0.34 } else { 0.42 },
+                        ),
+                    )
+                    .corner_radii(Corners::all(px(body_radius + border_pad * 0.65))),
+                );
 
-            // Main lock body plate.
-            let body_bounds =
-                Bounds::new(point(px(body_x), px(body_y)), size(px(body_w), px(body_h)));
-            let body_fill = if light {
-                theme.bg_panel
+                // Sculpted pebble lock body plate.
+                let body_bounds =
+                    Bounds::new(point(px(body_x), px(body_y)), size(px(body_w), px(body_h)));
+                let body_fill = if light {
+                    theme.bg_card
+                } else {
+                    theme.bg_elevated
+                };
+                window.paint_quad(
+                    fill(body_bounds, gpui::rgb(body_fill))
+                        .corner_radii(Corners::all(px(body_radius))),
+                );
+
+                // Upper glass sheen + lower depth shading for sculpted 3D pebble volume.
+                let sheen_bounds = Bounds::new(
+                    point(px(body_x + 1.0 * unit), px(body_y + 1.0 * unit)),
+                    size(px(body_w - 2.0 * unit), px(body_h * 0.46)),
+                );
+                window.paint_quad(
+                    fill(
+                        sheen_bounds,
+                        hsla_with_alpha(0xffffff, if light { 0.42 } else { 0.065 }),
+                    )
+                    .corner_radii(Corners {
+                        top_left: px(body_radius - 1.0 * unit),
+                        top_right: px(body_radius - 1.0 * unit),
+                        bottom_right: px(4.0 * unit),
+                        bottom_left: px(4.0 * unit),
+                    }),
+                );
+                let depth_bounds = Bounds::new(
+                    point(px(body_x + 1.0 * unit), px(body_y + body_h * 0.58)),
+                    size(px(body_w - 2.0 * unit), px(body_h * 0.42 - 1.0 * unit)),
+                );
+                window.paint_quad(
+                    fill(
+                        depth_bounds,
+                        hsla_with_alpha(0x000000, if light { 0.032 } else { 0.12 }),
+                    )
+                    .corner_radii(Corners {
+                        top_left: px(4.0 * unit),
+                        top_right: px(4.0 * unit),
+                        bottom_right: px(body_radius - 1.0 * unit),
+                        bottom_left: px(body_radius - 1.0 * unit),
+                    }),
+                );
+                // Crisp top-edge glass specular hairline.
+                let highlight_bounds = Bounds::new(
+                    point(px(body_x + 11.0 * unit), px(body_y + 0.9 * unit)),
+                    size(px(body_w - 22.0 * unit), px(1.1)),
+                );
+                window.paint_quad(
+                    fill(
+                        highlight_bounds,
+                        hsla_with_alpha(0xffffff, if light { 0.78 } else { 0.28 }),
+                    )
+                    .corner_radii(Corners::all(px(0.55))),
+                );
             } else {
-                theme.bg_elevated
-            };
-            window.paint_quad(
-                fill(body_bounds, gpui::rgb(body_fill)).corner_radii(Corners::all(px(body_radius))),
-            );
+                // Soft drop shadow beneath the lock body.
+                let shadow_bounds = Bounds::new(
+                    point(px(body_x - 1.0 * unit), px(body_y + 3.5 * unit)),
+                    size(px(body_w + 2.0 * unit), px(body_h)),
+                );
+                window.paint_quad(
+                    fill(
+                        shadow_bounds,
+                        hsla_with_alpha(0x000000, if light { 0.12 } else { 0.34 }),
+                    )
+                    .corner_radii(Corners::all(px(body_radius + 1.0 * unit))),
+                );
 
-            // Subtle upper-half brushed metal sheen + crisp top specular hairline.
-            let sheen_bounds = Bounds::new(
-                point(px(body_x + 1.0 * unit), px(body_y + 1.0 * unit)),
-                size(px(body_w - 2.0 * unit), px(body_h * 0.44)),
-            );
-            window.paint_quad(
-                fill(
-                    sheen_bounds,
-                    hsla_with_alpha(0xffffff, if light { 0.28 } else { 0.045 }),
-                )
-                .corner_radii(Corners {
-                    top_left: px(body_radius - 1.0 * unit),
-                    top_right: px(body_radius - 1.0 * unit),
-                    bottom_right: px(2.0 * unit),
-                    bottom_left: px(2.0 * unit),
-                }),
-            );
-            let highlight_bounds = Bounds::new(
-                point(px(body_x + 8.0 * unit), px(body_y + 1.0 * unit)),
-                size(px(body_w - 16.0 * unit), px(1.0)),
-            );
-            window.paint_quad(fill(
-                highlight_bounds,
-                hsla_with_alpha(0xffffff, if light { 0.55 } else { 0.16 }),
-            ));
+                // Machined outer chamfer border.
+                let border_pad = 1.3 * unit;
+                let outer_body_bounds = Bounds::new(
+                    point(px(body_x - border_pad), px(body_y - border_pad)),
+                    size(px(body_w + border_pad * 2.0), px(body_h + border_pad * 2.0)),
+                );
+                window.paint_quad(
+                    fill(
+                        outer_body_bounds,
+                        hsla_with_alpha(
+                            match visual.tone {
+                                PadlockTone::Locked
+                                | PadlockTone::Unlocked
+                                | PadlockTone::Error => tone_hex,
+                                PadlockTone::Open => theme.border,
+                            },
+                            if visual.tone == PadlockTone::Open {
+                                0.68
+                            } else {
+                                0.58
+                            },
+                        ),
+                    )
+                    .corner_radii(Corners::all(px(body_radius + border_pad * 0.5))),
+                );
+
+                // Main lock body plate.
+                let body_bounds =
+                    Bounds::new(point(px(body_x), px(body_y)), size(px(body_w), px(body_h)));
+                let body_fill = if light {
+                    theme.bg_panel
+                } else {
+                    theme.bg_elevated
+                };
+                window.paint_quad(
+                    fill(body_bounds, gpui::rgb(body_fill))
+                        .corner_radii(Corners::all(px(body_radius))),
+                );
+
+                // Subtle upper-half brushed metal sheen + crisp top specular hairline.
+                let sheen_bounds = Bounds::new(
+                    point(px(body_x + 1.0 * unit), px(body_y + 1.0 * unit)),
+                    size(px(body_w - 2.0 * unit), px(body_h * 0.44)),
+                );
+                window.paint_quad(
+                    fill(
+                        sheen_bounds,
+                        hsla_with_alpha(0xffffff, if light { 0.28 } else { 0.045 }),
+                    )
+                    .corner_radii(Corners {
+                        top_left: px(body_radius - 1.0 * unit),
+                        top_right: px(body_radius - 1.0 * unit),
+                        bottom_right: px(2.0 * unit),
+                        bottom_left: px(2.0 * unit),
+                    }),
+                );
+                let highlight_bounds = Bounds::new(
+                    point(px(body_x + 8.0 * unit), px(body_y + 1.0 * unit)),
+                    size(px(body_w - 16.0 * unit), px(1.0)),
+                );
+                window.paint_quad(fill(
+                    highlight_bounds,
+                    hsla_with_alpha(0xffffff, if light { 0.55 } else { 0.16 }),
+                ));
+            }
 
             // Machined shackle collar recesses on the top edge of the body.
             let collar_w = 7.2 * unit;
@@ -495,10 +715,35 @@ pub fn render_padlock_mechanism(
             let keyhole_cx = cx;
             let keyhole_cy = body_y + body_h * 0.42;
             let escutcheon_center = point(px(keyhole_cx), px(keyhole_cy + 1.5 * unit));
+            if modern
+                && let Some(escutcheon_glow) = filled_circle_path(escutcheon_center, 13.5 * unit)
+            {
+                window.paint_path(
+                    escutcheon_glow,
+                    hsla_with_alpha(tone_hex, if light { 0.075 } else { 0.11 }),
+                );
+            }
             if let Some(recess) = filled_circle_path(escutcheon_center, 10.5 * unit) {
                 window.paint_path(
                     recess,
-                    hsla_with_alpha(theme.bg, if light { 0.45 } else { 0.48 }),
+                    hsla_with_alpha(
+                        theme.bg,
+                        if modern {
+                            if light { 0.36 } else { 0.42 }
+                        } else if light {
+                            0.45
+                        } else {
+                            0.48
+                        },
+                    ),
+                );
+            }
+            if modern
+                && let Some(outer_catchlight) = circle_path(escutcheon_center, 11.2 * unit, 0.9)
+            {
+                window.paint_path(
+                    outer_catchlight,
+                    hsla_with_alpha(0xffffff, if light { 0.55 } else { 0.10 }),
                 );
             }
             if let Some(bezel) = circle_path(escutcheon_center, 10.5 * unit, 1.0) {
@@ -515,6 +760,14 @@ pub fn render_padlock_mechanism(
             ) {
                 window.paint_path(cylinder, hsla_with_alpha(tone_hex, 0.96));
             }
+            if modern
+                && let Some(cylinder_glint) = filled_circle_path(
+                    point(px(keyhole_cx - 1.1 * unit), px(keyhole_cy - 1.7 * unit)),
+                    1.0 * unit,
+                )
+            {
+                window.paint_path(cylinder_glint, hsla_with_alpha(0xffffff, 0.42));
+            }
             let slot_w = 2.9 * unit;
             let slot_h = 7.4 * unit;
             let slot_bounds = Bounds::new(
@@ -528,16 +781,50 @@ pub fn render_padlock_mechanism(
 
             // Subtle status indicator pill along the lower housing rim.
             if visual.tone != PadlockTone::Open {
-                let led_w = 14.0 * unit;
-                let led_h = 2.0 * unit;
+                let led_w = if modern { 15.0 } else { 14.0 } * unit;
+                let led_h = if modern { 2.2 } else { 2.0 } * unit;
+                let led_y = body_y + body_h - 4.9 * unit;
+                if modern {
+                    for (pad_x, pad_y, alpha) in [(4.5, 2.6, 0.14), (2.0, 1.2, 0.26)] {
+                        let bloom = Bounds::new(
+                            point(
+                                px(cx - led_w * 0.5 - pad_x * unit),
+                                px(led_y - pad_y * unit),
+                            ),
+                            size(
+                                px(led_w + pad_x * 2.0 * unit),
+                                px(led_h + pad_y * 2.0 * unit),
+                            ),
+                        );
+                        window.paint_quad(
+                            fill(bloom, hsla_with_alpha(tone_hex, alpha))
+                                .corner_radii(Corners::all(px((led_h + pad_y * 2.0 * unit) * 0.5))),
+                        );
+                    }
+                }
                 let led_bounds = Bounds::new(
-                    point(px(cx - led_w * 0.5), px(body_y + body_h - 4.8 * unit)),
+                    point(px(cx - led_w * 0.5), px(led_y)),
                     size(px(led_w), px(led_h)),
                 );
                 window.paint_quad(
-                    fill(led_bounds, hsla_with_alpha(tone_hex, 0.72))
-                        .corner_radii(Corners::all(px(led_h * 0.5))),
+                    fill(
+                        led_bounds,
+                        hsla_with_alpha(tone_hex, if modern { 0.88 } else { 0.72 }),
+                    )
+                    .corner_radii(Corners::all(px(led_h * 0.5))),
                 );
+                if modern {
+                    let core_w = led_w * 0.56;
+                    let core_h = led_h * 0.48;
+                    let core = Bounds::new(
+                        point(px(cx - core_w * 0.5), px(led_y + (led_h - core_h) * 0.5)),
+                        size(px(core_w), px(core_h)),
+                    );
+                    window.paint_quad(
+                        fill(core, hsla_with_alpha(0xffffff, 0.45))
+                            .corner_radii(Corners::all(px(core_h * 0.5))),
+                    );
+                }
             }
 
             // Sculpted animated key: seated in the cylinder, turns and slides smoothly right.

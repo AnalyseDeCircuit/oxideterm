@@ -118,8 +118,9 @@ impl LockScreen<'_> {
                     .justify_center()
                     .py(px(4.0))
                     .when(hide_chamber_padlock, |slot| slot.opacity(0.0))
-                    .child(visual::render_padlock_mechanism(
+                    .child(visual::render_padlock_mechanism_styled(
                         self.tokens.ui,
+                        modern,
                         padlock_size,
                         padlock,
                     )),
@@ -378,8 +379,9 @@ impl LockScreen<'_> {
                                 .justify_center()
                                 .opacity(enter.ritual_opacity)
                                 .child(div().relative().left(px(glide_x)).top(px(glide_y)).child(
-                                    visual::render_padlock_mechanism(
+                                    visual::render_padlock_mechanism_styled(
                                         self.tokens.ui,
+                                        self.tokens.is_modern_shell(),
                                         visual::APP_LOCK_RITUAL_SIZE,
                                         enter.ritual_visual,
                                     ),
