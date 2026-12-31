@@ -645,6 +645,9 @@ struct MermaidZoomState {
 impl WorkspaceApp {
     fn localized_markdown_options(&self) -> MarkdownOptions {
         let mut options = MarkdownOptions::from_theme(&self.tokens);
+        options.body_font_family =
+            settings_ui_font_family(&self.settings_store.settings().appearance.ui_font_family)
+                .to_string();
         options.mermaid_error_prefix = self.i18n.t("markdown.mermaid_unsupported");
         options.mermaid_expand_label = self.i18n.t("markdown.mermaid_expand");
         options.mermaid_loading_label = self.i18n.t("markdown.mermaid_loading");
