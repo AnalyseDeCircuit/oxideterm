@@ -433,27 +433,22 @@ def delete_atomgit_attachment(
     name: str,
     asset: dict[str, Any],
 ) -> None:
-    encoded_name = urllib.parse.quote(name, safe="")
+    # AtomGit downloads by filename but deletes by attachment ID.
+    asset_id = str(asset.get("id") or "")
+    if not asset_id.isascii() or not asset_id.isdecimal():
+        raise PermanentMirrorError(f"Missing or invalid AtomGit attachment ID for {name}")
     status, _ = atomgit_http(
         token,
-        f"{api_base}/releases/{encoded_tag}/attach_files/{encoded_name}",
+        f"{api_base}/releases/{encoded_tag}/attach_files/{asset_id}",
         method="DELETE",
     )
-    if status in (200, 204, 404):
+    if status in (200, 204):
         return
-    asset_id = asset.get("id")
-    if asset_id is not None:
-        status_id, _ = atomgit_http(
-            token,
-            f"{api_base}/releases/{encoded_tag}/assets/{asset_id}",
-            method="DELETE",
-        )
-        if status_id in (200, 204, 404):
+    if status == 404:
+        # A retried DELETE can arrive after the first request succeeded.
+        release = read_release(token, api_base, urllib.parse.unquote(encoded_tag))
+        if release is not None and find_attachment(release, name) is None:
             return
-        raise PermanentMirrorError(
-            f"Cannot delete existing {name} on AtomGit {encoded_tag} "
-            f"(HTTP {status} / HTTP {status_id})"
-        )
     raise PermanentMirrorError(
         f"Cannot delete existing {name} on AtomGit {encoded_tag} (HTTP {status})"
     )
