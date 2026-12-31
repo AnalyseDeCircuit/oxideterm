@@ -1827,6 +1827,7 @@ impl WorkspaceApp {
         let t = &self.tokens;
         let modern = t.is_modern_shell();
         let has_background = self.window_background_preferences().is_some();
+        let divider = hairline_divider_color(t, has_background);
         let mono_font = settings_mono_font_family(self.settings_store.settings());
         let env_color = self.tab_host.read(cx).tab_color(id);
         let is_connecting = slot.waiting.is_some();
@@ -1907,7 +1908,7 @@ impl WorkspaceApp {
                         .rounded(px(t.radii.md))
                         .bg(control_soft_fill_color(t))
                         .border_1()
-                        .border_color(hairline_divider_color(t))
+                        .border_color(divider)
                         .text_size(px(t.metrics.ui_text_xs))
                         .font_family(mono_font.clone())
                         .text_color(rgb(t.ui.text_secondary))
@@ -1924,7 +1925,7 @@ impl WorkspaceApp {
                     .rounded(px(t.radii.md))
                     .bg(control_soft_fill_color(t))
                     .border_1()
-                    .border_color(hairline_divider_color(t))
+                    .border_color(divider)
                     .overflow_hidden()
                     .clip_rounded()
                     .child(render_split_preview(
@@ -1932,6 +1933,7 @@ impl WorkspaceApp {
                         *active_leaf,
                         &mut leaf_cursor,
                         accent_hex,
+                        divider,
                         t,
                     ));
 
@@ -1960,7 +1962,7 @@ impl WorkspaceApp {
                         .rounded(px(t.radii.md))
                         .bg(control_soft_fill_color(t))
                         .border_1()
-                        .border_color(hairline_divider_color(t))
+                        .border_color(divider)
                         .overflow_hidden()
                         .clip_rounded();
                     for (idx, (icon, target)) in rows.into_iter().enumerate() {
@@ -1973,9 +1975,7 @@ impl WorkspaceApp {
                                 .gap(px(8.0))
                                 .px(px(10.0))
                                 .py(px(6.0))
-                                .when(idx > 0, |row| {
-                                    row.border_t_1().border_color(hairline_divider_color(t))
-                                })
+                                .when(idx > 0, |row| row.border_t_1().border_color(divider))
                                 .child(div().flex_none().child(Self::render_lucide_icon(
                                     icon,
                                     12.0,
@@ -2001,7 +2001,7 @@ impl WorkspaceApp {
                                 .px(px(10.0))
                                 .py(px(4.0))
                                 .border_t_1()
-                                .border_color(hairline_divider_color(t))
+                                .border_color(divider)
                                 .text_left()
                                 .text_size(px(t.metrics.ui_text_2xs))
                                 .text_color(rgb(t.ui.text_muted))
@@ -2200,6 +2200,7 @@ fn render_split_preview(
     active_leaf: usize,
     leaf_index: &mut usize,
     accent_hex: u32,
+    divider: gpui::Rgba,
     tokens: &ThemeTokens,
 ) -> AnyElement {
     match node {
@@ -2213,7 +2214,7 @@ fn render_split_preview(
                 .border_color(if is_active {
                     color_with_alpha(accent_hex, 0x70)
                 } else {
-                    hairline_divider_color(tokens)
+                    divider
                 })
                 .bg(if is_active {
                     color_with_alpha(accent_hex, if tokens.ui.is_light() { 0x18 } else { 0x24 })
@@ -2253,6 +2254,7 @@ fn render_split_preview(
                     active_leaf,
                     leaf_index,
                     accent_hex,
+                    divider,
                     tokens,
                 )));
             }
