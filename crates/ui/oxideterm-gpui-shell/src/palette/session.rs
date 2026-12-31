@@ -1,17 +1,11 @@
 //! Window-local interaction state. Provider tasks are cancelled when a picker closes or reopens.
 use super::{
     CommandPaletteView, PaletteContent, PaletteState, ShellPaletteRequest,
-    model::{
-        COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT, PaletteItem, RankedItem,
-        resolve_command_palette_selected_index,
-    },
+    model::{PaletteItem, RankedItem, resolve_command_palette_selected_index},
 };
 use gpui::{Context, EventEmitter, Task, UniformListScrollHandle};
-use oxideterm_gpui_ui::motion::{ExitPhase, ExitPresence, UserSegmentedControlMotionState};
+use oxideterm_gpui_ui::motion::{ExitPhase, ExitPresence};
 use std::{ops::Range, time::Duration};
-
-pub(super) const COMMAND_PALETTE_SELECTION_MOTION_ID: &str = "command-palette-row";
-const COMMAND_PALETTE_SELECTION_MAX_TRAVEL_PX: f32 = COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT * 5.0;
 pub trait PaletteProvider: 'static {
     fn cancel_pending(&mut self);
     fn clear_results(&mut self) {}
@@ -37,7 +31,6 @@ pub struct PaletteModel<P: PaletteProvider> {
     presence: ExitPresence,
     exit_task: Option<Task<()>>,
     motion_generation: usize,
-    selection_motion: UserSegmentedControlMotionState,
 }
 impl<P: PaletteProvider> EventEmitter<PaletteClosed> for PaletteModel<P> {}
 impl<P: PaletteProvider> EventEmitter<ShellPaletteRequest> for PaletteModel<P> {}
@@ -53,7 +46,6 @@ impl<P: PaletteProvider> PaletteModel<P> {
             presence: ExitPresence::visible(),
             exit_task: None,
             motion_generation: 0,
-            selection_motion: UserSegmentedControlMotionState::default(),
         }
     }
     pub fn view(&self) -> CommandPaletteView {
@@ -65,7 +57,6 @@ impl<P: PaletteProvider> PaletteModel<P> {
             scroll_handle: self.interaction.scroll_handle.clone(),
             error: self.interaction.error.clone(),
             content: self.interaction.content,
-            selection_motion: self.selection_motion.clone(),
         }
     }
 
@@ -123,8 +114,6 @@ impl<P: PaletteProvider> PaletteModel<P> {
     fn query_changed(&mut self) {
         self.query_revision = self.query_revision.wrapping_add(1);
         self.selected_id.get_mut().take();
-        self.selection_motion
-            .clear(COMMAND_PALETTE_SELECTION_MOTION_ID);
     }
 
     // Reordering must not change what Enter means. A disappeared or disabled
@@ -173,8 +162,6 @@ impl<P: PaletteProvider> PaletteModel<P> {
         if !self.open {
             self.motion_generation = self.motion_generation.wrapping_add(1);
         }
-        self.selection_motion
-            .clear(COMMAND_PALETTE_SELECTION_MOTION_ID);
         self.open = true;
         self.query_changed();
 
@@ -252,28 +239,11 @@ impl<P: PaletteProvider> PaletteModel<P> {
     }
 
     pub fn set_selected_index(&mut self, index: Option<usize>, cx: &mut Context<Self>) -> bool {
-        let previous = self.selected_index();
-        if self.is_closing() || previous == index {
+        if self.is_closing() || self.selected_index() == index {
             return false;
         }
         self.selected_id.get_mut().take();
         self.interaction.selected_index.set(index);
-        if let Some(next) = index {
-            let offset_y = previous.map(|prev| {
-                ((prev as f32 - next as f32) * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).clamp(
-                    -COMMAND_PALETTE_SELECTION_MAX_TRAVEL_PX,
-                    COMMAND_PALETTE_SELECTION_MAX_TRAVEL_PX,
-                )
-            });
-            self.selection_motion.begin_with_vertical_offset(
-                COMMAND_PALETTE_SELECTION_MOTION_ID,
-                next,
-                offset_y,
-            );
-        } else {
-            self.selection_motion
-                .clear(COMMAND_PALETTE_SELECTION_MOTION_ID);
-        }
         cx.notify();
         true
     }

@@ -378,10 +378,10 @@ pub fn dialog_enter(
             .flex()
             .flex_col()
             .child(card),
-        10.0,
+        8.0,
         0.965,
         gpui::point(0.5, 0.5),
-        crate::motion::MotionDuration::Overlay,
+        crate::motion::MotionDuration::Control,
         true,
     )
 }
@@ -393,8 +393,8 @@ pub fn dialog_overlay(tokens: &ThemeTokens, dialog: impl IntoElement) -> AnyElem
         TauriBackdropRole::Dialog,
         staged_overlay_root().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         div().child(dialog),
-        10.0,
-        crate::motion::MotionDuration::Overlay,
+        8.0,
+        crate::motion::MotionDuration::Control,
         true,
     )
 }

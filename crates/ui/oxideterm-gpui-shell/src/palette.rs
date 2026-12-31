@@ -17,7 +17,7 @@ use oxideterm_gpui_ui::{
         TauriBackdropRole, dialog_content, overlay_content_boundary, rounded_shell_child_radius,
         staged_overlay_root, staged_overlay_scrim,
     },
-    motion::{ExitPhase, MotionDuration, UserSegmentedControlMotionState},
+    motion::{ExitPhase, MotionDuration},
     virtual_list::*,
 };
 use oxideterm_i18n::I18n;
@@ -413,7 +413,6 @@ impl PaletteStyle {
                                                 virtual_rows.rows[row_index],
                                                 &virtual_rows,
                                                 selected_index,
-                                                &palette.selection_motion,
                                             )
                                         })
                                         .collect::<Vec<_>>()
@@ -614,7 +613,6 @@ impl PaletteStyle {
         detail_highlights: &[usize],
         index: usize,
         selected_index: Option<usize>,
-        selection_motion: &UserSegmentedControlMotionState,
     ) -> AnyElement {
         let disabled = ranked.item.disabled;
         let selected = !disabled && selected_index == Some(index);
@@ -674,19 +672,27 @@ impl PaletteStyle {
             || disabled
             || ranked.item.shortcut.is_some();
 
-        let pill_radius = if modern {
-            oxideterm_theme::UiRadii::modern_concentric(self.tokens.radii.modern_palette(), 9.0)
-        } else {
-            self.tokens.radii.sm
-        };
-        let selection_surface = selected.then(|| {
-            let surface = div()
-                .absolute()
-                .inset_0()
-                .rounded(px(pill_radius))
-                .bg(if modern {
-                    // Keep row selection neutral so accent-highlighted match glyphs
-                    // remain crisp across vivid themes.
+        let row_pill = div()
+            .id(("command-palette-row", index))
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(ranked.item.label.clone())
+            .aria_selected(selected)
+            .when(selected, |row| row.aria_active_descendant())
+            .w_full()
+            .h_full()
+            .px(px(if modern { 10.0 } else { 8.0 }))
+            .rounded(px(if modern {
+                oxideterm_theme::UiRadii::modern_concentric(self.tokens.radii.modern_palette(), 9.0)
+            } else {
+                self.tokens.radii.sm
+            }))
+            .flex()
+            .items_center()
+            .gap(px(COMMAND_PALETTE_ITEM_GAP))
+            .bg(if selected {
+                // Keep row selection neutral so accent-highlighted match glyphs
+                // remain crisp across vivid themes.
+                if modern {
                     if self.tokens.ui.is_light() {
                         rgb(self.tokens.ui.bg_card)
                     } else {
@@ -694,35 +700,14 @@ impl PaletteStyle {
                     }
                 } else {
                     rgb(self.tokens.ui.bg_hover)
-                })
-                .when(modern, |surface| {
-                    surface
-                        .border_1()
-                        .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
-                });
-            selection_motion.render_vertical(
-                COMMAND_PALETTE_SELECTION_MOTION_ID,
-                index,
-                &self.tokens,
-                surface,
-            )
-        });
-
-        let row_pill = div()
-            .id(("command-palette-row", index))
-            .role(gpui::Role::ListBoxOption)
-            .aria_label(ranked.item.label.clone())
-            .aria_selected(selected)
-            .when(selected, |row| row.aria_active_descendant())
-            .relative()
-            .w_full()
-            .h_full()
-            .px(px(if modern { 10.0 } else { 8.0 }))
-            .rounded(px(pill_radius))
-            .flex()
-            .items_center()
-            .gap(px(COMMAND_PALETTE_ITEM_GAP))
-            .bg(rgba(0x00000000))
+                }
+            } else {
+                rgba(0x00000000)
+            })
+            .when(selected && modern, |row| {
+                row.border_1()
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
+            })
             .text_color(if selected {
                 rgb(self.tokens.ui.text_heading)
             } else if disabled {
@@ -755,7 +740,6 @@ impl PaletteStyle {
                     self.listener(ShellPaletteRequest::Execute(id)),
                 )
             })
-            .when_some(selection_surface, |row, surface| row.child(surface))
             .child(self.render_command_palette_icon_slot(
                 ranked.item.icon,
                 ranked.item.icon_appearance,
@@ -847,7 +831,6 @@ impl PaletteStyle {
         row: CommandPaletteVirtualRow,
         results: &PaletteResults<A>,
         selected_index: Option<usize>,
-        selection_motion: &UserSegmentedControlMotionState,
     ) -> AnyElement {
         match row {
             CommandPaletteVirtualRow::Heading {
@@ -859,7 +842,6 @@ impl PaletteStyle {
                 &results.details[item_index],
                 item_index,
                 selected_index,
-                selection_motion,
             ),
             CommandPaletteVirtualRow::Empty => div()
                 .w_full()

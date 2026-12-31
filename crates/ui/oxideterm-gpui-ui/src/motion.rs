@@ -41,16 +41,15 @@ pub enum ExitPhase {
 
 const FORM_ENTER_OFFSET_Y: f32 = 12.0;
 // Opacity and clipped fades settle briskly without overshoot.
-const SETTLE_RESPONSE: f32 = 5.4;
-// Spatial springs use a lower response factor so deceleration remains visibly
-// silky across the second half of the curve instead of snapping in 2-3 frames.
-const SPATIAL_SETTLE_RESPONSE: f32 = 4.6;
+const SETTLE_RESPONSE: f32 = 5.6;
+// Spatial springs stay responsive for daily keyboard/pointer work while keeping
+// a smooth deceleration tail instead of snapping abruptly.
+const SPATIAL_SETTLE_RESPONSE: f32 = 5.2;
 // Physical spring tuned for sliding thumbs and active selection pills (switches,
-// segmented controls, and rail indicators). Retains velocity across rapid
-// clicks with subtle underdamping (zeta = 0.86) for a magnetic glide feel.
-const GLIDE_BASELINE_MS: u64 = 225;
-const GLIDE_SETTLE_RESPONSE: f32 = 4.6;
-const GLIDE_DAMPING_RATIO: f32 = 0.86;
+// segmented controls, and rail indicators).
+const GLIDE_BASELINE_MS: u64 = 195;
+const GLIDE_SETTLE_RESPONSE: f32 = 5.0;
+const GLIDE_DAMPING_RATIO: f32 = 0.90;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExitPresence {
@@ -693,7 +692,7 @@ pub fn popover_zoom_enter(
         offset_y,
         0.96,
         transform_origin,
-        MotionDuration::Control,
+        MotionDuration::Micro,
     )
 }
 
@@ -759,10 +758,10 @@ pub fn toast_transition(
         tokens,
         id,
         element,
-        point(18.0, 0.0),
-        0.96,
+        point(14.0, 0.0),
+        0.97,
         point(1.0, 0.5),
-        MotionDuration::Overlay,
+        MotionDuration::Control,
         visible,
     )
 }

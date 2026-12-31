@@ -593,12 +593,11 @@ fn settings_content(
         .min_w(px(0.0))
         .min_h(px(0.0))
         .relative()
-        .child(oxideterm_gpui_ui::motion::slide_fade_in_y(
+        .child(oxideterm_gpui_ui::motion::fade_in(
             &tokens,
             SharedString::from(format!("settings-page-{tab:?}")),
             body,
-            6.0,
-            oxideterm_gpui_ui::motion::MotionDuration::Control,
+            oxideterm_gpui_ui::motion::MotionDuration::Micro,
         ))
         .into_any_element()
 }

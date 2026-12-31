@@ -17,7 +17,7 @@ pub enum DrawerEdge {
     Right,
 }
 
-const DRAWER_PARALLAX_RATIO: f32 = 0.32;
+const DRAWER_PARALLAX_RATIO: f32 = 0.28;
 
 struct DrawerViewportElement {
     content: Option<AnyElement>,
@@ -231,7 +231,7 @@ impl SidebarMotion {
         element
             .with_spring(
                 (id, self.generation),
-                phase_spatial_spring(tokens, MotionDuration::Overlay, phase, self.target)
+                phase_spatial_spring(tokens, MotionDuration::Control, phase, self.target)
                     .from(from)
                     .with_epsilon(0.1),
                 move |element, width| {
@@ -269,7 +269,7 @@ impl SidebarMotion {
         }
         .with_spring(
             (id, self.generation),
-            phase_spatial_spring(tokens, MotionDuration::Overlay, phase, self.target)
+            phase_spatial_spring(tokens, MotionDuration::Control, phase, self.target)
                 .from(from)
                 .with_epsilon(0.1),
             move |mut drawer, width| {
@@ -309,9 +309,9 @@ impl SidebarMotion {
             MotionPhase::Enter
         };
         let motion = if spatial {
-            phase_spatial_spring(tokens, MotionDuration::Overlay, phase, self.target)
+            phase_spatial_spring(tokens, MotionDuration::Control, phase, self.target)
         } else {
-            phase_spring(tokens, MotionDuration::Overlay, phase, self.target)
+            phase_spring(tokens, MotionDuration::Control, phase, self.target)
         };
         OverlaySlideElement {
             surface: Some(surface),
