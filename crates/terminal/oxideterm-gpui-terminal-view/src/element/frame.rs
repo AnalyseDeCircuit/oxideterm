@@ -406,13 +406,9 @@ impl<H: 'static> TerminalElement<H> {
             });
         let gutter_enabled = self.row_timestamps.is_some() || self.line_numbers_enabled;
         let timestamp_style_signature = gutter_enabled.then(|| self.timestamp_style_signature());
-        let line_number_digits = self.line_numbers_enabled.then(|| {
-            terminal_line_number_digits(
-                self.snapshot
-                    .scrollback_lines
-                    .saturating_add(self.snapshot.rows),
-            )
-        });
+        let line_number_digits = self
+            .line_numbers_enabled
+            .then(|| terminal_line_number_digits(self.gutter_buffer_lines));
         let last_numbered_row = self
             .line_numbers_enabled
             .then(|| self.last_numbered_row())
@@ -946,6 +942,7 @@ impl<H: 'static> TerminalElement<H> {
             self.theme.foreground.hash(&mut hasher);
         }
         if self.line_numbers_enabled {
+            terminal_line_number_digits(self.gutter_buffer_lines).hash(&mut hasher);
             self.snapshot.scrollback_lines.hash(&mut hasher);
             self.snapshot.rows.hash(&mut hasher);
             self.last_numbered_row().hash(&mut hasher);

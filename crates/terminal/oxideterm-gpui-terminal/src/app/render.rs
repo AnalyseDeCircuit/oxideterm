@@ -1110,7 +1110,11 @@ impl Render for TerminalPane {
             Some(TerminalElementInput {
                 focus_handle: self.focus_handle.clone(),
                 view: cx.entity(),
-                last_viewport_bounds: self.bounds,
+                // A gutter toggle, precision change or extra line-number digit can
+                // change the available PTY columns without moving the pane.
+                last_viewport_bounds: self
+                    .bounds
+                    .filter(|_| self.viewport_gutter_cells == self.gutter_cells()),
                 last_viewport_scale_factor_bits: self.viewport_scale_factor_bits,
             }),
         )
@@ -1165,6 +1169,7 @@ impl Render for TerminalPane {
         .row_timestamps(row_timestamps)
         .timestamp_precision(self.preferences.timestamp_precision)
         .line_numbers_enabled(self.terminal_line_numbers_enabled)
+        .gutter_buffer_lines(self.gutter_buffer_lines())
         .transparent_background(background.is_some() || self.preferences.transparent_background)
         .ghost_text(self.terminal_ghost_text())
         .viewport_rows(viewport_rows)

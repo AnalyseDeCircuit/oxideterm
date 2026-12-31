@@ -834,6 +834,7 @@ pub struct TerminalPane {
     background_image_completion: Option<gpui::Task<()>>,
     bounds: Option<Bounds<Pixels>>,
     viewport_scale_factor_bits: Option<u32>,
+    viewport_gutter_cells: usize,
     last_pty_resize: Option<(usize, usize, u16, u16)>,
     last_pixel_area: Option<(u32, u32)>,
     pending_pty_resize: Option<(usize, usize, u16, u16)>,
@@ -1987,6 +1988,7 @@ impl TerminalPane {
             background_image_completion: None,
             bounds: None,
             viewport_scale_factor_bits: None,
+            viewport_gutter_cells: 0,
             last_pty_resize: None,
             last_pixel_area: None,
             pending_pty_resize: None,
@@ -7110,6 +7112,7 @@ impl TerminalPane {
         }
         self.bounds = Some(bounds);
         self.viewport_scale_factor_bits = Some(scale_factor.to_bits());
+        self.viewport_gutter_cells = self.gutter_cells();
         if self.cast_grid {
             return;
         }
@@ -7300,15 +7303,28 @@ impl TerminalPane {
             .unwrap_or_else(|| gpui::point(px(0.0), px(0.0)))
     }
 
+    fn gutter_buffer_lines(&self) -> usize {
+        self.snapshot
+            .scrollback_lines
+            .saturating_add(self.snapshot.rows)
+    }
+
+    fn gutter_cells(&self) -> usize {
+        oxideterm_gpui_terminal_view::metrics::terminal_gutter_cells(
+            self.terminal_timestamps_enabled,
+            self.preferences.timestamp_precision,
+            self.terminal_line_numbers_enabled,
+            self.gutter_buffer_lines(),
+        )
+    }
+
     fn timestamp_gutter_width(&self) -> f32 {
         oxideterm_gpui_terminal_view::metrics::terminal_gutter_width(
             &self.metrics,
             self.terminal_timestamps_enabled,
             self.preferences.timestamp_precision,
             self.terminal_line_numbers_enabled,
-            self.snapshot
-                .scrollback_lines
-                .saturating_add(self.snapshot.rows),
+            self.gutter_buffer_lines(),
         )
     }
 

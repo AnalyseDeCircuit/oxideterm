@@ -254,12 +254,7 @@ impl TerminalPane {
         }
         let width = self.metrics.cell_width_f32();
         let output = request.first_col as f32 * width + self.long_line_view.sub_col_px.min(width);
-        let pinned = if output > 0.0 {
-            px(self.timestamp_gutter_width())
-        } else {
-            self.pinned_horizontal_offset()
-        };
-        self.horizontal_scroll_offset_px = (pinned + px(output)).min(self.long_line_limit(&view));
+        self.horizontal_scroll_offset_px = px(output).min(self.long_line_limit(&view));
 
         // A bottom-aligned logical page can start in history. Keep the emulator
         // following live output rather than pinning it to that negative top line.
@@ -358,9 +353,8 @@ impl TerminalPane {
             .max()
             .unwrap_or(start + 1);
         let width = self.metrics.cell_width_f32();
-        let gutter = self.timestamp_gutter_width();
-        let left = gutter + start as f32 * width;
-        let right = gutter + end as f32 * width - view.physical_cols as f32 * width;
+        let left = start as f32 * width;
+        let right = end.saturating_sub(view.physical_cols) as f32 * width;
         let offset = f32::from(self.horizontal_scroll_offset_px).clamp(right.min(left), left);
         let target = px(offset).min(self.long_line_limit(view));
         if target != self.horizontal_scroll_offset_px {

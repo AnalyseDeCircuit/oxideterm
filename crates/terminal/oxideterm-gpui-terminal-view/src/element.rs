@@ -89,9 +89,9 @@ type CursorTrailUpdate = Box<dyn FnMut(&Window, &App) -> Option<TerminalCursorTr
 pub struct TerminalLongLineHorizontalScroll {
     /// Full horizontal position, including columns removed before layout.
     pub total_offset_px: Pixels,
-    /// Timestamp gutter plus output overflow.
+    /// Output overflow beyond the physical grid, excluding fixed gutters.
     pub max_scroll_px: Pixels,
-    /// Only the gutter moves for active input and composition.
+    /// Horizontal offset for pinned gutters, active input and composition.
     pub pinned_offset_px: Pixels,
 }
 
@@ -172,6 +172,7 @@ pub struct TerminalElement<H> {
     row_timestamps: Option<Arc<TerminalRowTimestampStore>>,
     timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
     line_numbers_enabled: bool,
+    gutter_buffer_lines: usize,
     layout_cache: Option<Rc<RefCell<TerminalLayoutCache>>>,
     performance_metrics_enabled: bool,
     viewport_rows: usize,
@@ -993,6 +994,7 @@ impl<H: 'static> TerminalElement<H> {
         let viewport_rows = snapshot.rows;
         let scrollbar_display_offset = snapshot.display_offset as f32;
         Self {
+            gutter_buffer_lines: snapshot.scrollback_lines.saturating_add(snapshot.rows),
             snapshot,
             rendered_images,
             selection,
@@ -1345,6 +1347,13 @@ impl<H: 'static> TerminalElement<H> {
         self
     }
 
+    /// Keep the grid origin aligned with the PTY even when the displayed
+    /// snapshot includes smooth-scroll overscan or excludes folded rows.
+    pub fn gutter_buffer_lines(mut self, lines: usize) -> Self {
+        self.gutter_buffer_lines = lines;
+        self
+    }
+
     pub fn selection_highlight_query(mut self, query: Option<Arc<Zeroizing<String>>>) -> Self {
         self.selection_highlight_query = query;
         self
@@ -1524,9 +1533,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             self.row_timestamps.is_some(),
             self.timestamp_precision,
             self.line_numbers_enabled,
-            self.snapshot
-                .scrollback_lines
-                .saturating_add(self.snapshot.rows),
+            self.gutter_buffer_lines,
         );
         let viewport_timestamp_origin =
             bounds.origin + point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
@@ -1534,8 +1541,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         // baselines and row fills stay crisp at fractional DPI scaling.
         let scroll_y_offset = snap_pixels_to_device(self.scroll_y_offset, window.scale_factor());
         let timestamp_origin = viewport_timestamp_origin + point(px(0.0), scroll_y_offset);
-        // The timestamp gutter and the terminal grid use separate origins so
-        // timestamps remain a paint-only overlay and never affect text runs.
+        // Only output moves horizontally; the gutters stay at the viewport edge.
         let grid_gutter_width = timestamp_gutter_width + self.command_mark_gutter_width;
         let viewport_origin = viewport_timestamp_origin + point(px(grid_gutter_width), px(0.0));
         let origin =
@@ -2066,13 +2072,13 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 rgb(color),
             ));
         }
-        if let Some(horizontal_scrollbar) = terminal_horizontal_scrollbar_for_viewport(
-            f32::from(grid_viewport_width),
-            horizontal.map_or(timestamp_gutter_width, |hs| f32::from(hs.max_scroll_px)),
-            horizontal.map_or(f32::from(self.scroll_x_offset), |hs| {
-                f32::from(hs.total_offset_px)
-            }),
-        ) {
+        if let Some(horizontal) = horizontal
+            && let Some(horizontal_scrollbar) = terminal_horizontal_scrollbar_for_viewport(
+                f32::from(grid_viewport_width),
+                f32::from(horizontal.max_scroll_px),
+                f32::from(horizontal.total_offset_px),
+            )
+        {
             paint_horizontal_scrollbar(
                 horizontal_scrollbar,
                 viewport_origin,
