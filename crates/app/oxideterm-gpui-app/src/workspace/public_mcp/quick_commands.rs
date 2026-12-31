@@ -42,6 +42,7 @@ impl WorkspaceApp {
         self.terminal.update(cx, |terminal, _| {
             terminal.quick_commands.store.reload_from_store()
         });
+        self.sync_terminal_pane_quick_commands(cx);
         self.queue_cloud_sync_dirty_refresh(cx);
         cx.notify();
     }

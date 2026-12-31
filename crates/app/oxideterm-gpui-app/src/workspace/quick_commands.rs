@@ -214,6 +214,7 @@ impl WorkspaceApp {
                 cx.notify();
             }
             QuickCommandsRequest::CheckQuickBarCategory => self.check_quick_bar_category(cx),
+            QuickCommandsRequest::StoreChanged => self.sync_terminal_pane_quick_commands(cx),
             QuickCommandsRequest::Tooltip { id, label, x, y } => {
                 self.queue_workspace_tooltip(id, label, x, y, cx)
             }
@@ -248,6 +249,95 @@ impl WorkspaceApp {
         let (dock, manager) = (views.dock.entity_id(), views.manager.entity_id());
         cx.notify(dock);
         cx.notify(manager);
+    }
+
+    pub(in crate::workspace) fn quick_command_suggestions_for_pane(
+        &self,
+        pane_id: PaneId,
+        cx: &App,
+    ) -> Arc<[oxideterm_gpui_terminal::TerminalQuickCommandSuggestion]> {
+        if !self
+            .settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .quick_commands_enabled
+        {
+            return Arc::from([]);
+        }
+        let target = self.quick_command_context_for_pane(pane_id, cx);
+        let matcher = oxideterm_quick_commands::QuickCommandMatcher::new(target.as_ref());
+        let commands = &self.terminal.read(cx).quick_commands.store.commands;
+        commands
+            .iter()
+            .filter(|command| matcher.allows(command))
+            .map(
+                |command| oxideterm_gpui_terminal::TerminalQuickCommandSuggestion {
+                    id: command.id.clone(),
+                    name: command.name.clone(),
+                    command: command.command.clone(),
+                    description: command.description.clone(),
+                    requires_modal: !command.parameters.is_empty()
+                        || oxideterm_quick_commands::quick_command_has_runtime_substitutions(
+                            &command.command,
+                        )
+                        || command.command.contains(['\n', '\r']),
+                },
+            )
+            .collect::<Vec<_>>()
+            .into()
+    }
+
+    pub(in crate::workspace) fn sync_quick_commands_for_pane(&self, pane_id: PaneId, cx: &mut App) {
+        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+            return;
+        };
+        let suggestions = self.quick_command_suggestions_for_pane(pane_id, cx);
+        pane.update(cx, |pane, cx| pane.set_quick_commands(suggestions, cx));
+    }
+
+    pub(in crate::workspace) fn sync_terminal_pane_quick_commands(&self, cx: &mut App) {
+        let pane_ids: Vec<PaneId> = self.tab_host.read(cx).panes().keys().copied().collect();
+        for pane_id in pane_ids {
+            self.sync_quick_commands_for_pane(pane_id, cx);
+        }
+    }
+
+    pub(in crate::workspace) fn handle_terminal_pane_quick_command_request(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(command) = self
+            .terminal
+            .read(cx)
+            .quick_commands
+            .store
+            .commands
+            .iter()
+            .find(|command| command.id == id)
+            .cloned()
+        else {
+            return false;
+        };
+        if !command.parameters.is_empty()
+            || oxideterm_quick_commands::quick_command_has_runtime_substitutions(&command.command)
+        {
+            // Parameterized or context-substituted quick commands open the fill/confirm
+            // modal rather than auto-running.
+            self.prepare_terminal_quick_commands_panel(window, cx);
+            self.terminal.update(cx, |terminal, _cx| {
+                terminal.quick_commands.request_execution(command)
+            });
+            self.notify_quick_commands_views(cx);
+        } else {
+            // Multi-line plain quick commands fill into the command sender without executing.
+            self.ensure_terminal_command_sender_visible(cx);
+            let sender_id = self.replace_terminal_command_sender_text(command.command, cx);
+            self.focus_terminal_command_sender_input(sender_id, window, cx);
+        }
+        true
     }
 
     pub(in crate::workspace) fn render_terminal_quick_commands_panel(

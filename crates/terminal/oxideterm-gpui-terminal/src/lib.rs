@@ -30,7 +30,7 @@ pub use background_cache::{
 pub use command_facts::{
     LocalShellHistories, SharedTerminalCommandHistory, TerminalAiCommandRecord,
     TerminalAutosuggestCommandRecord, TerminalAutosuggestInputState, TerminalCommandFact,
-    TerminalCommandFactStatus, TerminalHistoryStore,
+    TerminalCommandFactStatus, TerminalHistoryStore, TerminalQuickCommandSuggestion,
 };
 pub use oxideterm_gpui_terminal_view::metrics::TerminalCjkLoader;
 pub use oxideterm_gpui_terminal_view::theme::terminal_highlight_rules;

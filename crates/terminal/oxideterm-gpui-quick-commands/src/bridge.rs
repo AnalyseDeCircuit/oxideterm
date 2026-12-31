@@ -120,6 +120,7 @@ pub enum QuickCommandsRequest {
     ConfirmExecution,
     Insert(String),
     CheckQuickBarCategory,
+    StoreChanged,
     Tooltip {
         id: &'static str,
         label: String,

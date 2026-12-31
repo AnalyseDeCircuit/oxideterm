@@ -216,6 +216,9 @@ pub enum TerminalPaneEvent {
     ToolbarActionInvoked {
         id: SharedString,
     },
+    // Quick commands requiring parameters, runtime tokens, or multi-line editing
+    // route back to the workspace so dialogs and safety policies stay centralized.
+    QuickCommandRequested(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -744,6 +747,7 @@ pub struct TerminalPane {
     command_mark_id_aliases: HashMap<String, String>,
     input_tracker: TerminalInputTracker,
     command_history: SharedTerminalCommandHistory,
+    quick_commands: Arc<[crate::command_facts::TerminalQuickCommandSuggestion]>,
     // Shell integration opens this boundary at a prompt and command submission closes it.
     autosuggest_prompt_active: bool,
     autosuggest_input_start: Option<oxideterm_terminal::TerminalCommandPosition>,
@@ -1894,6 +1898,7 @@ impl TerminalPane {
             command_mark_id_aliases: HashMap::new(),
             input_tracker: TerminalInputTracker::default(),
             command_history: preferences.command_history.clone(),
+            quick_commands: Arc::from([]),
             autosuggest_prompt_active: false,
             autosuggest_input_start: None,
             last_shell_prompt_start_line: None,
@@ -2609,6 +2614,19 @@ impl TerminalPane {
         cx.notify();
     }
 
+    pub fn set_quick_commands(
+        &mut self,
+        commands: Arc<[crate::command_facts::TerminalQuickCommandSuggestion]>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quick_commands == commands {
+            return;
+        }
+        self.quick_commands = commands;
+        self.autosuggest_selected_index = None;
+        cx.notify();
+    }
+
     fn ssh_client_side_history_fallback_active(&self) -> bool {
         self.session_kind == TerminalSessionKind::SshPty
             && self.preferences.ssh_client_side_history_fallback
@@ -2771,8 +2789,52 @@ impl TerminalPane {
         {
             return Vec::new();
         }
-        self.command_history
-            .pane_candidates(&self.input_tracker.value, &mut self.suggestion_cache)
+        let history = self
+            .command_history
+            .pane_candidates(&self.input_tracker.value, &mut self.suggestion_cache);
+        if self.quick_commands.is_empty() {
+            return history;
+        }
+        let quick = crate::command_facts::ranked_quick_command_suggestions(
+            &self.quick_commands,
+            &self.input_tracker.value,
+            8,
+        );
+        crate::command_facts::merge_autosuggest_candidates(quick, history)
+    }
+
+    fn accept_terminal_autosuggest_candidate(
+        &mut self,
+        candidate: &crate::command_facts::TerminalAutosuggestCandidate,
+        from_enter_key: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match &candidate.kind {
+            crate::command_facts::TerminalAutosuggestCandidateKind::History => {
+                let append_enter =
+                    from_enter_key && !self.ssh_client_side_history_fallback_active();
+                self.fill_terminal_autosuggest_command(&candidate.command, append_enter, cx)
+            }
+            crate::command_facts::TerminalAutosuggestCandidateKind::QuickCommand {
+                id,
+                requires_modal,
+                ..
+            } => {
+                if *requires_modal {
+                    // Clear the typed query from the live prompt before opening the
+                    // workspace modal or multi-line command sender.
+                    let _ = self.clear_terminal_autosuggest_input(cx);
+                    self.autosuggest_selected_index = None;
+                    self.close_suggestion_popup();
+                    cx.emit(TerminalPaneEvent::QuickCommandRequested(id.clone()));
+                    cx.notify();
+                    true
+                } else {
+                    // Quick commands always fill without executing to prevent accidental runs.
+                    self.fill_terminal_autosuggest_command(&candidate.command, false, cx)
+                }
+            }
+        }
     }
 
     fn dismiss_terminal_autosuggest(&mut self, cx: &mut Context<Self>) {
@@ -2856,6 +2918,44 @@ impl TerminalPane {
         };
         self.autosuggest_selected_index = None;
         self.autosuggest_dismissed_query = Some(command.to_string());
+        self.send_user_protocol_bytes(&bytes, cx);
+        true
+    }
+
+    fn clear_terminal_autosuggest_input(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.input_tracker.untracked {
+            return false;
+        }
+        let state = self.input_tracker.state();
+        let fallback = self.ssh_client_side_history_fallback_active();
+        let mode = {
+            let terminal = self.terminal.lock();
+            let mode = terminal.mode();
+            if fallback || self.input_tracker.recovered_from_screen {
+                if !self.history_input_available(mode) {
+                    return false;
+                }
+                let snapshot = terminal.snapshot();
+                if fallback && !ssh_history_input_echoed(&snapshot, &self.input_tracker.value) {
+                    return false;
+                }
+                if self.input_tracker.recovered_from_screen {
+                    let confirmed = self
+                        .autosuggest_input_start
+                        .and_then(|start| interactions::terminal_prompt_input(&snapshot, start));
+                    if confirmed.as_deref().map(|text| text.as_str()) != Some(state.value.as_str())
+                    {
+                        return false;
+                    }
+                }
+            }
+            mode
+        };
+        let Some(bytes) = interactions::terminal_autosuggest_clear_bytes(&state, mode) else {
+            return false;
+        };
+        self.autosuggest_selected_index = None;
+        self.autosuggest_dismissed_query = None;
         self.send_user_protocol_bytes(&bytes, cx);
         true
     }

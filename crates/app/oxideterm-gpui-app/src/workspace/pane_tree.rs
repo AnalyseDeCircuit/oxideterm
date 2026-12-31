@@ -9,6 +9,7 @@ use oxideterm_terminal_triggers::SavedConnectionKind;
 enum TerminalPaneInteraction {
     PrivilegePromptSubmit,
     ContextAction,
+    QuickCommand(String),
 }
 
 struct ActivePaneSplitTarget {
@@ -794,6 +795,12 @@ impl WorkspaceApp {
                 TerminalPaneInteraction::ContextAction,
                 cx,
             ),
+            TerminalPaneEvent::QuickCommandRequested(id) => self.deliver_terminal_pane_interaction(
+                pane_id,
+                window_handle,
+                TerminalPaneInteraction::QuickCommand(id),
+                cx,
+            ),
         }
     }
 
@@ -843,7 +850,7 @@ impl WorkspaceApp {
                         if let Some(pane) =
                             workspace.tab_host.read(cx).panes().get(&pane_id).cloned()
                         {
-                            pane.update(cx, |pane, _cx| match interaction {
+                            pane.update(cx, |pane, _cx| match &interaction {
                                 TerminalPaneInteraction::PrivilegePromptSubmit => {
                                     pane.take_privilege_prompt_submit_request();
                                 }
@@ -851,6 +858,7 @@ impl WorkspaceApp {
                                     pane.take_context_action_request();
                                     pane.take_archive_path_request();
                                 }
+                                TerminalPaneInteraction::QuickCommand(_) => {}
                             });
                         }
                         return;
@@ -862,6 +870,9 @@ impl WorkspaceApp {
                         }
                         TerminalPaneInteraction::ContextAction => workspace
                             .handle_terminal_context_action_request_for_pane(pane_id, window, cx),
+                        TerminalPaneInteraction::QuickCommand(id) => {
+                            workspace.handle_terminal_pane_quick_command_request(&id, window, cx)
+                        }
                     };
                     if handled {
                         cx.notify();
@@ -883,6 +894,7 @@ impl WorkspaceApp {
             tab_host.bind_terminal_location(session_id, TerminalLocation { tab_id, pane_id });
         });
         self.refresh_terminal_trigger_pane(pane_id, cx);
+        self.sync_quick_commands_for_pane(pane_id, cx);
         self.debug_assert_terminal_location(session_id, cx);
     }
 

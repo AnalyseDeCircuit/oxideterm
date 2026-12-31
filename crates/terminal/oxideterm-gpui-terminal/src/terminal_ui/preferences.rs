@@ -409,6 +409,7 @@ impl TerminalUiPreferences {
             autosuggest_labels: TerminalAutosuggestLabels {
                 selection_shortcut: Some(selection_shortcut),
                 history_source: i18n.t("terminal.command_bar.source_history"),
+                quick_command_source: i18n.t("terminal.command_bar.source_quick_command"),
                 navigation_hint: i18n.t("terminal.autosuggest.navigation_hint"),
                 dismiss_hint: i18n.t("terminal.autosuggest.dismiss_hint"),
             },

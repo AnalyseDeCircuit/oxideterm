@@ -326,6 +326,7 @@ impl WorkspaceApp {
         self.terminal.update(cx, |terminal, _| {
             terminal.quick_commands.store.reload_from_store()
         });
+        self.sync_terminal_pane_quick_commands(cx);
         self.settings_workspace.update(cx, |settings, _| {
             settings.acknowledge_external_store_state()
         });
@@ -371,6 +372,7 @@ impl WorkspaceApp {
                 self.terminal.update(cx, |terminal, _| {
                     terminal.quick_commands.store.reload_from_store()
                 });
+                self.sync_terminal_pane_quick_commands(cx);
                 if let Some(envelope) = outcome.sensitive_credentials_envelope.as_mut() {
                     self.apply_oxide_import_portable_secrets(envelope, cx);
                 }

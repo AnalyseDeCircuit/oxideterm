@@ -107,6 +107,7 @@ pub fn normalize_terminal_command_suggestions(
 fn terminal_command_suggestion_kind_key(kind: TerminalCommandSuggestionKind) -> &'static str {
     match kind {
         TerminalCommandSuggestionKind::History => "history",
+        TerminalCommandSuggestionKind::QuickCommand => "quick_command",
         TerminalCommandSuggestionKind::Command => "command",
         TerminalCommandSuggestionKind::Subcommand => "subcommand",
         TerminalCommandSuggestionKind::Option => "option",

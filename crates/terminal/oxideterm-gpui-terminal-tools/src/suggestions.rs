@@ -4,7 +4,9 @@
 use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{StatusPillOptions, StatusTone, icons::LucideIcon, status_pill};
 use oxideterm_i18n::I18n;
-use oxideterm_terminal::command_completion::TerminalCommandSuggestion;
+use oxideterm_terminal::command_completion::{
+    TerminalCommandSuggestion, TerminalCommandSuggestionKind,
+};
 use oxideterm_theme::ThemeTokens;
 pub type Click = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub enum SuggestionAction<'a> {
@@ -227,6 +229,7 @@ impl SuggestionMenu<'_> {
 
             let suggestion_for_click = suggestion.clone();
             let active = highlighted == Some(index);
+            let is_quick_command = suggestion.kind == TerminalCommandSuggestionKind::QuickCommand;
             menu = menu.child(
                 div()
                     .id(("command-history-row", index))
@@ -260,6 +263,15 @@ impl SuggestionMenu<'_> {
                             cx.stop_propagation();
                         }
                     })
+                    .when(is_quick_command, |row| {
+                        row.child(
+                            gpui::svg()
+                                .path("lucide/zap.svg")
+                                .size(px(14.0))
+                                .flex_none()
+                                .text_color(rgb(theme.accent)),
+                        )
+                    })
                     .child(
                         div()
                             .min_w(px(0.0))
@@ -289,9 +301,14 @@ impl SuggestionMenu<'_> {
                     .child(status_pill(
                         &self.tokens,
                         self.i18n.t(suggestion.source_label_key),
-                        StatusPillOptions::new(StatusTone::Neutral).compact(),
+                        StatusPillOptions::new(if is_quick_command {
+                            StatusTone::Accent
+                        } else {
+                            StatusTone::Neutral
+                        })
+                        .compact(),
                     ))
-                    .when(show_history, |row| {
+                    .when(show_history && !is_quick_command, |row| {
                         let command_to_remove =
                             zeroize::Zeroizing::new(suggestion.insert_text.clone());
                         row.child((self.button)(

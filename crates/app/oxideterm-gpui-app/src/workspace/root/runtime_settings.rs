@@ -505,6 +505,9 @@ impl WorkspaceApp {
         {
             self.sync_terminal_command_sender_appearance(cx);
         }
+        if old_bar.quick_commands_enabled != bar.quick_commands_enabled {
+            self.sync_terminal_pane_quick_commands(cx);
+        }
         if visual || locale_changed {
             self.sync_search_editor_appearance(cx);
         }

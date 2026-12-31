@@ -91,6 +91,7 @@ impl PublicMcpSyncOwner for SyncOwner<'_, '_> {
                 workspace.terminal.update(cx, |terminal, _| {
                     terminal.quick_commands.store.reload_from_store()
                 });
+                workspace.sync_terminal_pane_quick_commands(cx);
                 workspace.bootstrap_native_plugin_runtime(cx);
                 workspace.invalidate_cloud_sync_snapshot_caches(cx);
                 workspace.refresh_cloud_sync_local_dirty_state(cx);

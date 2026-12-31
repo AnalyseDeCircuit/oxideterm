@@ -605,6 +605,7 @@ pub struct TerminalNotice {
 pub struct TerminalAutosuggestLabels {
     pub selection_shortcut: Option<String>,
     pub history_source: String,
+    pub quick_command_source: String,
     pub navigation_hint: String,
     pub dismiss_hint: String,
 }
@@ -614,6 +615,7 @@ impl Default for TerminalAutosuggestLabels {
         Self {
             selection_shortcut: None,
             history_source: "history".to_string(),
+            quick_command_source: "quick".to_string(),
             navigation_hint: "{{select}} select · {{run}} run · Click fill".into(),
             dismiss_hint: "{{dismiss}} close · {{remove}} remove".into(),
         }

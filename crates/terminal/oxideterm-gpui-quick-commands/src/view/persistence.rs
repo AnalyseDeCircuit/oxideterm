@@ -205,8 +205,11 @@ impl QuickCommandsView {
             }
             true
         });
-        if applied && matches!(edit, Edit::DeleteCategory(_)) {
-            self.dispatch(QuickCommandsRequest::CheckQuickBarCategory, None, cx);
+        if applied {
+            if matches!(edit, Edit::DeleteCategory(_)) {
+                self.dispatch(QuickCommandsRequest::CheckQuickBarCategory, None, cx);
+            }
+            self.dispatch(QuickCommandsRequest::StoreChanged, None, cx);
         }
         if matches!(edit, Edit::Import(_)) {
             let notice = if let Some(count) = outcome.imported {

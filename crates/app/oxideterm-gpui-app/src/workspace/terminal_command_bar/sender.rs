@@ -102,7 +102,10 @@ impl WorkspaceApp {
                 let cursor = self
                     .ime_active_selection_offset(target)
                     .map_or(draft.len(), |offset| byte_index_for_utf16(draft, offset));
-                self.terminal_command_sender_spec_suggestions(draft, cursor)
+                let mut suggestions =
+                    self.terminal_command_sender_quick_command_suggestions(draft, cx);
+                suggestions.extend(self.terminal_command_sender_spec_suggestions(draft, cursor));
+                suggestions
             }
             CompactSuggestionMode::History => {
                 let draft = Zeroizing::new(draft.to_string());
@@ -117,6 +120,12 @@ impl WorkspaceApp {
         suggestion: &TerminalCommandSuggestion,
         cx: &mut Context<Self>,
     ) {
+        if suggestion.insert_text.contains(['\n', '\r']) {
+            let _ = self.replace_terminal_command_sender_text(suggestion.insert_text.clone(), cx);
+            self.ime_marked_text = None;
+            self.show_active_input_caret(cx);
+            return;
+        }
         let mut draft = Zeroizing::new(
             self.terminal_command_sender
                 .read(cx)

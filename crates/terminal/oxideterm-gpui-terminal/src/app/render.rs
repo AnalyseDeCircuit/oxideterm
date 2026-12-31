@@ -163,7 +163,7 @@ fn terminal_autosuggest_highlight_ranges(
             .collect()
     } else {
         let mut remaining = query.chars().peekable();
-        normalized
+        let subseq: Vec<_> = normalized
             .chars()
             .zip(&source_ranges)
             .filter_map(|(ch, range)| {
@@ -174,7 +174,12 @@ fn terminal_autosuggest_highlight_ranges(
                     None
                 }
             })
-            .collect()
+            .collect();
+        if remaining.peek().is_some() {
+            Vec::new()
+        } else {
+            subseq
+        }
     };
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
     for range in matched {
@@ -1568,9 +1573,29 @@ impl TerminalPane {
         let row_height = tokens.metrics.ui_text_sm + tokens.metrics.ui_menu_item_padding_y * 2.0;
         let header_height = 28.0;
         let footer_height = 44.0;
-        let has_long_command = candidates
-            .iter()
-            .any(|candidate| candidate.command.chars().count() > 48);
+        let has_long_command = candidates.iter().any(|candidate| {
+            candidate.command.chars().count() > 48 || candidate.command.contains(['\n', '\r'])
+        });
+        let has_quick = candidates.iter().any(|candidate| {
+            matches!(
+                candidate.kind,
+                crate::command_facts::TerminalAutosuggestCandidateKind::QuickCommand { .. }
+            )
+        });
+        let has_history = candidates.iter().any(|candidate| {
+            matches!(
+                candidate.kind,
+                crate::command_facts::TerminalAutosuggestCandidateKind::History
+            )
+        });
+        let header_source = match (has_quick, has_history) {
+            (true, false) => labels.quick_command_source.clone(),
+            (true, true) => format!(
+                "{} · {}",
+                labels.quick_command_source, labels.history_source
+            ),
+            _ => labels.history_source.clone(),
+        };
         let desired_height = header_height
             + footer_height
             + row_height * candidates.len() as f32
@@ -1609,9 +1634,16 @@ impl TerminalPane {
             .track_scroll(&self.autosuggest_scroll);
         for (index, candidate) in candidates.iter().enumerate() {
             let active = selected == Some(index);
-            let fill_command = zeroize::Zeroizing::new(candidate.command.clone());
-            let remove_command = zeroize::Zeroizing::new(candidate.command.clone());
-            let highlights = terminal_autosuggest_highlight_ranges(&candidate.command, query)
+            let candidate_for_click = candidate.clone();
+            let display_command = if candidate.command.contains(['\n', '\r']) {
+                candidate
+                    .command
+                    .replace("\r\n", " ↵ ")
+                    .replace(['\n', '\r'], " ↵ ")
+            } else {
+                candidate.command.clone()
+            };
+            let highlights = terminal_autosuggest_highlight_ranges(&display_command, query)
                 .into_iter()
                 .map(|range| {
                     (
@@ -1622,6 +1654,20 @@ impl TerminalPane {
                         },
                     )
                 });
+            let (icon_path, icon_color, quick_name) = match &candidate.kind {
+                crate::command_facts::TerminalAutosuggestCandidateKind::History => {
+                    ("lucide/history.svg", rgb(tokens.ui.text_muted), None)
+                }
+                crate::command_facts::TerminalAutosuggestCandidateKind::QuickCommand {
+                    name,
+                    ..
+                } => ("lucide/zap.svg", rgb(tokens.ui.accent), Some(name.clone())),
+            };
+            let remove_command = matches!(
+                candidate.kind,
+                crate::command_facts::TerminalAutosuggestCandidateKind::History
+            )
+            .then(|| zeroize::Zeroizing::new(candidate.command.clone()));
             rows = rows.child(
                 div()
                     .id(("terminal-autosuggest-row", index))
@@ -1650,16 +1696,20 @@ impl TerminalPane {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            this.fill_terminal_autosuggest_command(&fill_command, false, cx);
+                            this.accept_terminal_autosuggest_candidate(
+                                &candidate_for_click,
+                                false,
+                                cx,
+                            );
                             cx.stop_propagation();
                         }),
                     )
                     .child(
                         gpui::svg()
-                            .path("lucide/history.svg")
+                            .path(icon_path)
                             .size(px(14.0))
                             .flex_none()
-                            .text_color(rgb(tokens.ui.text_muted)),
+                            .text_color(icon_color),
                     )
                     .child(
                         div()
@@ -1668,41 +1718,75 @@ impl TerminalPane {
                             .truncate()
                             .font_family(mono_font.clone())
                             .child(
-                                gpui::StyledText::new(candidate.command.clone())
-                                    .with_highlights(highlights),
+                                gpui::StyledText::new(display_command).with_highlights(highlights),
                             ),
                     )
-                    .child(
-                        div()
-                            .id(("terminal-autosuggest-remove", index))
-                            .size(px(20.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(tokens.radii.sm))
-                            .when(!active, |button| {
-                                button
-                                    .invisible()
-                                    .group_hover("terminal-autosuggest-row", |style| {
-                                        style.visible()
-                                    })
-                            })
-                            .hover(|button| button.bg(rgb(tokens.ui.bg_hover)))
-                            .child(
-                                gpui::svg()
-                                    .path("lucide/trash-2.svg")
-                                    .size(px(13.0))
-                                    .text_color(rgb(tokens.ui.text_muted)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.remove_terminal_autosuggest_command(&remove_command, cx);
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    ),
+                    .when_some(quick_name, |row, name| {
+                        let name_highlights = terminal_autosuggest_highlight_ranges(&name, query)
+                            .into_iter()
+                            .map(|range| {
+                                (
+                                    range,
+                                    gpui::HighlightStyle {
+                                        color: Some(rgb(tokens.ui.accent).into()),
+                                        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                                        ..Default::default()
+                                    },
+                                )
+                            });
+                        row.child(
+                            div()
+                                .max_w(px(150.0))
+                                .flex_none()
+                                .truncate()
+                                .rounded(px(tokens.radii.sm))
+                                .bg(rgba((tokens.ui.accent << 8) | 0x1a))
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .text_size(px(10.0))
+                                .line_height(px(14.0))
+                                .text_color(rgb(tokens.ui.text_secondary))
+                                .child(
+                                    gpui::StyledText::new(name).with_highlights(name_highlights),
+                                ),
+                        )
+                    })
+                    .when_some(remove_command, |row, remove_command| {
+                        row.child(
+                            div()
+                                .id(("terminal-autosuggest-remove", index))
+                                .size(px(20.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(tokens.radii.sm))
+                                .when(!active, |button| {
+                                    button
+                                        .invisible()
+                                        .group_hover("terminal-autosuggest-row", |style| {
+                                            style.visible()
+                                        })
+                                })
+                                .hover(|button| button.bg(rgb(tokens.ui.bg_hover)))
+                                .child(
+                                    gpui::svg()
+                                        .path("lucide/trash-2.svg")
+                                        .size(px(13.0))
+                                        .text_color(rgb(tokens.ui.text_muted)),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.remove_terminal_autosuggest_command(
+                                            &remove_command,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                    }),
             );
         }
         let menu = menu_content(tokens)
@@ -1726,7 +1810,7 @@ impl TerminalPane {
                     .border_color(rgb(tokens.ui.border))
                     .text_size(px(tokens.metrics.ui_text_xs))
                     .text_color(rgb(tokens.ui.text_muted))
-                    .child(labels.history_source.clone())
+                    .child(header_source)
                     .child(
                         self.preferences
                             .i18n

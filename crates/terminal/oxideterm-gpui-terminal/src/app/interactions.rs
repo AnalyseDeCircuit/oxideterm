@@ -704,6 +704,12 @@ impl TerminalPane {
                     self.autosuggest_selected_index = None;
                     return false;
                 };
+                if !matches!(
+                    candidate.kind,
+                    crate::command_facts::TerminalAutosuggestCandidateKind::History
+                ) {
+                    return false;
+                }
                 let command = Zeroizing::new(candidate.command.clone());
                 self.remove_terminal_autosuggest_command(&command, cx);
                 true
@@ -713,13 +719,11 @@ impl TerminalPane {
                     // WindTerm leaves the list unselected so Enter keeps the shell's normal meaning.
                     return false;
                 };
-                let Some(candidate) = candidates.get(index) else {
+                let Some(candidate) = candidates.get(index).cloned() else {
                     self.autosuggest_selected_index = None;
                     return false;
                 };
-                let command = Zeroizing::new(candidate.command.clone());
-                let append_enter = !self.ssh_client_side_history_fallback_active();
-                self.fill_terminal_autosuggest_command(&command, append_enter, cx);
+                self.accept_terminal_autosuggest_candidate(&candidate, true, cx);
                 // Failed validation must not turn suggestion acceptance into a plain Enter.
                 self.autosuggest_selected_index = None;
                 cx.notify();
@@ -4332,6 +4336,19 @@ pub(super) fn terminal_autosuggest_edit_bytes(
         bytes.push(b'\r');
     }
     Some(bytes)
+}
+
+pub(super) fn terminal_autosuggest_clear_bytes(
+    state: &TerminalAutosuggestInputState,
+    mode: TermMode,
+) -> Option<Zeroizing<Vec<u8>>> {
+    if !state.is_cursor_at_end || state.cursor_index != state.value.len() || state.value.is_empty()
+    {
+        return None;
+    }
+    Some(Zeroizing::new(free_type_current_command_delete_bytes(
+        state, mode,
+    )?))
 }
 
 fn free_type_current_command_delete_bytes(

@@ -1,6 +1,98 @@
 use super::*;
 use crate::workspace::terminal_command_sender::CompactSuggestionMode;
 impl WorkspaceApp {
+    pub(in crate::workspace) fn terminal_command_sender_quick_command_suggestions(
+        &self,
+        input: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<TerminalCommandSuggestion> {
+        if !self
+            .settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .quick_commands_enabled
+        {
+            return Vec::new();
+        }
+        let query = input.trim_start();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let target = self
+            .active_pane_id(cx)
+            .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx));
+        let matcher = oxideterm_quick_commands::QuickCommandMatcher::new(target.as_ref());
+        let folded_query = zeroize::Zeroizing::new(query.to_lowercase());
+        let commands = &self.terminal.read(cx).quick_commands.store.commands;
+        let mut ranked: Vec<(f64, &oxideterm_quick_commands::QuickCommand)> = Vec::new();
+        for command in commands {
+            if !matcher.allows(command) || command.command.trim().is_empty() {
+                continue;
+            }
+            if command.command == query {
+                continue;
+            }
+            let command_score = if command.command.starts_with(query) {
+                1000.0 + query.len() as f64 * 8.0
+            } else {
+                let folded = zeroize::Zeroizing::new(command.command.to_lowercase());
+                oxideterm_terminal::folded_autosuggest_score(&folded, &folded_query, query.len())
+            };
+            let name_score = if command.name.starts_with(query) {
+                1000.0 + query.len() as f64 * 8.0
+            } else {
+                let folded = zeroize::Zeroizing::new(command.name.to_lowercase());
+                oxideterm_terminal::folded_autosuggest_score(&folded, &folded_query, query.len())
+            };
+            let score = command_score.max(name_score);
+            if score > 0.0 {
+                ranked.push((score, command));
+            }
+        }
+        const MAX_QUICK_COMMAND_SUGGESTIONS: usize = 6;
+        ranked.sort_unstable_by(|(left_score, left), (right_score, right)| {
+            right_score
+                .total_cmp(left_score)
+                .then_with(|| left.name.cmp(&right.name))
+                .then_with(|| left.command.cmp(&right.command))
+        });
+        ranked.truncate(MAX_QUICK_COMMAND_SUGGESTIONS);
+        ranked
+            .into_iter()
+            .map(|(score, command)| {
+                let label = if command.command.contains(['\n', '\r']) {
+                    command
+                        .command
+                        .replace("\r\n", " ↵ ")
+                        .replace(['\n', '\r'], " ↵ ")
+                } else {
+                    command.command.clone()
+                };
+                let description = match command.description.as_deref().map(str::trim) {
+                    Some(desc) if !desc.is_empty() && desc != command.name => {
+                        Some(format!("{} · {desc}", command.name))
+                    }
+                    _ => Some(command.name.clone()),
+                };
+                let risk = classify_command_risk(&command.command);
+                TerminalCommandSuggestion {
+                    kind: oxideterm_terminal::command_completion::TerminalCommandSuggestionKind::QuickCommand,
+                    label,
+                    insert_text: command.command.clone(),
+                    description,
+                    executable: false,
+                    replacement: 0..input.len(),
+                    group_label_key: "terminal.command_bar.group_quick_commands",
+                    source_label_key: "terminal.command_bar.source_quick_command",
+                    score,
+                    risk,
+                    inline_safe: false,
+                }
+            })
+            .collect()
+    }
+
     pub(in crate::workspace) fn terminal_command_sender_spec_suggestions(
         &self,
         input: &str,

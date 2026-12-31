@@ -19,6 +19,7 @@ pub struct TerminalCommandSuggestion {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalCommandSuggestionKind {
     History,
+    QuickCommand,
     Command,
     Subcommand,
     Option,
