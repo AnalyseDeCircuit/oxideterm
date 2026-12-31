@@ -291,6 +291,9 @@ impl WorkspaceApp {
                 }
             }
             FileManagerRequest::WindowInteractionChanged => cx.notify(),
+            FileManagerRequest::OpenSqlitePreview { path, name } => {
+                self.open_local_sqlite_preview_active_window(PathBuf::from(path), name, cx);
+            }
             FileManagerRequest::Notice {
                 title,
                 description,

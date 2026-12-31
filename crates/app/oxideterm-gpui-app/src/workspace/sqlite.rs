@@ -306,6 +306,57 @@ impl WorkspaceApp {
         .detach();
     }
 
+    pub(in crate::workspace) fn open_local_sqlite_preview_active_window(
+        &mut self,
+        path: PathBuf,
+        display_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(window_handle) = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next())
+        else {
+            return;
+        };
+        cx.spawn(async move |workspace, cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.open_sqlite_tab(
+                        path,
+                        Some(display_name),
+                        SqliteOpenMode::ReadOnly,
+                        window,
+                        cx,
+                    );
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::workspace) fn open_sftp_file_in_sqlite_active_window(
+        &mut self,
+        pane: SftpPane,
+        file: &SftpFileEntry,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(window_handle) = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next())
+        else {
+            return;
+        };
+        let file = file.clone();
+        cx.spawn(async move |workspace, cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.open_sftp_file_in_sqlite(pane, &file, window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::workspace) fn open_sftp_file_in_sqlite(
         &mut self,
         pane: SftpPane,

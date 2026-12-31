@@ -6,6 +6,7 @@
 //! Owns `rusqlite` connection lifecycle, schema introspection, paginated table
 //! browsing, SQL execution, transactionally staged edits, and result export.
 
+pub mod backend;
 mod bookmarks;
 mod charts;
 mod codegen;
@@ -28,6 +29,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+pub use backend::SqliteDatabaseBackend;
 pub use bookmarks::{
     MAX_RECENT_SQLITE_DATABASES, SqliteBookmarkEntry, SqliteLibraryData, SqliteLibraryStore,
     is_sqlite_database_filename, is_sqlite_database_path,

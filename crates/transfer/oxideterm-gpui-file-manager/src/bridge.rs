@@ -103,6 +103,10 @@ pub enum FileManagerRequest {
     ClearTooltip(String),
     SaveBookmarksWidth(i64),
     WindowInteractionChanged,
+    OpenSqlitePreview {
+        path: String,
+        name: String,
+    },
 }
 
 pub enum FileManagerPointer {
