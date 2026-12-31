@@ -629,6 +629,7 @@ pub struct TerminalPane {
     selection_highlight_cache: Option<SelectionHighlightCache>,
     preferences: TerminalUiPreferences,
     sheet_corners: oxideterm_gpui_terminal_view::surface::TerminalSheetCorners,
+    native_backdrop: bool,
     settings: TerminalUiSettings,
     theme: TerminalUiTheme,
     theme_transition: Option<TerminalThemeTransition>,
@@ -2016,6 +2017,7 @@ impl TerminalPane {
             window_subscriptions,
             preferences,
             sheet_corners: Default::default(),
+            native_backdrop: false,
         };
         pane.sync_terminal_output_events_enabled();
         cx.on_release(|pane, cx| {
@@ -7346,6 +7348,15 @@ impl TerminalPane {
         } else {
             0.0
         }
+    }
+
+    /// Detached windows reuse the same pane but have an opaque native backdrop.
+    pub fn set_native_backdrop(&mut self, enabled: bool) -> bool {
+        if self.native_backdrop == enabled {
+            return false;
+        }
+        self.native_backdrop = enabled;
+        true
     }
 
     pub fn set_sheet_corners(

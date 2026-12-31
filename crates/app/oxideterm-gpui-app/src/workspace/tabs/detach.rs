@@ -1648,10 +1648,14 @@ impl WorkspaceApp {
             window,
             cx,
         );
-        let has_background_image = self.background_surface_active(tab_background_key(&tab_kind));
         let window_background_layer =
             self.render_workspace_window_background(window_background, window, cx);
         let has_window_background = window_background_layer.is_some();
+        // This window has an opaque root; in-app glass alone is not a wallpaper.
+        let has_background_image = has_window_background
+            || self
+                .terminal_background_preferences(tab_background_key(&tab_kind))
+                .is_some();
 
         let window_content = div()
             .size_full()

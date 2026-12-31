@@ -194,8 +194,21 @@ impl Render for WorkspaceShell {
         let glass_tint = (cfg!(target_os = "macos")
             && oxideterm_gpui_ui::in_app_frosted_glass_enabled())
         .then(|| oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&env.tokens));
-        // Docked panels and rails own their tint, as do tabs over a window wallpaper.
-        let canvas_tint = glass_tint.filter(|_| slots.background.is_none());
+        // Pages and terminal panes own their own base colors, even in mixed splits.
+        let tab_bar = match (
+            slots.tab_bar,
+            glass_tint.filter(|_| slots.background.is_none()),
+        ) {
+            (Some(bar), Some(tint)) => Some(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .bg(tint)
+                    .child(bar)
+                    .into_any_element(),
+            ),
+            (bar, _) => bar,
+        };
         let main_content = div()
             .flex_1()
             .debug_selector(|| "workspace-main-content".into())
@@ -234,8 +247,7 @@ impl Render for WorkspaceShell {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .when_some(canvas_tint, |column, tint| column.bg(tint))
-                .children(slots.tab_bar)
+                .children(tab_bar)
                 .child(main_content);
             let sheet = div()
                 .flex_1()
@@ -347,8 +359,7 @@ impl Render for WorkspaceShell {
                 .flex_col()
                 .min_w(px(env.tokens.metrics.min_main_width))
                 .overflow_hidden()
-                .when_some(canvas_tint, |column, tint| column.bg(tint))
-                .children(slots.tab_bar)
+                .children(tab_bar)
                 .child(main_content)
         };
         slots

@@ -1602,7 +1602,7 @@ impl PaneHost for WorkspaceApp {
     }
     fn mount_pane(
         &mut self,
-        _tab: TabId,
+        tab: TabId,
         pane_id: PaneId,
         content: PaneContent,
         split: bool,
@@ -1617,6 +1617,13 @@ impl PaneHost for WorkspaceApp {
                     self.render_knowledge_workspace_surface()
                 } else {
                     self.render_tab_content_for_id(page_id, &page.kind, None, window, cx)
+                };
+                let content = if self.workbench_glass(window)
+                    && self.window_background_preferences().is_none()
+                {
+                    self.glass_page(content)
+                } else {
+                    content
                 };
                 Some(MountedPane {
                     title: page.title,
@@ -1654,8 +1661,13 @@ impl PaneHost for WorkspaceApp {
                     left: edges.left,
                     right: edges.right,
                 };
+                // An opaque window would mix the application palette into the
+                // terminal instead of revealing a native backdrop.
+                let native_backdrop =
+                    self.native_vibrancy_active() && !self.tab_host.read(cx).is_detached(tab);
                 pane.update(cx, |pane, cx| {
-                    if pane.set_sheet_corners(sheet_corners) {
+                    let backdrop_changed = pane.set_native_backdrop(native_backdrop);
+                    if pane.set_sheet_corners(sheet_corners) || backdrop_changed {
                         cx.notify();
                     }
                 });

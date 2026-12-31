@@ -16,8 +16,12 @@ pub fn tab_base_background(tokens: &ThemeTokens) -> Rgba {
 /// Main canvas tint for in-app frosted glass: ~5% more opaque than docked sidebars
 /// so center background gaps match sidebar frosted density instead of looking clear.
 pub fn in_app_frosted_glass_canvas_background(tokens: &ThemeTokens) -> Rgba {
-    let opacity = (crate::modal::in_app_frosted_glass_opacity() + 0.05).clamp(0.0, 1.0);
-    color_with_alpha(tokens.ui.bg, (opacity * 255.0).round() as u32)
+    glass_canvas_tint(tokens.ui.bg)
+}
+
+pub fn glass_canvas_tint(color: u32) -> Rgba {
+    let opacity = (crate::modal::in_app_frosted_glass_opacity() + GLASS_CANVAS_TINT_STEP).min(1.0);
+    color_with_alpha(color, (opacity * 255.0).round() as u32)
 }
 
 fn frosted_glass_card_budget_limit(base_opacity: f32, target_opacity: f32) -> f32 {
@@ -33,7 +37,7 @@ const GLASS_CANVAS_TINT_STEP: f32 = 0.05;
 const GLASS_CARD_STEP_OVER_CANVAS: f32 = 0.05;
 const GLASS_CONTEXT_CARD_STEP: f32 = 0.10;
 
-fn glass_budget_colors(tokens: &ThemeTokens) -> Vec<gpui::Hsla> {
+fn glass_budget_colors(tokens: &ThemeTokens) -> [gpui::Hsla; 6] {
     [
         tokens.ui.bg,
         tokens.ui.bg_panel,
@@ -42,16 +46,14 @@ fn glass_budget_colors(tokens: &ThemeTokens) -> Vec<gpui::Hsla> {
         tokens.ui.bg_sunken,
         tokens.ui.bg_secondary,
     ]
-    .into_iter()
     .map(|color| rgb(color).into())
-    .collect()
 }
 
 fn frosted_glass_tab_budget(tokens: &ThemeTokens, limit: f32, content: AnyElement) -> AnyElement {
     TabSurface {
         content,
         limit: (limit.clamp(0.0, 1.0) * 255.0).round() / 255.0,
-        colors: Some(glass_budget_colors(tokens)),
+        colors: glass_budget_colors(tokens),
         hover: Some((rgb(tokens.ui.bg_hover).into(), TAB_HOVER_MAX_ALPHA)),
     }
     .into_any_element()
@@ -60,8 +62,7 @@ fn frosted_glass_tab_budget(tokens: &ThemeTokens, limit: f32, content: AnyElemen
 /// Budget over the workbench canvas tint so cards reach (canvas + step) effective
 /// opacity over backdrop without painting a second base tint or blur pass.
 pub fn frosted_glass_page_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
-    let base_opacity =
-        (crate::modal::in_app_frosted_glass_opacity() + GLASS_CANVAS_TINT_STEP).clamp(0.0, 1.0);
+    let base_opacity = in_app_frosted_glass_canvas_background(tokens).a;
     let target_opacity = base_opacity + GLASS_CARD_STEP_OVER_CANVAS;
     let limit = frosted_glass_card_budget_limit(base_opacity, target_opacity);
     frosted_glass_tab_budget(tokens, limit, content)
@@ -107,18 +108,14 @@ pub fn tab_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
     TabSurface {
         content,
         limit: (max_alpha * 255.0).round() / 255.0,
-        colors: Some(
-            [
-                tokens.ui.bg,
-                tokens.ui.bg_panel,
-                tokens.ui.bg_card,
-                tokens.ui.bg_elevated,
-                tokens.ui.bg_sunken,
-            ]
-            .into_iter()
-            .map(|color| rgb(color).into())
-            .collect(),
-        ),
+        colors: [
+            tokens.ui.bg,
+            tokens.ui.bg_panel,
+            tokens.ui.bg_card,
+            tokens.ui.bg_elevated,
+            tokens.ui.bg_sunken,
+        ]
+        .map(|color| rgb(color).into()),
         hover: Some((rgb(tokens.ui.bg_hover).into(), TAB_HOVER_MAX_ALPHA)),
     }
     .into_any_element()
@@ -131,20 +128,20 @@ pub fn opaque_control_surface(content: impl IntoElement) -> AnyElement {
     TabSurface {
         content: content.into_any_element(),
         limit: 1.0,
-        colors: None,
+        colors: [],
         hover: None,
     }
     .into_any_element()
 }
 
-struct TabSurface {
+struct TabSurface<const N: usize> {
     content: AnyElement,
     limit: f32,
-    colors: Option<Vec<gpui::Hsla>>,
+    colors: [gpui::Hsla; N],
     hover: Option<(gpui::Hsla, f32)>,
 }
 
-impl gpui::Element for TabSurface {
+impl<const N: usize> gpui::Element for TabSurface<N> {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -188,8 +185,7 @@ impl gpui::Element for TabSurface {
         window: &mut gpui::Window,
         cx: &mut gpui::App,
     ) {
-        let colors: &[gpui::Hsla] = self.colors.as_ref().map_or(&[], |colors| colors.as_slice());
-        window.with_surface_tint_limit(self.limit, colors, self.hover, |window| {
+        window.with_surface_tint_limit(self.limit, &self.colors, self.hover, |window| {
             self.content.paint(window, cx);
         });
     }

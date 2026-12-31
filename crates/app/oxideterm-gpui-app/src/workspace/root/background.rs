@@ -291,8 +291,7 @@ impl WorkspaceApp {
             .map(|(id, pane)| (*id, pane.clone()))
             .collect();
         let layout = self.terminal_layout(cx);
-        let transparent = self.terminal_pane_transparent();
-        let workbench_canvas_tint = self.terminal_workbench_canvas_tint();
+        let (transparent, workbench_canvas_tint) = self.terminal_canvas_flags();
         let mut backgrounds = HashMap::new();
         for (id, pane) in panes {
             let key = layout
@@ -337,6 +336,28 @@ impl WorkspaceApp {
         Some(self.render_workspace_background_layer(window_background, background, window, cx))
     }
 
+    pub(in crate::workspace) fn workbench_glass(&self, window: &Window) -> bool {
+        // Detached windows have an opaque root and no native workbench backdrop.
+        cfg!(target_os = "macos")
+            && oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+            && self
+                .window_registry
+                .handle_for_role(window_registry::WindowRole::Main)
+                .is_some_and(|main| main.window_id() == window.window_handle().window_id())
+    }
+
+    pub(in crate::workspace) fn glass_page(&self, content: AnyElement) -> AnyElement {
+        // The base must be outside the nested card budget.
+        div()
+            .size_full()
+            .bg(oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&self.tokens))
+            .child(oxideterm_gpui_ui::surface::frosted_glass_page_surface(
+                &self.tokens,
+                content,
+            ))
+            .into_any_element()
+    }
+
     pub(in crate::workspace) fn wrap_content_background(
         &mut self,
         window_background: &Entity<window_shell::WorkspaceWindowBackgroundEntity>,
@@ -345,35 +366,18 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let glass = cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled();
-        let Some(background_key) = background_key else {
-            if glass && self.window_background_preferences().is_none() {
-                return oxideterm_gpui_ui::surface::frosted_glass_page_surface(
-                    &self.tokens,
-                    content,
-                );
-            }
-            return if self.window_background_preferences().is_some() {
-                oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
-            } else {
-                content
-            };
-        };
-        if matches!(background_key, "terminal" | "local_terminal") {
+        if matches!(background_key, Some("terminal" | "local_terminal")) {
             return content;
         }
-        let has_wallpaper = self.window_background_preferences().is_some()
-            || self
-                .terminal_background_preferences(background_key)
-                .is_some();
-        let content = if glass && !has_wallpaper {
-            oxideterm_gpui_ui::surface::frosted_glass_page_surface(&self.tokens, content)
-        } else if self.background_surface_active(background_key) {
+        let background = background_key.and_then(|key| self.terminal_background_preferences(key));
+        let content = if background.is_some() || self.window_background_preferences().is_some() {
             oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
+        } else if self.workbench_glass(window) {
+            self.glass_page(content)
         } else {
             content
         };
-        let Some(background) = self.terminal_background_preferences(background_key) else {
+        let Some(background) = background else {
             return content;
         };
         div()

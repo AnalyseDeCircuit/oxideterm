@@ -1816,14 +1816,15 @@ impl WorkspaceApp {
             self.settings_store.path(),
             session_log_settings.directory.as_deref(),
         );
+        let (transparent_background, workbench_canvas_tint) = self.terminal_canvas_flags();
         TerminalUiPreferences::from_settings(
             settings,
             &self.i18n,
             oxideterm_gpui_terminal::terminal_ui::TerminalWindowPreferences {
                 render_policy: self.render_policy,
                 background: self.pane_background(background_key, cx),
-                transparent_background: self.terminal_pane_transparent(),
-                workbench_canvas_tint: self.terminal_workbench_canvas_tint(),
+                transparent_background,
+                workbench_canvas_tint,
                 theme: TerminalUiTheme::from_tokens(self.tokens),
                 terminal_encoding: session_terminal_encoding(terminal.terminal_encoding),
                 session_log_directory,
@@ -1880,15 +1881,14 @@ impl WorkspaceApp {
         self.background_image_preferences()
     }
 
-    pub(in crate::workspace) fn terminal_pane_transparent(&self) -> bool {
-        self.window_background_preferences().is_some()
-            || (cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled())
-    }
-
-    pub(in crate::workspace) fn terminal_workbench_canvas_tint(&self) -> bool {
-        cfg!(target_os = "macos")
-            && oxideterm_gpui_ui::in_app_frosted_glass_enabled()
-            && self.window_background_preferences().is_none()
+    pub(in crate::workspace) fn terminal_canvas_flags(&self) -> (bool, bool) {
+        // A transparent pane exposes the window wallpaper. Glass without a
+        // wallpaper uses a single tinted terminal base instead.
+        let wallpaper = self.window_background_preferences().is_some();
+        let tint = !wallpaper
+            && cfg!(target_os = "macos")
+            && oxideterm_gpui_ui::in_app_frosted_glass_enabled();
+        (wallpaper, tint)
     }
 
     pub(in crate::workspace) fn window_background_preferences(
