@@ -4937,7 +4937,7 @@ impl TerminalPane {
         self.mark_terminal_content_changed(cx);
         self.set_selection(None);
         self.set_search_query(None, None, cx);
-        self.reset_command_marks_for_terminal_reset();
+        self.clear_host_command_marks();
         cx.notify();
     }
 
@@ -5832,6 +5832,8 @@ impl TerminalPane {
             TerminalEvent::SessionRestarted => {
                 self.command_fact_ledger.interrupt_audit_commands();
                 self.invalidate_open_marks(TerminalCommandMarkClosedBy::SessionLost);
+                self.mark_window.pending_host_clears = 0;
+                self.mark_window.cleared_alias = None;
                 self.mime_grant = None;
                 self.mime_sender = None;
                 self.program_activity = Default::default();
@@ -6069,7 +6071,10 @@ impl TerminalPane {
                 TerminalEventEffect::default()
             }
             TerminalEvent::ShellIntegration(event) => {
-                if event.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd {
+                let current = self.mark_window.pending_host_clears == 0;
+                if current
+                    && event.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd
+                {
                     // A shell can return in the same read as the last nested echo.
                     if self.mark_window.inference.input.is_some() {
                         let mode = self.terminal.lock().maintenance_mode();
@@ -6078,7 +6083,7 @@ impl TerminalPane {
                     self.retire_inference();
                 }
                 self.autosuggest_input_start = match event.kind {
-                    oxideterm_terminal::ShellIntegrationEventKind::CommandStart => {
+                    oxideterm_terminal::ShellIntegrationEventKind::CommandStart if current => {
                         Some(oxideterm_terminal::TerminalCommandPosition {
                             line: event.line,
                             column: event.col,
@@ -6086,8 +6091,11 @@ impl TerminalPane {
                     }
                     _ => None,
                 };
-                if self.ssh_client_side_history_fallback_active()
-                    || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart
+                // A delayed prompt redraw must not cancel history navigation
+                // started after the pane requested a clear.
+                if current
+                    && (self.ssh_client_side_history_fallback_active()
+                        || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart)
                 {
                     self.reset_history_input();
                 }
@@ -6098,7 +6106,7 @@ impl TerminalPane {
                 );
                 match event.kind {
                     oxideterm_terminal::ShellIntegrationEventKind::PromptStart => {
-                        self.last_shell_prompt_start_line = Some(event.line);
+                        self.last_shell_prompt_start_line = current.then_some(event.line);
                     }
                     oxideterm_terminal::ShellIntegrationEventKind::CommandStart => {}
                     oxideterm_terminal::ShellIntegrationEventKind::OutputStart
@@ -6106,7 +6114,8 @@ impl TerminalPane {
                         self.last_shell_prompt_start_line = None;
                     }
                 }
-                if let Some(prompt) = &mut self.ai_command_prompt
+                if current
+                    && let Some(prompt) = &mut self.ai_command_prompt
                     && self
                         .command_fact_ledger
                         .ai_command_status(&prompt.command_id)
@@ -6146,11 +6155,40 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CommandMark(event) => {
+                if self.mark_window.pending_host_clears != 0
+                    && !matches!(event, TerminalCommandMarkEvent::HostCleared { .. })
+                {
+                    self.record_cleared_command_event(event);
+                    return TerminalEventEffect::default();
+                }
                 if !matches!(event, TerminalCommandMarkEvent::HistoryTrimmed { .. }) {
                     self.materialize_command_origin();
                 }
                 // Command boundaries drive AI ownership even when their visual marks are hidden.
                 match event {
+                    TerminalCommandMarkEvent::HostCleared {
+                        count,
+                        cols,
+                        rows,
+                        prompt_start,
+                        input_start,
+                    } => {
+                        self.mark_window.pending_host_clears =
+                            self.mark_window.pending_host_clears.saturating_sub(count);
+                        if self.mark_window.pending_host_clears != 0 {
+                            return TerminalEventEffect::default();
+                        }
+                        if let Some(submission) = self.mark_window.cleared_submission.take() {
+                            self.command_fact_ledger
+                                .retire_cleared_submission(*submission);
+                        }
+                        self.autosuggest_input_start = input_start;
+                        self.last_shell_prompt_start_line = prompt_start.map(|point| point.line);
+                        self.command_reflow_pending = self
+                            .last_pty_resize
+                            .is_some_and(|(width, height, _, _)| (cols, rows) != (width, height));
+                        self.snapshot_dirty = true;
+                    }
                     TerminalCommandMarkEvent::Bookmark(mark) => {
                         self.command_marks.push(mark);
                         self.trim_command_marks();
@@ -6209,6 +6247,10 @@ impl TerminalPane {
                         self.trim_command_marks();
                     }
                     TerminalCommandMarkEvent::Closed(mut mark) => {
+                        if mark.detached_from_grid() {
+                            self.close_cleared_command(mark);
+                            return TerminalEventEffect::notify();
+                        }
                         if let Some(frontend_command_id) =
                             self.command_mark_id_aliases.get(&mark.command_id).cloned()
                         {

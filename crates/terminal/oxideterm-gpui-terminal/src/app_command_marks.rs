@@ -1,5 +1,11 @@
 #[derive(Default)]
 struct CommandMarkWindow {
+    // The parser acknowledges consecutive clears together, in output order.
+    pending_host_clears: u64,
+    // Only a running command may still receive a shell result after its rows disappear.
+    cleared_alias: Option<(String, String)>,
+    // A matching shell execution may already be queued behind the pane submission.
+    cleared_submission: Option<Box<TerminalCommandMark>>,
     inference: command_inference::CommandInference,
     // The latest audited input can precede the first shell execution event.
     pending_audit: Option<TerminalCommandMark>,
@@ -751,7 +757,90 @@ impl TerminalPane {
         self.clear_visual_command_marks();
     }
 
+    fn clear_host_command_marks(&mut self) {
+        self.materialize_command_origin();
+        let pending = self.mark_window.pending_host_clears + 1;
+        let mut alias = self.mark_window.cleared_alias.take();
+        let mut submission = self.mark_window.cleared_submission.take();
+        if let Some(mark) = self.mark_window.pending_audit.take() {
+            submission = Some(Box::new(mark));
+        } else if let Some(mark) = self
+            .command_marks
+            .drain(..)
+            .rev()
+            .find(|m| !m.is_closed && !m.inferred())
+        {
+            if mark.detection_source == TerminalCommandMarkDetectionSource::ShellIntegration {
+                alias = self.command_mark_id_aliases.iter().find_map(|(shell, id)| {
+                    (id == &mark.command_id).then(|| (shell.clone(), id.clone()))
+                });
+            } else {
+                submission = Some(Box::new(mark));
+            }
+        }
+        if let Some(prompt) = &mut self.ai_command_prompt {
+            prompt.observation = PromptObservation::Unknown;
+            prompt.prompt_start_line = None;
+        }
+        self.clear_visual_command_marks();
+        self.mark_window.pending_host_clears = pending;
+        self.mark_window.cleared_alias = alias;
+        self.mark_window.cleared_submission = submission;
+        self.command_fact_ledger.reflow_visual_ranges(&[]);
+        self.autosuggest_input_start = None;
+        self.last_shell_prompt_start_line = None;
+        if self.input_tracker.recovered_from_screen {
+            self.input_tracker.invalidate();
+            self.input_tracker.screen_recovery_allowed = true;
+            self.close_suggestion_popup();
+        }
+    }
+
+    fn record_cleared_command_event(&mut self, event: TerminalCommandMarkEvent) {
+        match event {
+            TerminalCommandMarkEvent::Created(mut mark) => {
+                if let Some(candidate) = self.mark_window.cleared_submission.take()
+                    && let Some(source) = self.matching_submission_source(&candidate, &mark)
+                {
+                    let shell = std::mem::replace(&mut mark.command_id, candidate.command_id);
+                    self.mark_window.cleared_alias = Some((shell, mark.command_id.clone()));
+                    mark.submitted_by = Some(source);
+                }
+                // A queued execution predates any new pane submission. Keep its
+                // audit trail without closing or highlighting the new command.
+                let mut live = crate::command_facts::PaneFacts::default();
+                let submitted =
+                    !self.command_marks.is_empty() || self.mark_window.pending_audit.is_some();
+                if submitted {
+                    self.command_fact_ledger.swap_pane(&mut live);
+                }
+                self.command_fact_ledger
+                    .set_audit_context(self.terminal.lock().audit_context());
+                self.command_fact_ledger.create_from_mark(&mark);
+                if submitted {
+                    self.command_fact_ledger.swap_pane(&mut live);
+                } else {
+                    self.command_fact_ledger.reflow_visual_ranges(&[]);
+                }
+            }
+            TerminalCommandMarkEvent::Closed(mark) => self.close_cleared_command(mark),
+            _ => {}
+        }
+    }
+
+    fn close_cleared_command(&mut self, mut mark: TerminalCommandMark) {
+        if let Some((_, id)) = self
+            .mark_window
+            .cleared_alias
+            .take_if(|(shell, _)| *shell == mark.command_id)
+        {
+            mark.command_id = id;
+        }
+        self.command_fact_ledger.close_from_mark(&mark);
+    }
+
     fn invalidate_open_marks(&mut self, reason: TerminalCommandMarkClosedBy) {
+        self.mark_window.cleared_submission = None;
         self.mark_window.pending_audit = None;
         self.retire_inference();
         self.materialize_command_origin();
