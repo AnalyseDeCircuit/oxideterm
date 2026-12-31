@@ -9,12 +9,14 @@ version = "0.1.0"
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 rusqlite = { version = "0.37", features = ["bundled", "column_decltype", "hooks", "limits"] }
 futures.workspace = true
 hex-simd.workspace = true
 image.workspace = true
 memchr.workspace = true
 oxideterm-atomic-file.workspace = true
+oxideterm-db-core.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
