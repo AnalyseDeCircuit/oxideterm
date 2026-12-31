@@ -17,7 +17,7 @@ use oxideterm_gpui_ui::{
         TauriBackdropRole, dialog_content, overlay_content_boundary, rounded_shell_child_radius,
         staged_overlay_root, staged_overlay_scrim,
     },
-    motion::{ExitPhase, MotionDuration},
+    motion::{ExitPhase, MotionDuration, UserSegmentedControlMotionState},
     virtual_list::*,
 };
 use oxideterm_i18n::I18n;
@@ -413,6 +413,7 @@ impl PaletteStyle {
                                                 virtual_rows.rows[row_index],
                                                 &virtual_rows,
                                                 selected_index,
+                                                &palette.selection_motion,
                                             )
                                         })
                                         .collect::<Vec<_>>()
@@ -613,6 +614,7 @@ impl PaletteStyle {
         detail_highlights: &[usize],
         index: usize,
         selected_index: Option<usize>,
+        selection_motion: &UserSegmentedControlMotionState,
     ) -> AnyElement {
         let disabled = ranked.item.disabled;
         let selected = !disabled && selected_index == Some(index);
@@ -698,7 +700,7 @@ impl PaletteStyle {
                         .border_1()
                         .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
                 });
-            self.palette.selection_motion.render_vertical(
+            selection_motion.render_vertical(
                 COMMAND_PALETTE_SELECTION_MOTION_ID,
                 index,
                 &self.tokens,
@@ -845,6 +847,7 @@ impl PaletteStyle {
         row: CommandPaletteVirtualRow,
         results: &PaletteResults<A>,
         selected_index: Option<usize>,
+        selection_motion: &UserSegmentedControlMotionState,
     ) -> AnyElement {
         match row {
             CommandPaletteVirtualRow::Heading {
@@ -856,6 +859,7 @@ impl PaletteStyle {
                 &results.details[item_index],
                 item_index,
                 selected_index,
+                selection_motion,
             ),
             CommandPaletteVirtualRow::Empty => div()
                 .w_full()
