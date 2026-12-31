@@ -4,7 +4,7 @@ use super::helpers::{
     ForwardButtonVariant, ForwardRowCorners, forward_addresses, forwards_palette_color,
     forwards_theme_border, forwards_theme_border_half, forwards_theme_card_bg,
     forwards_theme_card_surface, forwards_theme_hover_bg, forwards_theme_panel_bg,
-    forwards_theme_sunken_bg, forwards_theme_with_alpha, forwards_transparent,
+    forwards_theme_with_alpha, forwards_transparent,
 };
 use super::{
     AnyElement, App, ButtonOptions, ButtonRadius, ButtonSize, ClipboardItem, Context,
@@ -307,6 +307,7 @@ impl ForwardsView {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .child(self.render_forwards_quick_button(
                         "forwards.quick.jupyter",
@@ -429,9 +430,30 @@ impl ForwardsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .child(self.render_forwards_section_title(self.i18n.t("forwards.table.title")))
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                self.render_forwards_section_title(
+                                    self.i18n.t("forwards.table.title"),
+                                ),
+                            )
+                            .when(forward_count > 0, |header| {
+                                header.child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(format!("({forward_count})")),
+                                )
+                            }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -486,17 +508,12 @@ impl ForwardsView {
             )
             .child({
                 let modern = self.tokens.is_modern_shell();
-                let card_radius = if modern {
-                    self.tokens.radii.lg
-                } else {
-                    self.tokens.radii.lg
-                };
+                let card_radius = self.tokens.radii.lg;
                 let card = div()
-                    .min_h(px(100.0))
                     .w_full()
                     .overflow_hidden()
                     .rounded(px(card_radius))
-                    .when(modern, |el| el.clip_rounded())
+                    .clip_rounded()
                     .border_1()
                     .border_color(if modern {
                         oxideterm_gpui_ui::control_border_color(&self.tokens)
@@ -605,16 +622,18 @@ impl ForwardsView {
             } else {
                 forwards_theme_border(theme.border, has_background)
             })
-            .text_size(px(self.tokens.metrics.ui_text_sm))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(theme.text_muted))
-            .child(self.forward_cell(1.2, self.i18n.t("ssh_tunnel.name")))
-            .child(self.forward_cell(0.9, self.i18n.t("forwards.table.type")))
+            .child(self.forward_cell(1.0, self.i18n.t("ssh_tunnel.name")))
+            .child(self.forward_cell(0.75, self.i18n.t("forwards.table.type")))
             .child(self.forward_cell(1.35, self.i18n.t("forwards.table.local_address")))
             .child(self.forward_cell(1.35, self.i18n.t("forwards.table.remote_address")))
-            .child(self.forward_cell(1.6, self.i18n.t("forwards.table.status")))
+            .child(self.forward_cell(1.75, self.i18n.t("forwards.table.status")))
             .child(
                 div()
-                    .w(px(128.0))
+                    .w(px(116.0))
+                    .flex_none()
                     .pr(px(16.0))
                     .text_align(gpui::TextAlign::Right)
                     .child(self.render_forward_ui_text(self.i18n.t("forwards.table.actions"))),
@@ -634,6 +653,7 @@ impl ForwardsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let (local, remote) = forward_addresses(&rule);
         let active = matches!(
             rule.status,
@@ -644,30 +664,73 @@ impl ForwardsView {
         let rule_for_restart = rule.clone();
         let rule_for_delete = rule.clone();
         let rule_for_edit = rule.clone();
+        let hover_bg = if has_background {
+            forwards_theme_hover_bg(theme.bg_hover, true)
+        } else {
+            forwards_theme_with_alpha(theme.bg_hover, if theme.is_light() { 0x80 } else { 0x99 })
+        };
+        let tunnel_name_cell = match tunnel_name.filter(|name| !name.trim().is_empty()) {
+            Some(name) => self.forward_cell_element(
+                1.0,
+                self.render_forward_ui_text(name)
+                    .truncate()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .into_any_element(),
+            ),
+            None => self.forward_cell_element(
+                1.0,
+                div()
+                    .text_color(rgb(theme.text_muted))
+                    .child("—")
+                    .into_any_element(),
+            ),
+        };
+        let remote_cell = if rule.forward_type == ForwardType::Dynamic
+            && rule.target_host == "0.0.0.0"
+            && rule.target_port == 0
+        {
+            self.forward_cell_element(
+                1.35,
+                div()
+                    .text_color(rgb(theme.text_muted))
+                    .child("—")
+                    .into_any_element(),
+            )
+        } else {
+            self.forward_mono_cell(1.35, remote)
+        };
 
         self.forward_row_base(
             FORWARDS_TABLE_ROW_H,
-            forwards_theme_sunken_bg(theme.bg_sunken, has_background),
+            forwards_transparent(),
             if rounded_bottom {
                 ForwardRowCorners::Bottom
             } else {
                 ForwardRowCorners::None
             },
         )
-        .border_b_1()
-        .border_color(forwards_theme_border_half(theme.border, has_background))
-        .hover(move |row| row.bg(forwards_theme_hover_bg(theme.bg_hover, has_background)))
+        .when(!rounded_bottom, |row| {
+            row.border_b_1().border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                forwards_theme_border_half(theme.border, has_background)
+            })
+        })
+        .hover(move |row| row.bg(hover_bg))
         .text_size(px(self.tokens.metrics.ui_text_sm))
-        .child(self.forward_cell(1.2, tunnel_name.unwrap_or_else(|| "—".into())))
-        .child(self.forward_cell_element(0.9, self.render_forward_type_badge(rule.forward_type)))
+        .child(tunnel_name_cell)
+        .child(self.forward_cell_element(0.75, self.render_forward_type_badge(rule.forward_type)))
         .child(self.render_forward_address_cell(&rule, local, tab_id, cx))
-        .child(self.forward_mono_cell(1.35, remote))
-        .child(self.forward_cell_element(1.6, self.render_forward_status(&rule.status, stats)))
+        .child(remote_cell)
+        .child(self.forward_cell_element(1.75, self.render_forward_status(&rule.status, stats)))
         .child(
             div()
-                .w(px(128.0))
+                .w(px(116.0))
+                .flex_none()
                 .pr(px(10.0))
                 .flex()
+                .items_center()
                 .justify_end()
                 .gap(px(4.0))
                 .when(active, |actions| {
@@ -801,9 +864,11 @@ impl ForwardsView {
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
+                .min_w_0()
                 .truncate()
                 .font_family(self.forward_mono_font())
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(self.tokens.ui.text))
                 .hover({
                     let accent = self.tokens.ui.accent;

@@ -1,8 +1,8 @@
 pub(crate) const FORWARDS_PAGE_PADDING: f32 = 16.0; // Tauri p-4
 pub(crate) const FORWARDS_SECTION_GAP: f32 = 24.0; // Tauri space-y-6
 pub(crate) const FORWARDS_TABLE_HEADER_H: f32 = 34.0; // Tauri px-4 py-2 text-sm
-pub(crate) const FORWARDS_TABLE_ROW_H: f32 = 42.0;
-pub(crate) const FORWARDS_TYPE_BADGE_H: f32 = 20.0;
+pub(crate) const FORWARDS_TABLE_ROW_H: f32 = 46.0;
+pub(crate) const FORWARDS_TYPE_BADGE_H: f32 = 22.0;
 pub(crate) const FORWARDS_BG_ACTIVE_THEME_ALPHA: u32 = 0x99; // Nested fills share the tab's sidebar-bounded tint budget.
 pub(crate) const FORWARDS_BG_ACTIVE_HOVER_ALPHA: u32 = 0x80; // Tauri [data-bg-active] bg-hover 50%
 pub(crate) const FORWARDS_BG_ACTIVE_SUNKEN_ALPHA: u32 = 0x59; // Tauri [data-bg-active] bg-sunken 35%
@@ -20,5 +20,5 @@ pub(crate) const FORWARDS_SECTION_LIST_INITIAL_ITEM_COUNT: usize = 5;
 pub(crate) const FORWARDS_SECTION_LIST_ESTIMATED_HEIGHT: f32 = 180.0;
 pub(crate) const FORWARDS_SECTION_LIST_OVERSCAN: usize = 2;
 pub(crate) const FORWARDS_TABLE_ROW_LIST_INITIAL_ITEM_COUNT: usize = 0;
-pub(crate) const FORWARDS_TABLE_ROW_LIST_ESTIMATED_HEIGHT: f32 = 42.0;
+pub(crate) const FORWARDS_TABLE_ROW_LIST_ESTIMATED_HEIGHT: f32 = 46.0;
 pub(crate) const FORWARDS_TABLE_ROW_LIST_OVERSCAN: usize = 8;

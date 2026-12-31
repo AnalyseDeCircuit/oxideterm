@@ -5,8 +5,8 @@ use super::helpers::{
     RemotePortOwnership, classify_remote_ports, format_bytes, forward_status_key, forward_type_key,
     forwards_palette_alpha, forwards_palette_color, forwards_text_has_cjk, forwards_theme_border,
     forwards_theme_border_half, forwards_theme_card_bg, forwards_theme_card_surface,
-    forwards_theme_hover_bg, forwards_theme_panel_bg, forwards_theme_sunken_bg,
-    forwards_theme_with_alpha, forwards_transparent,
+    forwards_theme_hover_bg, forwards_theme_panel_bg, forwards_theme_with_alpha,
+    forwards_transparent,
 };
 use super::{
     AnyElement, App, ButtonOptions, ButtonRadius, ButtonSize, Context, DetectedPort,
@@ -20,21 +20,28 @@ use super::{
 impl ForwardsView {
     pub(super) fn render_forward_type_badge(&self, forward_type: ForwardType) -> AnyElement {
         let theme = self.tokens.ui;
-        let accent = match forward_type {
-            ForwardType::Local => theme.info,
-            ForwardType::Remote => theme.accent,
-            ForwardType::Dynamic => theme.warning,
+        let modern = self.tokens.is_modern_shell();
+        let (accent, icon) = match forward_type {
+            ForwardType::Local => (theme.info, LucideIcon::ArrowRight),
+            ForwardType::Remote => (theme.accent, LucideIcon::ArrowLeft),
+            ForwardType::Dynamic => (theme.warning, LucideIcon::Network),
         };
         div()
+            .flex_none()
             .h(px(FORWARDS_TYPE_BADGE_H))
             .px_2()
             .flex()
             .items_center()
-            .rounded(px(self.tokens.radii.sm))
-            .bg(forwards_palette_alpha(accent, 0x24))
+            .gap(px(4.0))
+            .when(modern, |badge| badge.rounded_full())
+            .when(!modern, |badge| badge.rounded(px(self.tokens.radii.sm)))
+            .border_1()
+            .border_color(forwards_palette_alpha(accent, 0x38))
+            .bg(forwards_palette_alpha(accent, 0x1a))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(rgb(accent))
+            .child(Self::render_lucide_icon(icon, 11.0, rgb(accent)))
             .child(self.render_forward_ui_text(forward_type_key(forward_type, &self.i18n)))
             .into_any_element()
     }
@@ -46,42 +53,56 @@ impl ForwardsView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let (dot, text_color) = match status {
-            ForwardStatus::Active => (theme.success, theme.text_muted),
+            ForwardStatus::Active => (theme.success, theme.success),
             ForwardStatus::Stopped => (theme.text_muted, theme.text_muted),
             ForwardStatus::Suspended => (theme.warning, theme.warning),
-            ForwardStatus::Starting => (theme.info, theme.text_muted),
-            ForwardStatus::Error => (theme.error, theme.text_muted),
+            ForwardStatus::Starting => (theme.info, theme.info),
+            ForwardStatus::Error => (theme.error, theme.error),
         };
         div()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .text_size(px(self.tokens.metrics.ui_text_sm))
-            .text_color(rgb(text_color))
+            .gap(px(8.0))
+            .min_w_0()
             .child(
                 div()
-                    .size(px(8.0))
-                    .rounded_full()
-                    .bg(forwards_palette_color(dot)),
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(text_color))
+                    .child(
+                        div()
+                            .size(px(7.0))
+                            .rounded_full()
+                            .bg(forwards_palette_color(dot)),
+                    )
+                    .child(self.render_forward_ui_text(self.i18n.t(forward_status_key(status)))),
             )
-            .child(self.render_forward_ui_text(self.i18n.t(forward_status_key(status))))
             .when_some(stats, |row, stats| {
                 row.child(
                     div()
-                        .ml_2()
+                        .min_w_0()
+                        .truncate()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .bg(forwards_theme_with_alpha(theme.bg_hover, 0x73))
                         .flex()
                         .items_center()
                         .gap(px(4.0))
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_size(px(11.0))
                         .font_features(oxideterm_gpui_ui::tabular_nums_features())
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(Self::render_lucide_icon(
                             LucideIcon::Activity,
-                            12.0,
+                            11.0,
                             rgb(self.tokens.ui.text_muted),
                         ))
                         .child(format!(
-                            "{}/{} | ↑{} ↓{}",
+                            "{}/{} · ↑{} ↓{}",
                             stats.active_connections,
                             stats.connection_count,
                             format_bytes(stats.bytes_sent),
@@ -436,6 +457,7 @@ impl ForwardsView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
@@ -456,6 +478,7 @@ impl ForwardsView {
                                 header.child(
                                     div()
                                         .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                         .text_color(rgb(theme.text_muted))
                                         .child(format!("({visible_port_count})")),
                                 )
@@ -465,6 +488,7 @@ impl ForwardsView {
                         header.child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(self.render_remote_port_filter_chip(
@@ -512,25 +536,43 @@ impl ForwardsView {
                         )
                     }),
             )
-            .child(
-                forwards_theme_card_surface(
-                    div()
-                        .rounded(px(self.tokens.radii.lg))
-                        .border_1()
-                        .border_color(forwards_theme_border(theme.border, has_background))
-                        .overflow_hidden()
-                        .bg(forwards_theme_card_bg(theme.bg_card, has_background)),
-                    theme.bg_card,
-                )
-                .child(
+            .child({
+                let modern = self.tokens.is_modern_shell();
+                let header_bg = if modern && !has_background && theme.is_light() {
+                    rgb(theme.bg_secondary)
+                } else {
+                    forwards_theme_panel_bg(theme.bg_panel, has_background)
+                };
+                let card = div()
+                    .rounded(px(self.tokens.radii.lg))
+                    .overflow_hidden()
+                    .clip_rounded()
+                    .border_1()
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::control_border_color(&self.tokens)
+                    } else {
+                        forwards_theme_border(theme.border, has_background)
+                    })
+                    .bg(forwards_theme_card_bg(theme.bg_card, has_background));
+                let card = if modern {
+                    card
+                } else {
+                    forwards_theme_card_surface(card, theme.bg_card)
+                };
+                card.child(
                     self.forward_row_base(
                         FORWARDS_TABLE_HEADER_H,
-                        forwards_theme_panel_bg(theme.bg_panel, has_background),
+                        header_bg,
                         ForwardRowCorners::Top,
                     )
                     .border_b_1()
-                    .border_color(forwards_theme_border(theme.border, has_background))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .border_color(if modern {
+                        oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+                    } else {
+                        forwards_theme_border(theme.border, has_background)
+                    })
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(theme.text_muted))
                     .child(self.forward_cell(1.0, self.i18n.t("forwards.detection.port")))
                     .child(self.forward_cell(1.4, self.i18n.t("forwards.detection.bindAddr")))
@@ -538,6 +580,7 @@ impl ForwardsView {
                     .child(
                         div()
                             .w(px(128.0))
+                            .flex_none()
                             .pr(px(16.0))
                             .text_align(gpui::TextAlign::Right)
                             .child(
@@ -613,8 +656,8 @@ impl ForwardsView {
                         has_background,
                         cx,
                     )
-                })),
-            )
+                }))
+            })
             .into_any_element()
     }
 
@@ -708,12 +751,18 @@ impl ForwardsView {
         let row_bg = if ownership == RemotePortOwnership::OtherSshTunnel {
             forwards_palette_alpha(theme.warning, 0x12)
         } else {
-            forwards_theme_sunken_bg(theme.bg_sunken, has_background)
+            forwards_transparent()
         };
         let port_color = match ownership {
             RemotePortOwnership::MyRemoteForward => rgb(theme.accent),
             RemotePortOwnership::OtherSshTunnel => rgb(theme.warning),
             RemotePortOwnership::Service => rgb(theme.success),
+        };
+        let modern = self.tokens.is_modern_shell();
+        let hover_bg = if has_background {
+            forwards_theme_hover_bg(theme.bg_hover, true)
+        } else {
+            forwards_theme_with_alpha(theme.bg_hover, if theme.is_light() { 0x80 } else { 0x99 })
         };
         self.forward_row_base(
             FORWARDS_TABLE_ROW_H,
@@ -724,9 +773,14 @@ impl ForwardsView {
                 ForwardRowCorners::None
             },
         )
-        .border_b_1()
-        .border_color(forwards_theme_border_half(theme.border, has_background))
-        .hover(move |row| row.bg(forwards_theme_hover_bg(theme.bg_hover, has_background)))
+        .when(!rounded_bottom, |row| {
+            row.border_b_1().border_color(if modern {
+                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, has_background)
+            } else {
+                forwards_theme_border_half(theme.border, has_background)
+            })
+        })
+        .hover(move |row| row.bg(hover_bg))
         .text_size(px(self.tokens.metrics.ui_text_sm))
         .child(
             self.forward_cell_element(
@@ -913,6 +967,7 @@ impl ForwardsView {
             div()
                 .truncate()
                 .font_family(self.forward_mono_font())
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .child(text)
                 .into_any_element(),
         )
@@ -923,6 +978,8 @@ impl ForwardsView {
             .flex_grow(flex)
             .flex_basis(px(0.0))
             .min_w(px(0.0))
+            .flex()
+            .items_center()
             .px_4()
             .child(child)
             .into_any_element()
