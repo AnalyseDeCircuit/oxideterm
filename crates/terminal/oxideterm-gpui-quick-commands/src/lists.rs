@@ -149,16 +149,20 @@ impl TerminalQuickCommandsState {
         let store = &self.store;
         let mut lists = store.lists.borrow_mut();
         let category = &store.active_category;
-        let available = if self.manager_open {
-            None
+        let query = Zeroizing::new(store.query.trim().to_lowercase());
+        let (available_category, available_all) = if self.manager_open {
+            (None, None)
         } else {
-            Some(
-                lists
-                    .available(&store.data, target)
-                    .groups
-                    .get(category)
-                    .cloned()
-                    .unwrap_or_default(),
+            let available = lists.available(&store.data, target);
+            (
+                Some(
+                    available
+                        .groups
+                        .get(category)
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+                Some(available.ordered.clone()),
             )
         };
         if let Some(list) = &lists.filtered
@@ -168,51 +172,64 @@ impl TerminalQuickCommandsState {
         {
             return list.rows.clone();
         }
-        let candidates = available.unwrap_or_else(|| {
-            if let Some((id, rows)) = &lists.managed
-                && id == category
-            {
-                return rows.clone();
-            }
-            let rows: Rows = Arc::new(
-                store
-                    .commands
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.category == *category)
-                    .map(|(index, _)| CommandRow {
-                        source: store.data.clone(),
-                        index,
-                    })
-                    .collect(),
-            );
-            lists.managed = Some((category.clone(), rows.clone()));
-            rows
-        });
-        let query = Zeroizing::new(store.query.trim().to_lowercase());
         let rows = if query.is_empty() {
-            candidates
+            available_category.unwrap_or_else(|| {
+                if let Some((id, rows)) = &lists.managed
+                    && id == category
+                {
+                    return rows.clone();
+                }
+                let rows: Rows = Arc::new(
+                    store
+                        .commands
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.category == *category)
+                        .map(|(index, _)| CommandRow {
+                            source: store.data.clone(),
+                            index,
+                        })
+                        .collect(),
+                );
+                lists.managed = Some((category.clone(), rows.clone()));
+                rows
+            })
         } else {
             lists
                 .search
                 .resize_with(store.commands.len(), OnceCell::new);
-            Arc::new(
-                candidates
-                    .iter()
-                    .filter(|row| {
-                        let fields = lists.search[row.index].get_or_init(|| {
-                            [
-                                row.name.as_str(),
-                                row.command.as_str(),
-                                row.description.as_deref().unwrap_or_default(),
-                            ]
-                            .map(|field| Zeroizing::new(field.to_lowercase()))
-                        });
-                        fields.iter().any(|text| text.contains(query.as_str()))
-                    })
-                    .cloned()
-                    .collect(),
-            )
+            let search_pool: Rows = available_all.unwrap_or_else(|| {
+                Arc::new(
+                    (0..store.commands.len())
+                        .map(|index| CommandRow {
+                            source: store.data.clone(),
+                            index,
+                        })
+                        .collect(),
+                )
+            });
+            // Active-category matches stay first while still surfacing commands from other folders.
+            let mut active_matches = Vec::new();
+            let mut other_matches = Vec::new();
+            for row in search_pool.iter() {
+                let fields = lists.search[row.index].get_or_init(|| {
+                    [
+                        row.name.as_str(),
+                        row.command.as_str(),
+                        row.description.as_deref().unwrap_or_default(),
+                    ]
+                    .map(|field| Zeroizing::new(field.to_lowercase()))
+                });
+                if fields.iter().any(|text| text.contains(query.as_str())) {
+                    if row.category == *category {
+                        active_matches.push(row.clone());
+                    } else {
+                        other_matches.push(row.clone());
+                    }
+                }
+            }
+            active_matches.extend(other_matches);
+            Arc::new(active_matches)
         };
         lists
             .signatures
