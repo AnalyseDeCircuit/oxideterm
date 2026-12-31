@@ -1138,7 +1138,11 @@ impl TerminalSessionBackend for SshPtyCore {
     }
 
     fn clear_buffer(&mut self) {
-        self.parser_state.clear_buffer();
+        let _ = self.clear_buffer_for_shell();
+    }
+
+    fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        self.parser_state.clear_buffer()
     }
 
     fn command_output_text(&self, mark: &TerminalCommandMark) -> String {

@@ -719,6 +719,14 @@ mod tests {
             parser.feed_transport_output(
                 b"\x1bP1000p%begin 0 0 0\n%end 0 0 0\n%layout-change @1 80x24,0,0,1 80x24,0,0,1 *\n",
             );
+            // Focus is still queued when the host clears the visible tmux pane.
+            let cleared = parser.clear_buffer();
+            parser.feed_transport_output(b"%output %1 next\n");
+            assert!(parser.pending_events.iter().any(|event| matches!(
+                event,
+                TerminalEvent::TmuxShell(id, _, inner) if Some(*id) == cleared
+                    && matches!(inner.as_ref(), TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::HostCleared { count: 1, .. }))
+            )));
             for chunk in exit.chunks(chunk_size) {
                 parser.feed_transport_output(chunk);
             }
@@ -735,11 +743,41 @@ mod tests {
                         TerminalEvent::TmuxFocus(pane),
                         TerminalEvent::TmuxFocus(0),
                         TerminalEvent::CwdChanged { cwd, host },
-                    ] if *pane != 0 && cwd == "/new" && host.as_deref() == Some("outer")
+                    ] if *pane != 0 && Some(*pane) == cleared && cwd == "/new" && host.as_deref() == Some("outer")
                 ),
                 "chunk size {chunk_size}"
             );
         }
+    }
+
+    #[test]
+    fn ssh_restart_acknowledges_only_clears_from_the_new_transport() {
+        let (mut parser, _) = SshParser::new(
+            &SshSessionConfig::new("localhost", 22, "fixture"),
+            TerminalResize::new(80, 24, 8, 16),
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        assert_eq!(parser.clear_buffer(), Some(0));
+        parser.feed_transport_output(b"old\r\n");
+        parser.restart_transport(None);
+        parser.pending_events.clear();
+        parser.feed_transport_output(b"new\r\n");
+        assert_eq!(parser.clear_buffer(), Some(0));
+        parser.feed_transport_output(b"next\r\n");
+        let counts: Vec<_> = parser
+            .pending_events
+            .iter()
+            .filter_map(|event| match event {
+                TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::HostCleared {
+                    count,
+                    ..
+                }) => Some(*count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [1]);
     }
 
     #[test]

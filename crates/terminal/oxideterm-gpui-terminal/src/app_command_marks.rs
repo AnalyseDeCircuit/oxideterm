@@ -799,29 +799,17 @@ impl TerminalPane {
     fn record_cleared_command_event(&mut self, event: TerminalCommandMarkEvent) {
         match event {
             TerminalCommandMarkEvent::Created(mut mark) => {
-                if let Some(candidate) = self.mark_window.cleared_submission.take()
-                    && let Some(source) = self.matching_submission_source(&candidate, &mark)
+                if let Some(candidate) = self.mark_window.cleared_submission.as_deref()
+                    && let Some(source) = self.matching_submission_source(candidate, &mark)
                 {
-                    let shell = std::mem::replace(&mut mark.command_id, candidate.command_id);
+                    let shell = std::mem::replace(&mut mark.command_id, candidate.command_id.clone());
+                    self.mark_window.cleared_submission = None;
                     self.mark_window.cleared_alias = Some((shell, mark.command_id.clone()));
                     mark.submitted_by = Some(source);
                 }
-                // A queued execution predates any new pane submission. Keep its
-                // audit trail without closing or highlighting the new command.
-                let mut live = crate::command_facts::PaneFacts::default();
-                let submitted =
-                    !self.command_marks.is_empty() || self.mark_window.pending_audit.is_some();
-                if submitted {
-                    self.command_fact_ledger.swap_pane(&mut live);
-                }
                 self.command_fact_ledger
                     .set_audit_context(self.terminal.lock().audit_context());
-                self.command_fact_ledger.create_from_mark(&mark);
-                if submitted {
-                    self.command_fact_ledger.swap_pane(&mut live);
-                } else {
-                    self.command_fact_ledger.reflow_visual_ranges(&[]);
-                }
+                self.command_fact_ledger.record_cleared_execution(&mark);
             }
             TerminalCommandMarkEvent::Closed(mark) => self.close_cleared_command(mark),
             _ => {}

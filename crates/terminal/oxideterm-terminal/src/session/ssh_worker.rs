@@ -285,11 +285,13 @@ impl SshPtySession {
         &self,
         bytes: usize,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
-    ) {
+    ) -> bool {
         if self.enqueue(bytes, apply).is_err() {
             self.shared.failed.store(true, Ordering::Release);
             self.shared.wake.notify();
+            return false;
         }
+        true
     }
 
     fn cancel(&self) {
@@ -1581,10 +1583,26 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn clear_buffer(&mut self) {
-        self.enqueue_control(0, move |core| {
-            core.clear_buffer();
+        let _ = self.clear_buffer_for_shell();
+    }
+
+    fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        if self.shared.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        let target = self.shared.tmux_display.clear_target();
+        let shell_id = target.as_ref().map_or(Some(0), |pane| pane.shell_id);
+        if !self.enqueue_control(0, move |core| {
+            if let Some(pane) = target {
+                pane.clear_buffer();
+            } else {
+                core.parser_state.clear_primary_buffer();
+            }
             Ok(())
-        });
+        }) {
+            return None;
+        }
+        shell_id
     }
 
     fn command_output_text(&self, mark: &TerminalCommandMark) -> String {

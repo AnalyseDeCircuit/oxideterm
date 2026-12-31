@@ -913,6 +913,28 @@ impl CommandFactLedger {
         }
     }
 
+    pub(crate) fn record_cleared_execution(&mut self, mark: &TerminalCommandMark) {
+        // An execution from the discarded grid may predate the live submission.
+        // Record it by id without advancing the live pane's open fact or audit.
+        let preserve = self
+            .latest
+            .and_then(|i| self.facts.get_index(i))
+            .is_some_and(|(id, fact)| {
+                id.as_ref() != mark.command_id.as_str()
+                    && fact.status == TerminalCommandFactStatus::Open
+            });
+        let mut live = PaneFacts::default();
+        if preserve {
+            self.swap_pane(&mut live);
+        }
+        self.create_from_mark(mark);
+        if preserve {
+            self.swap_pane(&mut live);
+        } else {
+            self.reflow_visual_ranges(&[]);
+        }
+    }
+
     pub(crate) fn retire_cleared_submission(&mut self, mut mark: TerminalCommandMark) {
         if self
             .facts

@@ -345,6 +345,10 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::clear_buffer(self);
     }
 
+    fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        LocalPtySession::clear_buffer_for_shell(self)
+    }
+
     fn history_capture(
         &self,
         alternate: bool,

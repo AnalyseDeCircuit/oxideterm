@@ -218,6 +218,13 @@ pub(crate) fn reflow_inferred<T: EventListener>(
 }
 
 impl TerminalShellIntegration {
+    pub(crate) fn after_transport_restart<T: EventListener>(term: &Term<T>) -> Self {
+        // SSH retains the grid across transports. Prior clears belong to the old parser.
+        let mut shell = Self::default();
+        shell.reflow.host_clear_generation = term.host_clear_generation();
+        shell
+    }
+
     pub(super) fn capture_prompt_anchors<T: EventListener>(&mut self, term: &Term<T>) {
         let grid = term.primary_grid();
         self.reflow.prompt = self

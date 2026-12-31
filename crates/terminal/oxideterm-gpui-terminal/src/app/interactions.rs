@@ -5626,6 +5626,61 @@ mod tests {
     }
 
     #[gpui::test]
+    fn host_clear_before_tmux_focus_delivery_spares_the_previous_shell(cx: &mut TestAppContext) {
+        use oxideterm_terminal::TerminalCommandMarkDetectionSource;
+
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            // The backend has returned to the outer shell, but the UI still shows a tmux pane.
+            pane.handle_terminal_event(TerminalEvent::TmuxFocus(42), cx);
+            let id = pane
+                .begin_command_mark("run", TerminalCommandMarkDetectionSource::Ai, cx)
+                .unwrap();
+            pane.clear_buffer(cx);
+            pane.handle_terminal_event(TerminalEvent::TmuxFocus(0), cx);
+            command_frame(pane, b"\x1b]133;A\x07$ \x1b]133;B\x07", cx);
+            pane.handle_terminal_event(TerminalEvent::TmuxFocus(42), cx);
+            assert_eq!(
+                pane.command_marks()
+                    .into_iter()
+                    .map(|mark| mark.command_id)
+                    .collect::<Vec<_>>(),
+                [id]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn queued_execution_before_clear_cannot_close_a_newer_ai_submission(cx: &mut TestAppContext) {
+        use crate::TerminalCommandFactStatus;
+        use oxideterm_terminal::TerminalCommandMarkDetectionSource;
+
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane =
+            cx.update(|window, cx| cx.new(|cx| ssh_history_pane(Default::default(), window, cx)));
+        pane.update(cx, |pane, cx| {
+            command_frame(pane, b"\x1b]133;A\x07$ \x1b]133;B\x07", cx);
+            pane.terminal.lock().feed_recording_output(
+                b"old\r\n\x1b]133;C\x07\x1b]133;D;3\x07\x1b]133;A\x07$ \x1b]133;B\x07",
+            );
+            let id = pane.begin_command_mark("run", TerminalCommandMarkDetectionSource::Ai, cx).unwrap();
+            pane.terminal.lock().feed_recording_output(b"run\r\n\x1b]133;C\x07working\r\n");
+            pane.clear_buffer(cx);
+            command_frame(pane, b"tail\r\n", cx);
+            assert_eq!(pane.ai_command_status(&id), Some(TerminalCommandFactStatus::Open));
+            command_frame(pane, b"\x1b]133;D;7\x07", cx);
+            let facts = pane.command_facts();
+            assert_eq!(facts.len(), 2);
+            let run = facts.iter().find(|fact| fact.client_mark_id == id).unwrap();
+            assert_eq!(run.exit_code, Some(7));
+            assert_eq!(run.closed_by, Some(oxideterm_terminal::TerminalCommandMarkClosedBy::ShellIntegration));
+            assert!(facts.iter().any(|fact| fact.command.as_deref() == Some("old") && fact.exit_code == Some(3)));
+        });
+    }
+
+    #[gpui::test]
     fn host_clear_finishes_the_original_submission_without_a_visual_mark(cx: &mut TestAppContext) {
         use crate::TerminalCommandFactStatus;
         use oxideterm_terminal::{

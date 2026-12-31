@@ -4927,17 +4927,21 @@ impl TerminalPane {
         // send Ctrl-L or other bytes to the running shell. The emulator and the
         // command fact ledger are both owned by this pane, so keep the mutation
         // on the GPUI entity thread.
-        let snapshot = {
+        let (shell_id, snapshot) = {
             let mut terminal = self.terminal.lock();
-            terminal.clear_buffer();
-            terminal.snapshot_consuming_damage()
+            let shell_id = terminal.clear_buffer_for_shell();
+            (shell_id, terminal.snapshot_consuming_damage())
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
         self.mark_terminal_content_changed(cx);
         self.set_selection(None);
         self.set_search_query(None, None, cx);
-        self.clear_host_command_marks();
+        if let Some(id) = shell_id {
+            // The backend may have changed focus ahead of the next UI event drain.
+            self.focus_shell(id, cx);
+            self.clear_host_command_marks();
+        }
         cx.notify();
     }
 
