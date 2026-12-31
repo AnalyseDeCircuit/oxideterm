@@ -580,15 +580,15 @@ fn settings_content(
         },
     );
     let body = div()
-        .id("settings-content-scroll")
         .size_full()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .on_scroll(move |_, _, cx| scrolled(cx))
         .relative()
         .child(rows)
         .child(scrollbar);
     div()
+        .id("settings-content-scroll")
+        .on_scroll(move |_, _, cx| scrolled(cx))
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))

@@ -7502,6 +7502,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-db-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "hex-simd",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "oxideterm-desktop-presence"
 version = "0.1.0"
 dependencies = [
@@ -9274,11 +9286,13 @@ name = "oxideterm-sqlite"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "futures",
  "hex-simd",
  "image",
  "memchr",
  "oxideterm-atomic-file",
+ "oxideterm-db-core",
  "quick-xml 0.39.4",
  "rusqlite",
  "serde",

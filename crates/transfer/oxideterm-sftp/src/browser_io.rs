@@ -5,7 +5,7 @@
 use crate::{FileInfo as RemoteFileInfo, FileType as RemoteFileType};
 use crate::{
     PreviewContent, RemoteSftpListing, SftpError, SftpPreviewSaveResult, SftpSession,
-    remote_listing_from_file_infos,
+    remote_listing_from_file_infos, types::constants::MAX_PREVIEW_SIZE,
 };
 use oxideterm_audit::{AuditCategory, AuditContext, AuditOperation};
 
@@ -60,7 +60,7 @@ pub async fn load_sftp_preview<F>(
 where
     F: Future<Output = Result<SftpSession, String>>,
 {
-    load_sftp_preview_with_max_size(acquire, path, offset, crate::constants::MAX_PREVIEW_SIZE).await
+    load_sftp_preview_with_max_size(acquire, path, offset, MAX_PREVIEW_SIZE).await
 }
 
 pub async fn load_sftp_preview_with_max_size<F>(

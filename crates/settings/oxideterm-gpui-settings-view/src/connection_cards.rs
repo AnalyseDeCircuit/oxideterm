@@ -407,7 +407,7 @@ impl SettingsControls<'_> {
         for (group_index, tools) in groups.iter().enumerate() {
             let group_title = self.i18n.t_with(
                 "settings_view.connections.host_tools.group_n",
-                &[("index", (group_index + 1).to_string())],
+                &[("index", &(group_index + 1).to_string())],
             );
             let mut card = div()
                 .w_full()

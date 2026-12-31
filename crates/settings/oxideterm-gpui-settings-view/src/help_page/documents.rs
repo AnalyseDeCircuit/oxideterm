@@ -4,8 +4,8 @@ use gpui::{AnyElement, App, MouseButton, div, prelude::*, px, relative, rgb};
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_gpui_markdown::markdown_virtual_with_code_actions;
 use oxideterm_gpui_markdown::{
-    Document, MarkdownCodeBlockActions, MarkdownOptions, MarkdownVirtualListScrollHandle, parser,
-    render::render_document_virtual_with_code_actions,
+    MarkdownCodeBlockActions, MarkdownDocument, MarkdownOptions, MarkdownVirtualListScrollHandle,
+    parser, render::render_document_virtual_with_code_actions,
 };
 use oxideterm_gpui_ui::{
     ConfirmDialogAction,
@@ -32,12 +32,12 @@ const HELP_THIRD_PARTY_MARKDOWN: &str = include_str!(concat!(
     "/../../../THIRD_PARTY_NOTICES.md"
 ));
 
-fn cached_legal_document(third_party: bool) -> &'static Document {
+fn cached_legal_document(third_party: bool) -> &'static MarkdownDocument {
     if third_party {
-        static DOC: OnceLock<Document> = OnceLock::new();
+        static DOC: OnceLock<MarkdownDocument> = OnceLock::new();
         DOC.get_or_init(|| parser::parse_with_smart_punctuation(HELP_THIRD_PARTY_MARKDOWN, true))
     } else {
-        static DOC: OnceLock<Document> = OnceLock::new();
+        static DOC: OnceLock<MarkdownDocument> = OnceLock::new();
         DOC.get_or_init(|| parser::parse_with_smart_punctuation(HELP_LEGAL_MARKDOWN, true))
     }
 }
