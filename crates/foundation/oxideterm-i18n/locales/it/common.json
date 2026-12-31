@@ -1775,7 +1775,11 @@
     "inherit_shell": "Usa la shell predefinita delle impostazioni",
     "shell_unavailable": "La shell salvata non è disponibile su questo dispositivo. Modifica la sessione e scegli una shell installata.",
     "directory_unavailable": "La directory iniziale non è disponibile. Modifica la sessione e scegli una directory esistente.",
-    "name_required": "Inserisci un nome per salvare questa sessione locale."
+    "name_required": "Inserisci un nome per salvare questa sessione locale.",
+    "executable": "Eseguibile",
+    "executable_placeholder": "Percorso eseguibile o comando facoltativo (sostituisce la shell)",
+    "args": "Argomenti",
+    "args_placeholder": "Argomenti di avvio facoltativi (es. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

@@ -125,6 +125,14 @@ impl LocalFormSubmission {
         self.request.shell_id.as_deref()
     }
 
+    pub fn executable(&self) -> Option<&str> {
+        self.request.executable.as_deref()
+    }
+
+    pub fn args(&self) -> &[String] {
+        &self.request.args
+    }
+
     pub fn cwd(&self) -> Option<&str> {
         self.request.cwd.as_deref()
     }
@@ -255,6 +263,9 @@ impl ConnectionFlowEntity {
                 icon_background_color: (!form.icon_background_color.is_empty())
                     .then(|| form.icon_background_color.clone()),
                 shell_id: form.local_shell_id.clone(),
+                executable: (!form.local_executable.trim().is_empty())
+                    .then(|| form.local_executable.trim().to_owned()),
+                args: oxideterm_connections::parse_local_terminal_args(&form.local_args),
                 cwd: (!form.local_cwd.trim().is_empty()).then(|| form.local_cwd.trim().to_owned()),
                 pre_connect_command: (!form.pre_connect_command.trim().is_empty())
                     .then(|| form.pre_connect_command.trim().to_string()),

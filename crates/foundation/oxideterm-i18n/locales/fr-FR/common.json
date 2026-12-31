@@ -1775,7 +1775,11 @@
     "inherit_shell": "Utiliser le shell par défaut des paramètres",
     "shell_unavailable": "Le shell enregistré est indisponible sur cet appareil. Modifiez la session pour choisir un shell installé.",
     "directory_unavailable": "Le répertoire de démarrage est indisponible. Modifiez la session pour choisir un répertoire existant.",
-    "name_required": "Saisissez un nom pour enregistrer cette session locale."
+    "name_required": "Saisissez un nom pour enregistrer cette session locale.",
+    "executable": "Exécutable",
+    "executable_placeholder": "Chemin d'exécutable ou commande facultatif (remplace le shell)",
+    "args": "Arguments",
+    "args_placeholder": "Arguments de démarrage facultatifs (ex. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

@@ -103,8 +103,9 @@ pub use store::{
     SqliteProfile, SshAlgorithmPreferences, SshChannelStrategy, SshKeyGenerationAlgorithm,
     StandaloneSftpEndpoint, StandaloneSftpProfile, StandaloneSftpProfilesSyncSnapshot,
     StandaloneSftpTransferMode, TelnetProfile, TelnetProfilesSyncSnapshot,
-    default_telnet_upstream_proxy, generate_openssh_keypair, is_profile_credential,
-    is_valid_terminal_type, normalize_terminal_type, privilege_host_pattern_matches,
+    default_telnet_upstream_proxy, format_local_terminal_args, generate_openssh_keypair,
+    is_profile_credential, is_valid_terminal_type, normalize_terminal_type,
+    parse_local_terminal_args, privilege_host_pattern_matches,
     privilege_host_scope_matches, validate_group_name,
 };
 pub use store::{

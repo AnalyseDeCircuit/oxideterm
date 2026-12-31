@@ -3840,6 +3840,8 @@ impl ConnectionFormView {
             .as_ref()
             .expect("local form");
         let name = form.name.clone();
+        let executable = form.local_executable.clone();
+        let args = form.local_args.clone();
         let cwd = form.local_cwd.clone();
         let group = form.group.clone();
         let notes = form.notes.clone();
@@ -3958,6 +3960,22 @@ impl ConnectionFormView {
             ))
             .child(self.form_hairline())
             .child(shell_field)
+            .child(self.render_connection_field(
+                self.i18n.t("local_session.executable"),
+                &executable,
+                self.i18n.t("local_session.executable_placeholder"),
+                NewConnectionField::LocalExecutable,
+                false,
+                cx,
+            ))
+            .child(self.render_connection_field(
+                self.i18n.t("local_session.args"),
+                &args,
+                self.i18n.t("local_session.args_placeholder"),
+                NewConnectionField::LocalArgs,
+                false,
+                cx,
+            ))
             .child(self.render_connection_field(
                 self.i18n.t("local_session.directory"),
                 &cwd,

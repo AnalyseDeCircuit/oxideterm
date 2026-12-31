@@ -2531,6 +2531,8 @@ mod tests {
                             color: None,
                             icon_background_color: None,
                             shell_id: None,
+                            executable: None,
+                            args: Vec::new(),
                             cwd: None,
                             pre_connect_command: None,
                             terminal: Default::default(),

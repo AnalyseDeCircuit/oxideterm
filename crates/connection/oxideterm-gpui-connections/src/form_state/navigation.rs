@@ -13,6 +13,8 @@ pub fn next_connection_field(
     if transport == NewConnectionTransport::LocalTerminal {
         let fields = [
             NewConnectionField::Name,
+            NewConnectionField::LocalExecutable,
+            NewConnectionField::LocalArgs,
             NewConnectionField::LocalCwd,
             NewConnectionField::Group,
         ];

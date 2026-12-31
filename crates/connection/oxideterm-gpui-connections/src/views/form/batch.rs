@@ -7,6 +7,8 @@ impl NewConnectionField {
     pub(crate) fn batch_key(self) -> &'static str {
         match self {
             Self::Name => "name",
+            Self::LocalExecutable => "local_executable",
+            Self::LocalArgs => "local_args",
             Self::LocalCwd => "local_cwd",
             Self::Host => "host",
             Self::Port => "port",
@@ -353,6 +355,8 @@ impl ConnectionFormView {
         let clear = matches!(
             key,
             "notes"
+                | "local_executable"
+                | "local_args"
                 | "local_cwd"
                 | "pre_connect_command"
                 | "post_connect_command"

@@ -1775,7 +1775,11 @@
     "inherit_shell": "Usar o shell padrão das configurações",
     "shell_unavailable": "O shell salvo não está disponível neste dispositivo. Edite a sessão para escolher um shell instalado.",
     "directory_unavailable": "O diretório inicial não está disponível. Edite a sessão para escolher um diretório existente.",
-    "name_required": "Digite um nome para salvar esta sessão local."
+    "name_required": "Digite um nome para salvar esta sessão local.",
+    "executable": "Executável",
+    "executable_placeholder": "Caminho do executável ou comando opcional (substitui o shell)",
+    "args": "Argumentos",
+    "args_placeholder": "Argumentos de inicialização opcionais (ex.: pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

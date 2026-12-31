@@ -1756,7 +1756,11 @@
     "inherit_shell": "使用設定中的預設 Shell",
     "shell_unavailable": "此裝置沒有此工作階段儲存的 Shell，請編輯並選擇已安裝的 Shell。",
     "directory_unavailable": "啟動目錄不存在，請編輯工作階段並選擇有效目錄。",
-    "name_required": "請輸入名稱以儲存本機工作階段。"
+    "name_required": "請輸入名稱以儲存本機工作階段。",
+    "executable": "自訂程式",
+    "executable_placeholder": "選填，填寫後將覆蓋上方 Shell（如 gsudo.exe）",
+    "args": "啟動參數",
+    "args_placeholder": "選填，以空格分隔（含空格可用雙引號，如 pwsh -NoLogo）"
   },
   "privacy": {
     "badge": {

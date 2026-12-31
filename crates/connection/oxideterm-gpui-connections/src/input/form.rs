@@ -91,6 +91,8 @@ pub(crate) fn replace_text(
 pub(crate) fn field_value(form: &NewConnectionForm, field: NewConnectionField) -> Option<&str> {
     Some(match field {
         NewConnectionField::Name => &form.name,
+        NewConnectionField::LocalExecutable => &form.local_executable,
+        NewConnectionField::LocalArgs => &form.local_args,
         NewConnectionField::LocalCwd => &form.local_cwd,
         NewConnectionField::SqlitePath => &form.sqlite_path,
         NewConnectionField::Host => &form.host,
@@ -255,6 +257,8 @@ fn connection_field_value_mut(
     form.unbind_credential_before_endpoint_edit(field);
     match field {
         NewConnectionField::Name => &mut form.name,
+        NewConnectionField::LocalExecutable => &mut form.local_executable,
+        NewConnectionField::LocalArgs => &mut form.local_args,
         NewConnectionField::LocalCwd => &mut form.local_cwd,
         NewConnectionField::SqlitePath => &mut form.sqlite_path,
         NewConnectionField::Host => &mut form.host,

@@ -127,6 +127,8 @@ impl WorkspaceApp {
     fn local_profile_config(
         &self,
         shell_id: Option<&str>,
+        executable: Option<&str>,
+        args: &[String],
         cwd: Option<&str>,
         terminal: Option<&oxideterm_connections::ConnectionTerminalOptions>,
     ) -> Result<LocalPtyConfig> {
@@ -136,15 +138,46 @@ impl WorkspaceApp {
         {
             config.env.insert("TERM".to_string(), term);
         }
-        if let Some(id) = shell_id {
+        if let Some(executable) = executable.map(str::trim).filter(|s| !s.is_empty()) {
+            let path = std::path::PathBuf::from(executable);
+            let label = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(executable)
+                .to_owned();
             config.shell = Some(
-                self.effective_local_shells_for_settings(self.settings_store.settings())
-                    .into_iter()
-                    .find(|shell| shell.id == id)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(self.i18n.t("local_session.shell_unavailable"))
-                    })?,
+                oxideterm_terminal::ShellInfo::new("custom", label, path).with_args(args.to_vec()),
             );
+        } else {
+            if let Some(id) = shell_id {
+                config.shell = Some(
+                    self.effective_local_shells_for_settings(self.settings_store.settings())
+                        .into_iter()
+                        .find(|shell| shell.id == id)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(self.i18n.t("local_session.shell_unavailable"))
+                        })?,
+                );
+            }
+            if !args.is_empty() {
+                if config.shell.is_none() {
+                    let shells =
+                        self.effective_local_shells_for_settings(self.settings_store.settings());
+                    let default_id = self
+                        .settings_store
+                        .settings()
+                        .local_terminal
+                        .default_shell_id
+                        .as_deref();
+                    config.shell = default_id
+                        .and_then(|id| shells.iter().find(|shell| shell.id == id).cloned())
+                        .or_else(|| shells.into_iter().next());
+                }
+                if let Some(shell) = config.shell.as_mut() {
+                    shell.args.extend(args.iter().cloned());
+                }
+            }
         }
         let wsl = config
             .shell
@@ -238,7 +271,13 @@ impl WorkspaceApp {
             let config = plan
                 .launch
                 .then(|| {
-                    self.local_profile_config(plan.shell_id(), plan.cwd(), Some(&terminal_options))
+                    self.local_profile_config(
+                        plan.shell_id(),
+                        plan.executable(),
+                        plan.args(),
+                        plan.cwd(),
+                        Some(&terminal_options),
+                    )
                 })
                 .transpose()?;
             let title = plan.title(
@@ -276,7 +315,7 @@ impl WorkspaceApp {
                             ws.expanded_ssh_nodes.insert(local_profile_node_id(id));
                         }
                         ws.bind_local_profile(session_id, profile_id.clone(), cx);
-                        if let Some(shell_id) = shell_id {
+                        if let Some(shell_id) = shell_id.filter(|id| id != "custom") {
                             ws.edit_settings(
                                 |settings| {
                                     let recent = &mut settings.local_terminal.recent_shell_ids;
@@ -473,6 +512,8 @@ impl WorkspaceApp {
         };
         let config = match self.local_profile_config(
             profile.shell_id.as_deref(),
+            profile.executable.as_deref(),
+            &profile.args,
             profile.cwd.as_deref(),
             Some(&profile.terminal),
         ) {

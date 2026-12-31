@@ -1756,7 +1756,11 @@
     "inherit_shell": "Gunakan shell bawaan dari Pengaturan",
     "shell_unavailable": "Shell yang tersimpan tidak tersedia di perangkat ini. Edit sesi untuk memilih shell yang terpasang.",
     "directory_unavailable": "Direktori awal tidak tersedia. Edit sesi untuk memilih direktori yang ada.",
-    "name_required": "Masukkan nama untuk menyimpan sesi lokal ini."
+    "name_required": "Masukkan nama untuk menyimpan sesi lokal ini.",
+    "executable": "Program eksekusi",
+    "executable_placeholder": "Path program atau perintah opsional (menggantikan Shell)",
+    "args": "Argumen",
+    "args_placeholder": "Argumen mulai opsional (mis. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

@@ -1756,7 +1756,11 @@
     "inherit_shell": "設定の既定シェルを使用",
     "shell_unavailable": "保存されたシェルはこのデバイスで利用できません。セッションを編集してインストール済みのシェルを選択してください。",
     "directory_unavailable": "開始ディレクトリがありません。セッションを編集して既存のディレクトリを選択してください。",
-    "name_required": "ローカルセッションを保存する名前を入力してください。"
+    "name_required": "ローカルセッションを保存する名前を入力してください。",
+    "executable": "実行ファイル",
+    "executable_placeholder": "任意の実行ファイルパスまたはコマンド（シェルを上書き）",
+    "args": "起動引数",
+    "args_placeholder": "任意の起動引数（例: pwsh -NoLogo）"
   },
   "privacy": {
     "badge": {

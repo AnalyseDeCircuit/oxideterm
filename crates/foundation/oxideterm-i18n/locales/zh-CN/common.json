@@ -1756,7 +1756,11 @@
     "inherit_shell": "使用设置中的默认 Shell",
     "shell_unavailable": "本机没有此会话保存的 Shell，请编辑会话并选择已安装的 Shell。",
     "directory_unavailable": "启动目录不存在，请编辑会话并选择有效目录。",
-    "name_required": "请输入名称以保存本地会话。"
+    "name_required": "请输入名称以保存本地会话。",
+    "executable": "自定义程序",
+    "executable_placeholder": "可选，填写后将覆盖上方 Shell（如 gsudo.exe）",
+    "args": "启动参数",
+    "args_placeholder": "可选，空格分隔（含空格可用双引号，如 pwsh -NoLogo）"
   },
   "privacy": {
     "badge": {

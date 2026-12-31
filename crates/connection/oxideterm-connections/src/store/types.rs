@@ -1461,6 +1461,12 @@ pub struct LocalTerminalProfile {
     pub icon_background_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_id: Option<String>,
+    /// Optional custom executable path or command name; overrides `shell_id` when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<String>,
+    /// Optional startup arguments passed directly as argv without a shell wrapper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     /// Local command that must succeed before the PTY starts.
@@ -1486,6 +1492,8 @@ pub struct SaveLocalTerminalProfileRequest {
     pub color: Option<String>,
     pub icon_background_color: Option<String>,
     pub shell_id: Option<String>,
+    pub executable: Option<String>,
+    pub args: Vec<String>,
     pub cwd: Option<String>,
     pub pre_connect_command: Option<String>,
     pub terminal: ConnectionTerminalOptions,

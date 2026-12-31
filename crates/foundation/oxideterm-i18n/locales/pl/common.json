@@ -1794,7 +1794,11 @@
     "inherit_shell": "Użyj domyślnej powłoki z Ustawień",
     "shell_unavailable": "Zapisana powłoka jest niedostępna na tym urządzeniu. Edytuj sesję, aby wybrać zainstalowaną powłokę.",
     "directory_unavailable": "Katalog startowy jest niedostępny. Edytuj sesję, aby wybrać istniejący katalog.",
-    "name_required": "Wprowadź nazwę, aby zapisać tę sesję lokalną."
+    "name_required": "Wprowadź nazwę, aby zapisać tę sesję lokalną.",
+    "executable": "Plik wykonywalny",
+    "executable_placeholder": "Opcjonalna ścieżka lub polecenie (zastępuje powłokę)",
+    "args": "Argumenty",
+    "args_placeholder": "Opcjonalne argumenty uruchomienia (np. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

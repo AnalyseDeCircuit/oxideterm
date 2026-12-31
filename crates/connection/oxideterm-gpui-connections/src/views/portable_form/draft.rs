@@ -95,6 +95,8 @@ pub enum PortableProtocolDraft {
     },
     Local {
         shell_id: Option<String>,
+        executable: Option<String>,
+        args: Vec<String>,
         cwd: String,
     },
     Ble {
@@ -622,6 +624,9 @@ impl PortableConnectionDraft {
                     f.local_profile_id.clone(),
                     PortableProtocolDraft::Local {
                         shell_id: f.local_shell_id.clone(),
+                        executable: (!f.local_executable.trim().is_empty())
+                            .then(|| f.local_executable.trim().to_owned()),
+                        args: oxideterm_connections::parse_local_terminal_args(&f.local_args),
                         cwd: f.local_cwd.clone(),
                     },
                 ),

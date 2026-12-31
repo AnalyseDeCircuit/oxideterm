@@ -1775,7 +1775,11 @@
     "inherit_shell": "Standard-Shell aus den Einstellungen verwenden",
     "shell_unavailable": "Die gespeicherte Shell ist auf diesem Gerät nicht verfügbar. Bearbeiten Sie die Sitzung und wählen Sie eine installierte Shell.",
     "directory_unavailable": "Das Startverzeichnis ist nicht verfügbar. Wählen Sie in der Sitzung ein vorhandenes Verzeichnis.",
-    "name_required": "Geben Sie einen Namen zum Speichern der lokalen Sitzung ein."
+    "name_required": "Geben Sie einen Namen zum Speichern der lokalen Sitzung ein.",
+    "executable": "Ausführbare Datei",
+    "executable_placeholder": "Optionaler Programmpfad oder Befehl (überschreibt Shell)",
+    "args": "Argumente",
+    "args_placeholder": "Optionale Startargumente (z. B. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

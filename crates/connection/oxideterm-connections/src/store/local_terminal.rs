@@ -30,6 +30,8 @@ impl ConnectionStore {
             color: normalize_optional_text(request.color),
             icon_background_color: normalize_optional_text(request.icon_background_color),
             shell_id: normalize_optional_text(request.shell_id),
+            executable: normalize_optional_text(request.executable),
+            args: request.args,
             cwd: normalize_optional_text(request.cwd),
             pre_connect_command: normalize_optional_text(request.pre_connect_command),
             terminal,
@@ -173,4 +175,80 @@ impl ConnectionStore {
         }
         Ok(())
     }
+}
+
+/// Split a user-entered startup argument string into discrete argv tokens.
+///
+/// Supports single-quoted (`'...'`) and double-quoted (`"..."`) segments. Inside double
+/// quotes, `\"` produces a literal `"` while other backslashes remain literal so Windows
+/// paths such as `"C:\Program Files\clink\clink.bat"` do not require double escaping.
+pub fn parse_local_terminal_args(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '"' {
+                    quote = None;
+                } else if ch == '\\' && chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        args.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                c => {
+                    current.push(c);
+                    in_token = true;
+                }
+            },
+        }
+    }
+
+    if in_token {
+        args.push(current);
+    }
+    args
+}
+
+/// Format discrete argv tokens back into an editable argument string.
+pub fn format_local_terminal_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg.is_empty()
+                || arg
+                    .chars()
+                    .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+            {
+                let escaped = arg.replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            } else {
+                arg.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

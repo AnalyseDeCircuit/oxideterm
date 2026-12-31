@@ -1756,7 +1756,11 @@
     "inherit_shell": "Dùng shell mặc định trong Cài đặt",
     "shell_unavailable": "Shell đã lưu không có trên thiết bị này. Hãy sửa phiên và chọn shell đã cài đặt.",
     "directory_unavailable": "Thư mục khởi động không tồn tại. Hãy sửa phiên và chọn thư mục có sẵn.",
-    "name_required": "Nhập tên để lưu phiên cục bộ này."
+    "name_required": "Nhập tên để lưu phiên cục bộ này.",
+    "executable": "Tệp thực thi",
+    "executable_placeholder": "Đường dẫn tệp thực thi hoặc lệnh tùy chọn (ghi đè Shell)",
+    "args": "Tham số",
+    "args_placeholder": "Tham số khởi chạy tùy chọn (vd: pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

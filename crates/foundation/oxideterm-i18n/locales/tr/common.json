@@ -1756,7 +1756,11 @@
     "inherit_shell": "Ayarlar'daki varsayılan kabuğu kullan",
     "shell_unavailable": "Kayıtlı kabuk bu cihazda kullanılamıyor. Kurulu bir kabuk seçmek için oturumu düzenleyin.",
     "directory_unavailable": "Başlangıç dizini kullanılamıyor. Mevcut bir dizin seçmek için oturumu düzenleyin.",
-    "name_required": "Bu yerel oturumu kaydetmek için bir ad girin."
+    "name_required": "Bu yerel oturumu kaydetmek için bir ad girin.",
+    "executable": "Çalıştırılabilir dosya",
+    "executable_placeholder": "İsteğe bağlı dosya yolu veya komut (Kabuğu geçersiz kılar)",
+    "args": "Argümanlar",
+    "args_placeholder": "İsteğe bağlı başlangıç argümanları (örn. pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

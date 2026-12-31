@@ -196,6 +196,8 @@ pub enum ConnectionRouteTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum NewConnectionField {
     Name,
+    LocalExecutable,
+    LocalArgs,
     LocalCwd,
     SqlitePath,
     Host,
@@ -964,6 +966,8 @@ pub struct NewConnectionForm {
     pub standalone_connection_id: Option<String>,
     pub transport: NewConnectionTransport,
     pub local_profile_id: Option<String>,
+    pub local_executable: String,
+    pub local_args: String,
     pub local_cwd: String,
     pub sqlite_profile_id: Option<String>,
     pub sqlite_path: String,
@@ -1662,6 +1666,8 @@ impl fmt::Debug for NewConnectionForm {
             .debug_struct("NewConnectionForm")
             .field("transport", &self.transport)
             .field("local_shell_id", &self.local_shell_id)
+            .field("local_executable", &self.local_executable)
+            .field("local_args", &self.local_args)
             .field("name", &self.name)
             .field("host", &self.host)
             .field("port", &self.port)
@@ -1856,6 +1862,8 @@ impl Default for NewConnectionForm {
             transport: NewConnectionTransport::Ssh,
             local_shell_id: None,
             local_profile_id: None,
+            local_executable: String::new(),
+            local_args: String::new(),
             local_cwd: String::new(),
             sqlite_profile_id: None,
             sqlite_path: String::new(),

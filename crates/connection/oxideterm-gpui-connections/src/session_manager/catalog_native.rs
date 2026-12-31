@@ -841,10 +841,11 @@ impl SessionManagerDisplayItem<'_> {
                 profile.group.as_deref().unwrap_or_default()
             ),
             Self::LocalTerminal(profile) => format!(
-                "{}\n{}\n{}\n{}",
+                "{}\n{}\n{}\n{}\n{}",
                 profile.name,
                 profile.cwd.as_deref().unwrap_or_default(),
                 profile.shell_id.as_deref().unwrap_or_default(),
+                profile.executable.as_deref().unwrap_or_default(),
                 profile.group.as_deref().unwrap_or_default()
             ),
             Self::Telnet(profile) => format!(

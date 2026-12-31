@@ -1756,7 +1756,11 @@
     "inherit_shell": "설정의 기본 셸 사용",
     "shell_unavailable": "저장된 셸을 이 기기에서 사용할 수 없습니다. 세션을 편집하여 설치된 셸을 선택하세요.",
     "directory_unavailable": "시작 디렉터리가 없습니다. 세션을 편집하여 기존 디렉터리를 선택하세요.",
-    "name_required": "로컬 세션을 저장할 이름을 입력하세요."
+    "name_required": "로컬 세션을 저장할 이름을 입력하세요.",
+    "executable": "실행 파일",
+    "executable_placeholder": "선택 사항: 실행 파일 경로 또는 명령(셸 재정의)",
+    "args": "시작 인수",
+    "args_placeholder": "선택 사항: 시작 인수(예: pwsh -NoLogo)"
   },
   "privacy": {
     "badge": {

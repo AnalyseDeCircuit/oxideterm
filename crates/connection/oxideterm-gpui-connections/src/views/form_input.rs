@@ -97,7 +97,9 @@ fn is_mono_connection_field(field: crate::form_state::NewConnectionField) -> boo
     use crate::form_state::NewConnectionField as Field;
     matches!(
         field,
-        Field::LocalCwd
+        Field::LocalExecutable
+            | Field::LocalArgs
+            | Field::LocalCwd
             | Field::SqlitePath
             | Field::Host
             | Field::Port

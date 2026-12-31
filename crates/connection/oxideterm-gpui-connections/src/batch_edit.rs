@@ -22,6 +22,8 @@ pub fn local_form(profile: LocalTerminalProfile, i18n: &I18n) -> Form {
     form.color = profile.color.unwrap_or_default();
     form.icon_background_color = profile.icon_background_color.unwrap_or_default();
     form.local_shell_id = profile.shell_id;
+    form.local_executable = profile.executable.unwrap_or_default();
+    form.local_args = oxideterm_connections::format_local_terminal_args(&profile.args);
     form.local_cwd = profile.cwd.unwrap_or_default();
     form.pre_connect_command = profile.pre_connect_command.unwrap_or_default();
     form.terminal = profile.terminal;
@@ -37,7 +39,7 @@ macro_rules! profile_fields {
     ($visit:ident) => {
         $visit!(blank;
             name, host, port, username, group, tunnel_startup, notes, icon, color, icon_background_color, tags,
-            local_cwd, local_shell_id, shared_credential_id, totp_credential_id,
+            local_executable, local_args, local_cwd, local_shell_id, shared_credential_id, totp_credential_id,
             key_path, managed_key_id, cert_path, identity_agent, agent_forwarding_socket,
             gssapi_enabled, gssapi_server_identity, gssapi_delegate_credentials,
             empty_password, save_password, password, passphrase, proxy_command,
