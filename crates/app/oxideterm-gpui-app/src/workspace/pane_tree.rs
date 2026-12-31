@@ -1584,6 +1584,11 @@ impl WorkspaceApp {
             i18n: &i18n,
             header_background: self.workspace_chrome_background(self.tokens.ui.bg),
             divider: self.workspace_divider_color(self.tokens.ui.divider, SPLIT_HANDLE_LINE_ALPHA),
+            canvas_tint: (self.workbench_glass(window)
+                && self.window_background_preferences().is_none())
+            .then(|| {
+                oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&self.tokens)
+            }),
             supports_detach: true,
             drop_regions: is_main_window.then(|| self.split_drop_regions.clone()),
         }

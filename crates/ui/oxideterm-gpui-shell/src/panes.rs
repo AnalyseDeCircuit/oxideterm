@@ -157,6 +157,7 @@ pub struct PaneTree<'a> {
     pub i18n: &'a I18n,
     pub header_background: Rgba,
     pub divider: Rgba,
+    pub canvas_tint: Option<Rgba>,
 }
 
 pub fn split_ratio_badge(tokens: &ThemeTokens, first_pct: f32, second_pct: f32) -> gpui::Div {
@@ -634,11 +635,22 @@ impl PaneTree<'_> {
                                 && drag.handle_index == index
                                 && drag.direction == direction
                         });
+                        // Glass canvases tint only the handle strip; pane bodies keep their
+                        // own base tint so overlapping fills never compound alpha.
                         let handle_bg = if active_drag {
                             rgba((self.tokens.ui.accent << 8) | SPLIT_HANDLE_ACTIVE_BG_ALPHA)
                         } else {
-                            rgba(0x00000000)
+                            self.canvas_tint.unwrap_or(rgba(0x00000000))
                         };
+                        let handle_hover_bg =
+                            (active_drag || self.canvas_tint.is_none()).then(|| {
+                                let alpha = if active_drag {
+                                    SPLIT_HANDLE_ACTIVE_BG_ALPHA
+                                } else {
+                                    SPLIT_HANDLE_HOVER_BG_ALPHA
+                                };
+                                rgba((self.tokens.ui.accent << 8) | alpha)
+                            });
                         let line_color = if active_drag {
                             rgba((self.tokens.ui.accent << 8) | SPLIT_HANDLE_ACTIVE_LINE_ALPHA)
                         } else {
@@ -710,14 +722,8 @@ impl PaneTree<'_> {
                             .justify_center()
                             .group(handle_group)
                             .bg(handle_bg)
-                            .hover({
-                                let accent = self.tokens.ui.accent;
-                                let hover_bg_alpha = if active_drag {
-                                    SPLIT_HANDLE_ACTIVE_BG_ALPHA
-                                } else {
-                                    SPLIT_HANDLE_HOVER_BG_ALPHA
-                                };
-                                move |style| style.bg(rgba((accent << 8) | hover_bg_alpha))
+                            .when_some(handle_hover_bg, |handle, bg| {
+                                handle.hover(move |style| style.bg(bg))
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
