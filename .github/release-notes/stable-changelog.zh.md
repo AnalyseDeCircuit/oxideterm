@@ -7,58 +7,99 @@
 
 ## 2.7.0
 
+v2.7.0 是 OxideTerm 迄今体量最大的一次正式版更新（距 v2.6.0 累计 380+ 次提交），全面引入 Modern UI（OxideSens）现代外壳、68 款内置主题与 macOS 原生毛玻璃体系、内置 SQLite 数据库工作台与开放插件数据库协议、远程桌面零拷贝 GPU 渲染管线、三层隐私与防录屏保护、快捷命令双建议栏与无 Shell 集成命令折叠、16 种界面语言及 CLDR 复数规则，以及覆盖渲染、终端、SFTP、AI 与主机运维的 100+ 项全栈性能与稳定性优化。
+
 #### ✨ 本版必看亮点
 
-- **全新 Modern 界面风格**：外观设置新增 Modern 风格，重塑窗口骨架、统一圆角层次、浮动终端底栏与交互动效，可随时在 Classic 与 Modern 之间切换。
-- **支持 16 种界面语言与自然复数**：新增印尼语、土耳其语、波兰语、乌克兰语与俄语（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)），并引入 CLDR 复数规则，让多语种计数表达更自然。
-- **全链路提速与降内存**：从应用启动、静默省电、多终端长驻内存到远程桌面后台合成与大目录浏览，全面打磨日常高频场景的响应速度。
-- **终端日志浏览器与分屏效率工具**：内置只读会话日志浏览器（[#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489)），新增分屏比例提示、任意窗格放大、非活动窗格降亮与标签环境色。
-- **更稳的连接恢复与重设计主机监控**：严格遵循 OpenSSH 身份与 Agent 策略（[#1035](https://github.com/AnalyseDeCircuit/oxideterm/issues/1035)），统一休眠唤醒与网络切换后的重连恢复，主机监控面板在双模式下全面焕新。
+- **Modern UI 现代外壳、68 款内置主题与 macOS 原生毛玻璃**：新增与 Classic 并列的 Modern 视觉风格（新配置默认启用，可随时切回），内置主题扩充至 68 款并配备亮/暗双槽与 HSV 拾色器；macOS 切换为原生窗口模糊半径与跨页面统一毛玻璃透明度预算（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)、PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+- **内置数据库工作台与开放插件协议**：内置一等 SQLite 工作台（高密度虚拟化 DataGrid、内联事务编辑、可视化 DDL、自动排布 ER 图、BI 图表与 DBA 工具箱），本地与 SFTP 的 SQLite 预览直接走内置只读工作台；同步抽离 `oxideterm-db-core` / `oxideterm-gpui-database` 与 `db.*` 协议，向插件开放整套原生数据库 UI 与宿主托管 SSH 隧道。
+- **远程桌面零拷贝 GPU 渲染管线与三层隐私保护**：在 macOS / Windows / Linux 上打通共享帧传输与 Metal / D3D11 / WGPU 原生表面后台合成、软/硬解策略切换及每连接启动分辨率；同步上线系统级防录屏、悬停窥视毛玻璃幕布、终端实时密钥/IP 打码与全工作区隐私遮罩。
+- **终端引擎、快捷命令与主机运维全面跃升**：支持无 Shell 集成命令边界推断折叠（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)）、终端内联建议栏与底栏快捷命令填入、视口自适应行号/时间戳、全套 OSC 协议界面、终端会话日志浏览器（[#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489)）、启动自动恢复上次工作区布局与活动会话栏「全部重连」（[#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)）、SSH 即时主机监控（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)）、可隐藏/自由分组的右侧主机工具（[#1074](https://github.com/AnalyseDeCircuit/oxideterm/issues/1074)）及连接批量编辑（PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)）。
+- **16 种界面语言与 100+ 项全栈性能优化**：新增俄语（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)）、波兰语、乌克兰语、印尼语与土耳其语并引入 CLDR 复数规则；从 GPUI 图层重放与有界文本缓存到终端、SFTP、AI 与主机面板全面降内存提响应。
 
-#### 🎨 全新 Modern 界面风格与工作区
+#### 🎨 界面、主题图库与工作区体验
 
-- **经典 / 现代双风格随时切换**：在「设置 → 外观」中可自由选择 Classic 或 Modern 风格；升级自旧版本的用户会收到一次性的 Modern 体验引导，之后也能随时从命令面板重新打开。
-- **统一的圆角体系与轻快手感**：Modern 模式下，弹窗、确认框、右键菜单、轻提示、命令面板与表单均随全局圆角设定（`0–16px`）协调缩放，不再出现硬边割裂；弹层展开、按钮按压与分段切换也补齐了连贯的过渡反馈。
-- **更干净的工作台视野**：Modern 模式下，首标签与侧栏平齐衔接，右侧工具栏收拢进工作台边缘，终端底部的快捷栏与命令发送栏整合进浮动圆角栏，RDP/VNC/SPICE 控制条移至顶部以释放完整画面；大圆角窗口下，终端与远程桌面边缘内容会自动避让不被裁切。
-- **分屏与标签效率升级**：拖动分屏分隔线时实时显示比例；任意类型窗格都支持一键放大聚焦；可开启非活动窗格柔化降亮，并为标签页标记环境色，多台生产与测试主机一眼区分。
-- **主机监控面板焕新**：在 Classic 与 Modern 双模式下全面重设计主机监控页——顶部直出主机架构与延迟，双栏卡片呈现 CPU 走势（支持展开逐核占用）与内存/缓存构成，下方展示双曲线网络流量、存储/GPU 状态以及带比例条的热点进程列表。
-- **文件管理器、插件市场与会话列表整理**：本地文件管理器将刷新与书签拆成独立按钮，修整了筛选框与路径编辑框样式；插件市场改为自适应双栏卡片网格并优化已安装详情排版；会话管理器移除底部常驻连接状态栏，留出更多列表空间。
+- **Modern UI（OxideSens）工作区外壳**：推出与 Classic 并列的 Modern 外观风格（老配置升级提供一次性引导弹窗，也可随时在「设置 → 外观」或命令面板切换）；统一 `0–16px` 同心圆角层级、首标签与左侧停靠栏平齐、右侧工具栏收拢进工作台边缘、浮动圆角终端底栏、远程桌面顶部停靠控制条、侧栏拖拽居中手柄以及大圆角窗口下的视口边缘避让。
+- **macOS 原生窗口模糊与跨页毛玻璃预算**：macOS 窗口模糊背景改为透明 `NSWindow` 配合 `CGSSetWindowBackgroundBlurRadius`，模糊强度滑块实时映射真实模糊半径并修正中文字段「不透明度」文案（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)）；终端及设置、首页、文件管理、通知/审计、云同步、知识库等主界面共享统一毛玻璃不透明度预算，避免多层叠底发黑与额外全屏模糊开销（PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+- **全新「主题」图库与 35 款新内置主题**：独立「主题」设置页支持按全部 / 深色 / 浅色 / 自定义与「经典 / 矿物 / 意境」分类筛选，集中管理新建、导入与导出；新增 35 款内置主题（总数达 68 款，含 `Baka`），重调 `Spring Rice`（明日方舟·黍）与 `Lunar Sea` 配色以提升亮底对比度与光标辨识度；支持应用与终端独立选色、跟随系统时的亮/暗双槽预览与编辑，并在主题编辑器、高亮规则与快速命令分类图标中全面支持 HSV 可视化拾色器。
+- **字体分组搜索、Markdown 排版与文档弹窗**：字体菜单按内置字体与系统字体分组展示，支持实时搜索与自定义字体栈；内置 JetBrains Mono 升级为 `JetBrainsMono NF`；Markdown 正文改用系统 UI 字体并保留回退字重样式，解决 Windows 下字符粘连问题；翻新法律说明与第三方许可弹窗。
+- **启动工作区布局恢复与「全部重连」**：退出与布局变更时将非敏感工作区元数据（标签顺序、分屏树与比例、活跃标签、环境色、本地 CWD 及连接引用，不含任何凭据）原子持久化至 `workspaces/last_layout.json`；在「设置 → 通用 → 启动」新增启动恢复策略（关闭 / 仅恢复标签布局（默认） / 恢复并自动重连），本地标签与纯本地分屏自动恢复，远端标签以带等比例分屏线框预览与待认证提示的原生占位页按需重连，自动重连跳过需交互输入密码/口令的主机以避免弹窗堆叠；左侧活动会话栏标题栏新增「全部重连」快捷操作（[#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)）。
+- **分屏、标签页、锁屏与渲染打磨**：拖动分屏显示实时比例 HUD，支持任意窗格缩放、可选非活动窗格柔化降亮、标签环境色与锚点气泡式 Tab Scope 切换器；命令面板展示已保存连接的协议图标与类型徽标；连接弹窗协议分页切换器移至右上角标题栏；合并知识库设置页至「AI」并移除 1.x → 2.0 迁移引导弹窗；Modern UI 锁屏新增光学玻璃徽章锁具外观、单行解锁与生物识别布局，优化便携启动页长路径换行；内置 Lucide 图标扩充 26 个高频图标，连接表单新增 17 个数据库与基础设施品牌图标；统一透明度/空间拆轨物理弹簧动效；消除分数 DPI 像素漂移并修复 WGPU 非 Quad 批次深度排序导致的阴影压暗与底层文字穿透（PR [#1058](https://github.com/AnalyseDeCircuit/oxideterm/pull/1058)）。
 
-#### 🖥️ 终端、远程桌面与工具
+#### 🗄️ 内置数据库工作台与开放插件协议
 
-- **内置终端会话日志浏览器**：可在应用内直接浏览和检索已记录的终端会话日志，无需切换到外部编辑器翻找大文件。（[#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489)）
-- **CLI 临时连接支持自定义名称**：使用 `oxideterm ssh --name <名称>` 启动临时 SSH 会话时，侧栏与 CLI 输出直接显示指定标题；未填写或包含非法字符时自动回退为 `用户名@主机`。（PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033)）
-- **远程桌面后台合成与更顺滑的画面**：RDP、VNC 与 SPICE 的画面合成移至后台线程，在 macOS、Windows 和 Linux 上优先通过共享内存传帧，并用 Metal、D3D11 与 WGPU 批量处理滚屏和局部刷新，不再拖慢主界面操作；切到其他标签页时自动暂停画面投递。
-- **插件市场无感预备升级**：升级插件时先在后台下载并校验新包，确认无误后再原子替换正在运行的插件进程，支持取消与中断恢复，同时加固插件激活、权限边界与运行缓存。
+- **一等 SQLite 连接与原生数据库工作台**：SQLite 成为与 SSH / 串口 / 远程桌面并列的一等连接与活动会话类型，打开时校验文件头，内置可拖拽分栏、对象树（表 / 视图 / 索引 / 触发器）、多标签管理、5 大区域右键菜单与快捷键，以及 SQL 语法高亮、上下文补全、格式化、参数占位符、书签、片段库与高危 SQL 二次确认。
+- **高性能虚拟化 DataGrid**：新增独立 `oxideterm-gpui-datagrid` 组件，支持大数据量虚拟滚动、行内单元格编辑与多步 Undo/Redo（含变更 SQL 预览与事务原子提交）、可视化 `WHERE` 组合筛选、列显示/隐藏选择器、PK/FK 徽章与外键一键跳转、整行/整列/全选及多格式复制（值 / JSON / INSERT SQL）、单行插入/删除、焦点行号高亮，以及底栏自定义每页行数（1–5000）与直接跳页。
+- **Inspector、ER 图、BI 图表与 DBA 工具箱**：单元格详情支持格式化 JSON、十六进制与 ASCII 对照、常见图片预览、秒/毫秒级 Unix 时间戳自动转 UTC 与二进制导出；交互式 ER 图支持 Sugiyama 横向分层自动排布、通道连线错位、孤立表归拢、一键「自动整理」、小地图、触控板双指平移/捏合缩放与 SVG 导出；提供可视化 DDL 设计器、库概览与 PRAGMA 维护浮层（完整性检查、`VACUUM`、`ANALYZE`、`WAL Checkpoint` 含只读保护）、全局搜索、Schema/数据对比、跨库导表、Mock 数据生成、多语言 Model/数据字典导出、CSV/JSON/XLSX/SQL 导入与 5 格式导出，以及一键柱状/折线/饼图；底层结合 SIMD 加速 UTF-8、十六进制与分隔符解析。
+- **本地与 SFTP SQLite 预览收归内置**：本地文件管理器与 SFTP 预览 `.sqlite` / `.sqlite3` 及经文件头校验的 `.db` / `.db3` 文件时，直接以只读模式在内置工作台打开，SFTP 路径保留安全临时快照（`SnapshotDir`）与 WAL / Journal 一致性检查，不再提示安装 SQLite Preview 插件。
+- **向插件开放整套原生数据库工作台**：抽离无引擎依赖的 `oxideterm-db-core`，将工作台演进为通用 `oxideterm-gpui-database`；插件清单新增向后兼容的 `workbench: "database"`、`supportsSshTunnel` 与 `database` 配置，宿主提供 `PluginDatabaseBackend` 与 `db.*` 协议（含大字段 `Deferred` 按需读取、结构化错误码、连接凭据自动零化与宿主托管的 SSH 跳板端口转发隧道）。
 
-#### 🌍 多语言与国际化
+#### 🖥️ 远程桌面 GPU 渲染管线与体验
 
-- **扩展至 16 种界面语言**：在原有 11 种语言基础上新增印尼语（`id`）、土耳其语（`tr`）、波兰语（`pl`）、乌克兰语（`uk`）与俄语（`ru`，PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)），配套 README 同步补齐并完成全仓 16 种语言互链。
-- **CLDR 复数规则与存量文案校对**：内置 CLDR 基数复数支持，迁移 151 组计数文案，正确处理西欧语言与波兰语、乌克兰语、俄语的复数变化；补全 8 种现有语言约 205 条漏翻，并修正繁体中文、韩语与日语中的少量文案问题。
+- **零拷贝共享帧与原生 GPU 表面**：在 macOS、Windows 与 Linux 上协商跨进程共享内存帧传输（对旧版对端保留 stdio 兼容），支持 Metal、D3D11 与 WGPU 原生 GPU 表面、无镜像 BGRA 帧槽位以及有序复制/填充批处理。
+- **后台合成与软/硬解策略切换**：将帧合成移出 UI 绘制路径至后台合成器；新增视频解码策略（自动 / 优先硬解 / 仅用软解），支持全局默认、RDP / VNC / SPICE 单连接表单覆盖以及会话底部显示菜单实时切换，并展示当前解码后端与帧数/回退诊断；序列化 helper 恢复流程与规范化 RDP 视口尺寸请求。
+- **启动分辨率预设与状态栏**：支持为每个连接保存启动分辨率（自动适应窗口或 1280×720 至 3840×2160 五档预设），稳定 VNC 状态指标排版并补齐 Fence RTT 本地化。
 
-#### ⚡ 性能、启动与内存
+#### 🔒 隐私保护、安全与审计
 
-- **启动更快、静止更省电**：工作区数据准备与本地交互终端启动移出主线程；界面静止时按需重绘不再白耗 GPU，切换标签页、拖动设置滑块实时预览与命令面板检索都更跟手。
-- **多开终端更省内存、大输出更稳**：新开终端按需分配网格内存，长时间输出与大段滚回控制内存上限，空闲 SSH 连接自动归还解码与录制缓冲；高负载下的串口、Telnet、Mosh 与 tmux 会话也能稳定响应。
-- **大目录、AI 与工具面板全面减负**：SFTP 与本地大目录翻找和排序更顺滑；AI 长对话局部刷新并按需展开工具详情，知识库搜索与超长 Markdown 代码块不再拖卡页面；会话管理器、端口转发、拓扑画布、系统服务日志以及 Docker/Kubernetes 列表均引入缓存或分页虚拟化。
+- **三层隐私保护**：接入 macOS `NSWindowSharingType` 与 Windows `SetWindowDisplayAffinity` 系统级防截屏/防录屏；支持当前会话与窗格的悬停窥视毛玻璃幕布与标题栏常驻胶囊；终端渲染层自动识别并打码常见密钥、令牌与 IP，并提供「脱敏复制」。
+- **全工作区隐私遮罩与 AI 安全模式**：隐私遮罩覆盖动态 OSC 标题、Toast/通知与审计、主机工具、远程桌面、Known Hosts、AI Runbook/悬浮审批卡片、SQLite 敏感列/路径/检查器/搜索片段，以及 SFTP 与本地文件管理器路径；OxideSens 安全模式切换立即作用于当前进行中与排队中的对话轮次。
+- **云同步、审计与 MCP 治理**：按 Classic / Modern 双风格重设计云同步配置/历史/差异视图、通知筛选栏与审计详情面板；MCP 客户端管理新增重命名、权限复制、凭据轮换与编辑器 IME 支持；修复 SSH 验证凭据在绑定对应传输尝试后再持久化的时序安全。
 
-#### 🔐 连接、可靠性与修复
+#### ⌨️ 终端引擎、快捷命令、会话与主机工具
 
-- **SSH 协议栈升级与 OpenSSH 身份策略**：升级至 `russh 0.67.1` 与 `ssh-key 0.7.0`；导入 OpenSSH 配置、使用跳板机或复用连接池时，严格遵循主机指定的私钥限制与 Agent 开关，不再误用无关密钥。（[#1035](https://github.com/AnalyseDeCircuit/oxideterm/issues/1035)）
-- **休眠唤醒与断网重连更可控**：休眠唤醒或网络路由变化后，等待网络与底层隧道就绪再按节点恢复；SFTP 仅恢复确实中断的传输，Mosh 自动接续会话，Telnet、串口、容器与 BLE 在远端无响应时按时限中止，不再无限挂起。
-- **会话关闭与持久化更一致**：关闭单个终端不再误断同节点上的 SFTP 或端口转发，删除配置与优雅退出清理更彻底，便携保险库写入改为原子落盘以防中断损坏。
-- **拦截目录递归复制到自身**：本地文件管理器粘贴或拖拽目录时，若目标位于源目录内部会被直接拒绝并提示，避免无限嵌套复制。（PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034)）
-- **macOS 与 Windows 平台修复**：修复 macOS 保险库窗口关闭时触发 AccessKit Touch Bar 崩溃的问题（[#1032](https://github.com/AnalyseDeCircuit/oxideterm/issues/1032)）；修复 macOS 锁屏及 SSH 密码框输入后不立即重绘的问题；修复 Windows 托盘图标异常消失后无法恢复的问题。
-- **终端、控件与传输修复**：修复终端搜索框文字与光标垂直偏位、下拉列表滚轮无法滚动、终端增量刷新偶发残影，以及 X11 转发握手超时与 FTP/SCP/Kermit/trzsz 传输边界问题。
+- **Shell 集成、无集成命令折叠与全套 OSC 界面**：支持从 OSC 133 / 633 标记自动派生命令执行状态并与活动徽章解耦；重绘 OSC 7501 / 9;4 语义胶囊与 2px 进度条，新增 Gemini CLI、OpenCode 1、Copilot CLI 可选本地适配器；补齐 OSC 7577 应用内恢复弹窗、OSC 8 链接悬停预览、OSC 3008 底栏上下文胶囊与 OSC 9/99/777 后台标签高亮；为未配置 Shell 集成的本地和 SSH 终端新增可选命令边界推断与点击边栏折叠输出（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)），并修复命令块复制/折叠（PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)）、Fish 动态时间戳提示符与待处理 AI 命令恢复（PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)）以及清屏后残留幽灵命令标记（PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)）。
+- **快捷命令双建议栏、视口自适应边栏与 DEC 焦点交接**：终端光标下的内联建议弹层与底部命令栏自动建议菜单均接入快捷命令（按名称与正文检索，按当前窗格协议/主机过滤，单行统一只填入不执行，带参数/多行拉起参数弹窗或命令栏编辑）；时间戳改为写入网格时记录并支持精度选择，行号采用与编辑器一致的当前行/选中行高亮且自动在视口内扣减宽度不溢出（横向滚动严格保留给长行视图，选项齿轮不再误亮）；支持一键隐藏/恢复终端底栏；全屏 TUI 焦点交接改由 DEC 备用屏模式自动驱动。
+- **键盘协议、Unicode、图形与 tmux**：统一路由 Kitty 键盘协议、CSI-u 与 Win32 按键事件；扩展 DEC 字符集、REP 与查询序列；优化 Unicode 双向文本、宽字符与 IME 跟随回显列宽；修正 Kitty / Sixel 终端图片跨分屏裁切；强化 tmux 控制模式（窗格上下文隔离、嵌套客户端路由、copy mode 恢复、隐藏窗格延迟抓取、passthrough 保护、外层焦点恢复 PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048) 与录制中增量编码 tmux 布局和图形）；修复多字节/控制序列跨读截断、Unix PTY 退出截断尾部输出、Windows ConPTY 放大丢提示行与 Windows PTY 批量读取就绪重挂（PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)）；URL 识别保留方括号 IPv6 与成对定界符（PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)）。
+- **日志浏览器、登录动作、触发器、受限高级正则与配置增强**：新增只读终端会话日志浏览器（[#489](https://github.com/AnalyseDeCircuit/oxideterm/issues/489)）；SSH 登录动作与终端触发器支持匹配历史输出并复用正则捕获（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）；通过全新基础模块 `oxideterm-user-regex` 为 **SSH 登录前文匹配**、**桌面端终端搜索**（有界逻辑行模式、不随远端输出自动重刷）与 **共享编辑器查找替换**（全量移出 UI 线程、超限整批回滚）按线性优先策略接入有界 `fancy-regex` 环视断言与反向引用（带回溯/输入/时间预算与熔断），同时保持触发器、实时提示符、TOTP、高亮与语义着色为纯线性引擎（[#1061](https://github.com/AnalyseDeCircuit/oxideterm/issues/1061)）；快捷命令支持跨全部分类搜索并优先当前分类；本地终端配置支持自定义可执行文件与启动参数；`oxideterm ssh` 新增 `--name` 自定义临时连接显示名称（PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033)）。
+- **主机监控、自定义工具栏、端口转发、WindTerm 凭据迁移与会话管理**：重设计 Classic / Modern 双模式主机监控面板（架构与 RTT 标识、CPU/内存迷你曲线与每核网格、双序列网络曲线、存储/GPU 卡片与按比例进程条）；SSH 底栏新增按主机记住偏好的快捷监控（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)）；右侧主机工具栏默认按「监控 / 运维 / 工具」三大类收敛并支持悬停固定，且支持完全隐藏任意工具与自由创建/排序自定义分组（[#1074](https://github.com/AnalyseDeCircuit/oxideterm/issues/1074)）；美化端口转发与远程监听端口表格（修复类型徽章拉满整列、卡片底部空白与圆角裁切，优化列宽、等宽数字、状态流量胶囊与窄画布折行）；升级 **WindTerm 导入器**，支持直接选择 WindTerm 配置目录或 `user.sessions` + `user.config`，通过 PBKDF2-HMAC-SHA3-512 + AES-256-CBC 解密已保存的 SSH 用户名、登录密码与私钥口令（兼容无主密码与主密码保护配置，未输入主密码时仍可跳过密码仅导入主机，所有明文与派生密钥均经 `Zeroizing` 保护且不落入预览与普通配置）；会话管理器支持批量编辑已保存连接（PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)），所有实时会话类型统一新增「断开并移除会话」。
+
+#### 📁 SFTP、本地文件管理器、IDE 与插件生态
+
+- **SFTP 与本地文件管理器**：在「设置 → SFTP → 性能」开放 **SFTP 预览大小上限** 与 **本地预览大小上限**（1–512 MB，默认 10 MB）；本地文件管理器工具栏拆分独立刷新/书签按钮，左侧栏新增磁盘容量条与「最近访问」分组；移除本地文件管理器与 SFTP 路径面包屑末尾当前目录的 `120px` 固定截断上限（并将父级目录上限放宽至 `180px`），让长目录名自然占满地址栏可用宽度；SFTP 侧栏新增排序控件与忽略大小写排序；修复压缩包预览列对齐与时间换行、失败压缩保护已有 ZIP（PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)）、损坏 ZIP 同目录重试（PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050)）、仅对受支持 ZIP 显示解压（PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049)）以及阻止向源目录递归复制（PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034)）。
+- **IDE、Remote Agent 与知识库 Runbook**：知识库 Runbook 改为点击代码块底部内联展开紧凑执行栏与可折叠输出卡片；IDE 项目搜索跳转沿用当前搜索模式（PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)）并修复文本绘制异常崩溃；Remote Agent 升级至 1.0.1（兼容协议 7）并接入主题化更新提示。
+- **插件市场、预览器与运行时能力**：插件市场重设计为响应式双栏卡片网格，升级改为后台暂存校验就绪再平滑替换旧助手进程并加固权限与 WASM 缓存；全面重设计 **PDF、二进制与证书预览界面**；新增插件活跃会话、统一 Studio 连接表单、全高自适应声明式工作台与 `dataGrid` 控件，并向插件开放受控 `sshStream` 与 `sshConnections` 选项源。
+
+#### ⚡ 全栈性能与内存优化（100+ 项提速）
+
+- **GPUI 渲染底层与启动/多媒体管线**：启动阶段将工作区数据准备与本地交互终端启动移出 UI 线程；回迁有界文本缓存、Layer Replay（图层重放）与按需帧调度，复用共享动态纹理上传并跳过冗余初始化；远程桌面合并帧投递、自动挂起隐藏标签页帧投递并在关闭时即时释放帧纹理；优化共享 SIMD 像素变换，音频播放改用整帧 PCM 队列并将设备启动移出协议读取线程。
+- **终端、编辑器、Markdown 与录制**：终端网格空白行懒分配、不变 ASCII 行快路径进入回滚、紧凑存储命令与时间戳并释放空闲解码/录制缓冲；Fig 补全规格移出输入路径刷新，历史检索先排序再做风险校验；编辑器缓冲区索引、语法高亮与折行改为增量更新；Markdown 长代码块窗口化渲染并复用增量高亮状态；终端录制改为有序流式输出与分页回放；tmux 复用解码缓冲与快照行。
+- **SFTP、本地文件与预览**：大目录建立索引、将差异与文件任务移出主线程、消除冲突检查重复排序、共享目录列表与树行、收敛中断传输恢复范围；文件预览全面分页并复用预览资源。
+- **AI 对话、知识库与 MCP**：AI 对话仅刷新脏行并按需懒渲染工具详情、流式增量推送工具与历史变更、复用提示词预算；知识库按集合索引文档并批量重建 BM25 快照；MCP 复用服务端会话、合并发现请求并限制工具输出体积。
+- **主机运维、拓扑、连接与设置**：拓扑画布复用布局并剔除视口外卡片与连线；Kubernetes / 容器列表分页、系统服务按 ID 合并并虚拟化快照与日志、Known Hosts 按需加载与虚拟化筛选、会话管理器缓存筛选/拖拽行布局、端口转发仅刷新可见隧道统计、监控采样跨工具与拓扑共享；设置、壁纸与国际化标签全面共享快照与零拷贝借用；终端 Git 面板完整变更列表虚拟化并取消过期探测。
+
+#### 🛠️ 传输协议、会话与平台稳定性加固
+
+- **SSH、串口、Telnet、Mosh / ET 与 X11**：底层 SSH 引擎升级至 `russh 0.67.1` 与 `ssh-key 0.7.0`；导入与跳板连接严格遵循 OpenSSH 身份文件与 Agent 策略（[#1035](https://github.com/AnalyseDeCircuit/oxideterm/issues/1035)）；加固休眠唤醒、网络切换与按传输身份协同重连；优化 HTTP Proxy CONNECT 分片握手、安全密钥签名帧限制与提供方复用、WSL 图形会话生命周期隔离与终端广播批量索引；串口改为异步预检打开并保持交互输入，串口与 Telnet 切为就绪事件驱动 I/O；保证 Mosh 关闭与 ET / Mosh 故障不受队列背压阻塞；X11 转发限制握手超时并加固帧边界。
+- **文件传输与容器写入**：加固 FTP、SCP、Kermit、Modem、SFTP 控制台与 `trzsz` 传输（限制重试、保留取消、原子落盘与降低缓冲）；Docker / Pod 文件写入先暂存校验大小再替换，容器文件下载改为流式传输并防止后到任务覆盖。
+- **钥匙串、应用锁与便携模式**：应用锁持久化移出 UI 线程并优化 macOS 锁屏密码即时重绘与安全输入；限制 macOS 钥匙串等待超时，Windows 钥匙串分块写入失败自动回滚不完整分块；便携保险库变更采用原子发布，协调优雅退出与锁定启动持久化；日志记录在入队前先完成敏感脱敏并安全丢弃超长行。
+- **会话生命周期与跨平台细节**：统一协调终端关闭、断开与配置删除边界，会话关闭时自动取消延迟触发器动作；AI ACP 调用严格绑定轮次并限制诊断与技能读取；修复 macOS AccessKit Touch Bar 销毁崩溃（[#1032](https://github.com/AnalyseDeCircuit/oxideterm/issues/1032)）、BLE 写入期间通知保活与分片边界、Linux `apt` 监控强制 `LC_ALL=C` 与已安装包统计、Windows 托盘恢复、macOS 外部唤起窗口置前、PowerShell 的 OSC 7 路径格式，以及下拉框滚轮滚动与设置滑块失败回滚。
+
+#### 🌍 国际化与发布可靠性
+
+- **16 种界面语言与 CLDR 复数规则**：新增俄语（`ru`，PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)）、波兰语（`pl`）、乌克兰语（`uk`）、印度尼西亚语（`id`）与土耳其语（`tr`）共 5 门语言的完整本地化及对应 README（界面语言由 11 种扩充至 16 种）；引入零依赖 CLDR 基数复数引擎并迁移全仓 151 组复数词条。
+- **更新分发与安全**：打通 GitHub 与 AtomGit 双源更新清单；新增稳定版紧急撤回与防重放校验机制；重启应用与退出安装更新时明确提示对当前活动会话的影响，文本框聚焦时剪贴板快捷键优先作用于文本框。
+
+#### ⚠️ 升级前须知
+
+- **默认外壳**：全新安装默认启用 **Modern UI**；已有配置升级后保持原外观并提供一次性切换引导，可在「设置 → 外观」随时切换 Classic / Modern。
+- **内置字体变更**：内置 JetBrains Mono 已升级为 `JetBrainsMono NF`；不再随包分发 Meslo 字体，若此前选用 Meslo，请在系统中自行安装后重新选择。
+- **SQLite Preview 插件**：官方 `SQLite Preview` 插件已收口为 `<2.7.0`，自 2.7.0 起所有本地与 SFTP SQLite 预览均由内置只读工作台接管，可放心卸载旧插件。
+- **设置入口调整**：原「知识库」独立设置页已合并入「AI」设置页；已移除早期的 1.x → 2.0 迁移引导弹窗。
 
 #### 👥 贡献者
 
 感谢以下外部贡献者参与本次更新：
 
-- @qud0：提供俄语（`ru`）界面本地化与俄语 README（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)）。
-- @Chabuduo66：为 `oxideterm ssh` 临时连接新增 `--name` 自定义显示名称支持（PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033)）。
-- @borisxxz：修复本地文件管理器目录递归复制到自身的问题（PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034)）。
-- @jim139129：修复 GitHub Contributing 标签页中的文档链接跳转问题（PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)）。
+- @BilityLeu：无集成命令边界推断（PR [#1069](https://github.com/AnalyseDeCircuit/oxideterm/pull/1069)）、批量编辑已保存连接（PR [#1056](https://github.com/AnalyseDeCircuit/oxideterm/pull/1056)）、登录动作与触发器历史输出捕获复用（PR [#1042](https://github.com/AnalyseDeCircuit/oxideterm/pull/1042)）、命令块复制/折叠修复（PR [#1065](https://github.com/AnalyseDeCircuit/oxideterm/pull/1065)）与清屏幽灵标记修复（PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)）。
+- @borisxxz：本地文件递归复制防护（PR [#1034](https://github.com/AnalyseDeCircuit/oxideterm/pull/1034)）、外层 tmux 焦点恢复（PR [#1048](https://github.com/AnalyseDeCircuit/oxideterm/pull/1048)）、ZIP 压缩/解压边界修复（PR [#1049](https://github.com/AnalyseDeCircuit/oxideterm/pull/1049)、PR [#1050](https://github.com/AnalyseDeCircuit/oxideterm/pull/1050)、PR [#1052](https://github.com/AnalyseDeCircuit/oxideterm/pull/1052)）、IDE 搜索跳转修复（PR [#1051](https://github.com/AnalyseDeCircuit/oxideterm/pull/1051)）与 URL IPv6/定界符范围修复（PR [#1053](https://github.com/AnalyseDeCircuit/oxideterm/pull/1053)）。
+- @rarnu：macOS 原生窗口模糊与模糊强度控制，以及覆盖终端与主功能页面的统一毛玻璃透明度预算（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)、PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+- @jim139129：SSH 工具栏按主机即时监控（PR [#1040](https://github.com/AnalyseDeCircuit/oxideterm/pull/1040)）与 Contributing 文档链接修复（PR [#1038](https://github.com/AnalyseDeCircuit/oxideterm/pull/1038)）。
+- @qud0：俄语（`ru`）界面本地化与俄语 README（PR [#1036](https://github.com/AnalyseDeCircuit/oxideterm/pull/1036)）。
+- @Chabuduo66：CLI 临时 SSH 连接自定义 `--name` 显示名称（PR [#1033](https://github.com/AnalyseDeCircuit/oxideterm/pull/1033)）。
+- @allegrox：WGPU 非 Quad 批次深度排序修复（PR [#1058](https://github.com/AnalyseDeCircuit/oxideterm/pull/1058)）。
+- @DirType：Windows PTY 批量读取后就绪态重注册修复（PR [#1063](https://github.com/AnalyseDeCircuit/oxideterm/pull/1063)）。
+- @AnityaLab：Fish 动态时间戳提示符识别与待处理 AI 命令恢复（PR [#1066](https://github.com/AnalyseDeCircuit/oxideterm/pull/1066)）。
 
 ## 2.6.0
 
