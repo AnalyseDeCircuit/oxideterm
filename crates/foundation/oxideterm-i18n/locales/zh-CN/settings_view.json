@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "终端输出实时遮罩 IP 与邮箱",
       "privacy_mask_dashboard_names": "隐私模式下遮罩 Dashboard 中的名称",
       "privacy_mask_sftp_files": "隐私模式下遮罩 SFTP 的文件名与路径",
-      "privacy_mask_local_files": "隐私模式下遮罩本地文件管理器的文件名与路径"
+      "privacy_mask_local_files": "隐私模式下遮罩本地文件管理器的文件名与路径",
+      "startup_workspace_restore": "启动时恢复工作区",
+      "startup_workspace_restore_hint": "选择启动 OxideTerm 时是否恢复上次打开的标签页与分屏布局。",
+      "startup_workspace_restore_off": "不恢复",
+      "startup_workspace_restore_layout_only": "恢复标签布局（按需连接）",
+      "startup_workspace_restore_and_reconnect": "恢复并自动重连"
     },
     "terminal": {
       "timestamp_hover": "悬停显示本地时间",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "无法从此文件中解密 MobaXterm 密码。",
         "mobaxterm_passwords_unmatched": "已解密 MobaXterm 密码，但未匹配到任何已导入的 SSH 会话。",
         "mobaxterm_passwords_partial_failed": "部分 MobaXterm 密码未能解密，已跳过。",
+        "windterm_hint": "选择 WindTerm 的 user.sessions 文件或包含 user.config 的配置目录。如已设置主密码，请填写主密码以导入账号与密码。",
+        "windterm_master_password": "主密码（可选，用于解密受保护的 WindTerm 配置）",
+        "windterm_passwords_matched": "已为 {{count}} 个连接匹配到已保存凭据。",
+        "windterm_master_password_required": "此 WindTerm 配置使用主密码保护已保存凭据。输入主密码并重新预览即可导入密码，留空则仅导入主机信息。",
+        "windterm_master_password_invalid": "无法解密 WindTerm 已保存凭据，请核对主密码后重试。",
+        "windterm_profile_config_missing": "未在 user.sessions 旁找到 user.config。请选择 WindTerm 配置目录或同时添加 user.config 以解密已保存凭据。",
+        "windterm_passwords_decrypt_failed": "无法从此 WindTerm 配置解密已保存凭据。",
+        "windterm_passwords_partial_failed": "部分 WindTerm 已保存凭据解密失败，已跳过。",
         "xterminal_hint": "将 XTerminal 的 SSH 连接导出为文本文件。要将私钥存入 OxideTerm，请同时选择导出文件和原私钥文件。",
         "xterminal_key_path": "只会保存私钥路径。同时选择原私钥文件即可将私钥存入 OxideTerm。",
         "xterminal_key_missing": "缺少私钥。请单独导出此连接，再同时选择导出文件和对应的私钥。",

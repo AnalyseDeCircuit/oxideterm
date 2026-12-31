@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "ターミナル出力のIPとメールアドレスをマスク",
       "privacy_mask_dashboard_names": "ダッシュボードのホスト名をマスク",
       "privacy_mask_sftp_files": "SFTP のファイル名とパスをマスク",
-      "privacy_mask_local_files": "ローカルファイルマネージャーのファイル名とパスをマスク"
+      "privacy_mask_local_files": "ローカルファイルマネージャーのファイル名とパスをマスク",
+      "startup_workspace_restore": "前回のワークスペースを復元",
+      "startup_workspace_restore_hint": "OxideTerm の起動時に前回のタブと分割レイアウトを復元するかどうかを選択します。",
+      "startup_workspace_restore_off": "復元しない",
+      "startup_workspace_restore_layout_only": "タブレイアウトを復元（必要時に接続）",
+      "startup_workspace_restore_and_reconnect": "復元して自動再接続"
     },
     "terminal": {
       "timestamp_hover": "ホバーで現地時刻を表示",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "このファイルから MobaXterm のパスワードを復号できませんでした。",
         "mobaxterm_passwords_unmatched": "MobaXterm のパスワードを復号しましたが、インポート対象の SSH セッションと一致するものがありませんでした。",
         "mobaxterm_passwords_partial_failed": "一部の MobaXterm パスワードを復号できなかったためスキップしました。",
+        "windterm_hint": "WindTerm の user.sessions ファイルまたは user.config を含むプロファイルフォルダを選択してください。保護されている場合はマスターパスワードを入力します。",
+        "windterm_master_password": "マスターパスワード（任意、暗号化された WindTerm プロファイル用）",
+        "windterm_passwords_matched": "{{count}} 件の接続で保存済み認証情報が一致しました。",
+        "windterm_master_password_required": "この WindTerm プロファイルはマスターパスワードで認証情報を保護しています。入力して再プレビューするとパスワードを取り込めます（空欄でホストのみ取り込み）。",
+        "windterm_master_password_invalid": "WindTerm の認証情報を復号できませんでした。マスターパスワードを確認して再試行してください。",
+        "windterm_profile_config_missing": "user.sessions の近くに user.config が見つかりません。保存済み認証情報を復号するには WindTerm プロファイルフォルダを選ぶか user.config を追加してください。",
+        "windterm_passwords_decrypt_failed": "この WindTerm プロファイルから保存済み認証情報を復号できませんでした。",
+        "windterm_passwords_partial_failed": "一部の WindTerm 認証情報を復号できなかったためスキップしました。",
         "xterminal_hint": "XTerminal の SSH 一覧からエクスポートした内容をテキストファイルに保存します。秘密鍵も OxideTerm に取り込む場合は、テキストファイルと秘密鍵ファイルを同時に選択してください。",
         "xterminal_key_path": "秘密鍵のパスのみが保存されます。鍵自体を OxideTerm に取り込むには、秘密鍵ファイルも選択してください。",
         "xterminal_key_missing": "秘密鍵がありません。この接続だけをエクスポートし、テキストファイルと対応する秘密鍵ファイルを同時に選択してください。",

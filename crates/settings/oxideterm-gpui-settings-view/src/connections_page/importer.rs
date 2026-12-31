@@ -26,15 +26,26 @@ impl ConnectionPage<'_> {
                     preview.errors.len() as u64,
                 )));
             }
-            if importer.source == ConnectionImportSource::MobaXterm {
+            let matched_key = match importer.source {
+                ConnectionImportSource::MobaXterm => {
+                    Some("settings_view.connections.importers.mobaxterm_passwords_matched")
+                }
+                ConnectionImportSource::WindTerm => {
+                    Some("settings_view.connections.importers.windterm_passwords_matched")
+                }
+                _ => None,
+            };
+            if let Some(key) = matched_key {
                 if preview.saved_passwords_matched > 0 {
-                    rows.push(self.connection_status_row(self.i18n.t_count(
-                        "settings_view.connections.importers.mobaxterm_passwords_matched",
-                        preview.saved_passwords_matched as u64,
-                    )));
+                    rows.push(
+                        self.connection_status_row(
+                            self.i18n
+                                .t_count(key, preview.saved_passwords_matched as u64),
+                        ),
+                    );
                 }
                 for notice in &preview.notices {
-                    if let Some(key) = mobaxterm_notice_key(notice) {
+                    if let Some(key) = connection_import_notice_key(notice) {
                         rows.push(self.connection_status_row(self.i18n.t(key)));
                     }
                 }
@@ -78,6 +89,9 @@ impl ConnectionPage<'_> {
                 }
                 ConnectionImportSource::MobaXterm => {
                     "settings_view.connections.importers.mobaxterm_hint"
+                }
+                ConnectionImportSource::WindTerm => {
+                    "settings_view.connections.importers.windterm_hint"
                 }
                 ConnectionImportSource::Csv => "settings_view.connections.importers.csv_hint",
                 _ => "settings_view.connections.importers.description",
@@ -142,6 +156,15 @@ impl ConnectionPage<'_> {
     ) -> AnyElement {
         let source = importer.source;
         let paths = &importer.paths;
+        let password_placeholder = match source {
+            ConnectionImportSource::MobaXterm => {
+                Some("settings_view.connections.importers.mobaxterm_master_password")
+            }
+            ConnectionImportSource::WindTerm => {
+                Some("settings_view.connections.importers.windterm_master_password")
+            }
+            _ => None,
+        };
         let can_preview = if source == ConnectionImportSource::AiSmartImport {
             !paths.is_empty() || importer.ai_has_pasted_text
         } else {
@@ -178,20 +201,16 @@ impl ConnectionPage<'_> {
                             .child(self.i18n.t("settings_view.connections.importers.paths")),
                     )
                     .child(self.connection_import_path_toolbar(source, can_preview, cx))
-                    .when(source == ConnectionImportSource::MobaXterm, |column| {
-                        column.child(
-                            self.field(
-                                SettingsInput::ConnectionImportMasterPassword,
-                                "",
-                                self.i18n.t(
-                                    "settings_view.connections.importers.mobaxterm_master_password",
-                                ),
-                                None,
-                                TextInputContentAlign::Start,
-                                true,
-                                cx,
-                            ),
-                        )
+                    .when_some(password_placeholder, |column, key| {
+                        column.child(self.field(
+                            SettingsInput::ConnectionImportMasterPassword,
+                            "",
+                            self.i18n.t(key),
+                            None,
+                            TextInputContentAlign::Start,
+                            true,
+                            cx,
+                        ))
                     })
                     .child(self.connection_import_path_summary(
                         paths,
@@ -1693,6 +1712,7 @@ fn connection_import_supports_directory(source: ConnectionImportSource) -> bool 
         source,
         ConnectionImportSource::SecureCrt
             | ConnectionImportSource::Xshell
+            | ConnectionImportSource::WindTerm
             | ConnectionImportSource::FinalShell
             | ConnectionImportSource::Putty
             | ConnectionImportSource::SuperPutty
@@ -1725,8 +1745,23 @@ pub fn imported_auth_label(auth_type: ImportedConnectionAuthType, _i18n: &I18n) 
     .to_string()
 }
 
-fn mobaxterm_notice_key(notice: &str) -> Option<&'static str> {
+fn connection_import_notice_key(notice: &str) -> Option<&'static str> {
     match notice {
+        "windterm_master_password_required" => {
+            Some("settings_view.connections.importers.windterm_master_password_required")
+        }
+        "windterm_master_password_invalid" => {
+            Some("settings_view.connections.importers.windterm_master_password_invalid")
+        }
+        "windterm_profile_config_missing" => {
+            Some("settings_view.connections.importers.windterm_profile_config_missing")
+        }
+        "windterm_passwords_decrypt_failed" => {
+            Some("settings_view.connections.importers.windterm_passwords_decrypt_failed")
+        }
+        "windterm_passwords_partial_failed" => {
+            Some("settings_view.connections.importers.windterm_passwords_partial_failed")
+        }
         "mobaxterm_master_password_required" => {
             Some("settings_view.connections.importers.mobaxterm_master_password_required")
         }

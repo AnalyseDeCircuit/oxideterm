@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "Samarkan IP dan email pada output terminal",
       "privacy_mask_dashboard_names": "Samarkan nama host di Dasbor",
       "privacy_mask_sftp_files": "Samarkan nama file dan jalur di SFTP",
-      "privacy_mask_local_files": "Samarkan nama file dan jalur di Pengelola File Lokal"
+      "privacy_mask_local_files": "Samarkan nama file dan jalur di Pengelola File Lokal",
+      "startup_workspace_restore": "Pulihkan ruang kerja sebelumnya",
+      "startup_workspace_restore_hint": "Pilih apakah OxideTerm memulihkan tab dan tata letak split sebelumnya saat dimulai.",
+      "startup_workspace_restore_off": "Mati",
+      "startup_workspace_restore_layout_only": "Pulihkan tab (sambungkan saat diperlukan)",
+      "startup_workspace_restore_and_reconnect": "Pulihkan dan sambungkan ulang otomatis"
     },
     "terminal": {
       "timestamp_hover": "Tampilkan Waktu Lokal saat Hover",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "Tidak dapat mendekripsi kata sandi MobaXterm dari file ini.",
         "mobaxterm_passwords_unmatched": "Kata sandi MobaXterm berhasil didekripsi, tetapi tidak ada yang cocok dengan sesi SSH yang diimpor.",
         "mobaxterm_passwords_partial_failed": "Sebagian kata sandi MobaXterm tidak dapat didekripsi dan dilewati.",
+        "windterm_hint": "Pilih file user.sessions WindTerm atau folder profil WindTerm (yang berisi user.config). Masukkan kata sandi utama jika kredensial tersimpan dilindungi.",
+        "windterm_master_password": "Kata sandi utama (opsional, untuk profil WindTerm terenkripsi)",
+        "windterm_passwords_matched": "Cocok dengan kredensial tersimpan untuk {{count}} koneksi.",
+        "windterm_master_password_required": "Profil WindTerm ini melindungi kredensial dengan kata sandi utama. Masukkan dan pratinjau lagi untuk mengimpor kata sandi, atau biarkan kosong untuk mengimpor host saja.",
+        "windterm_master_password_invalid": "Gagal mendekripsi kredensial WindTerm. Periksa kata sandi utama lalu coba lagi.",
+        "windterm_profile_config_missing": "user.config tidak ditemukan di samping user.sessions. Pilih folder profil WindTerm atau tambahkan user.config untuk mendekripsi kredensial tersimpan.",
+        "windterm_passwords_decrypt_failed": "Gagal mendekripsi kredensial WindTerm dari profil ini.",
+        "windterm_passwords_partial_failed": "Sebagian kredensial WindTerm tidak dapat didekripsi dan dilewati.",
         "xterminal_hint": "Simpan ekspor dari daftar SSH XTerminal sebagai file teks. Untuk menyalin kunci privat ke OxideTerm, pilih file ekspor dan file kunci secara bersamaan.",
         "xterminal_key_path": "Hanya jalur kunci yang akan disimpan. Pilih juga file kuncinya untuk menyalinnya ke OxideTerm.",
         "xterminal_key_missing": "Kunci privat tidak ditemukan. Ekspor koneksi ini secara terpisah lalu pilih file teks beserta kuncinya secara bersamaan.",

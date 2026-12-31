@@ -7489,6 +7489,7 @@ dependencies = [
  "serde_yaml",
  "sha1 0.10.7",
  "sha2 0.10.9",
+ "sha3 0.11.0",
  "tar",
  "tempfile",
  "thiserror 2.0.20",
@@ -8039,6 +8040,7 @@ dependencies = [
  "oxideterm-gpui-ui",
  "oxideterm-plugin-manifest",
  "oxideterm-theme",
+ "oxideterm-user-regex",
  "regex",
  "serde",
  "serde_json",
@@ -9445,6 +9447,7 @@ dependencies = [
  "oxideterm-terminal-engine",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
+ "oxideterm-user-regex",
  "regex",
  "smallvec",
  "web-time",
@@ -9568,6 +9571,7 @@ dependencies = [
  "criterion",
  "oxideterm-atomic-file",
  "oxideterm-terminal-engine-core",
+ "oxideterm-user-regex",
  "regex",
  "regex-syntax",
  "serde",
@@ -9661,9 +9665,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-user-regex"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex 0.16.2",
+ "regex",
+ "web-time",
+]
+
+[[package]]
 name = "oxideterm-workspace"
 version = "0.1.0"
 dependencies = [
+ "oxideterm-atomic-file",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "web-time",
 ]

@@ -39,6 +39,7 @@ mod royalts;
 mod superputty;
 mod tabby;
 mod transmit;
+mod windterm;
 mod winscp;
 mod xml;
 mod xterminal;
@@ -385,6 +386,18 @@ fn collect_connection_import(
         master_password_required = moba.master_password_required;
         saved_passwords_matched = moba.saved_passwords_matched;
         notices = moba.notices;
+    } else if source == ConnectionImportSource::WindTerm {
+        let wind = windterm::collect(
+            paths,
+            selected_ids,
+            master_password,
+            &mut drafts,
+            &mut errors,
+            &mut credentials,
+        );
+        master_password_required = wind.master_password_required;
+        saved_passwords_matched = wind.saved_passwords_matched;
+        notices = wind.notices;
     } else if source == ConnectionImportSource::RemoteDesktopManager {
         rdm::collect(
             paths,
@@ -769,7 +782,9 @@ fn parse_import_path(
         ConnectionImportSource::MobaXterm => {
             unreachable!("MobaXterm is collected through mobaxterm::collect")
         }
-        ConnectionImportSource::WindTerm => parse_windterm_path(path),
+        ConnectionImportSource::WindTerm => {
+            unreachable!("WindTerm is collected through windterm::collect")
+        }
         ConnectionImportSource::Electerm => parse_electerm_path(path),
         ConnectionImportSource::FinalShell => parse_finalshell_path(path),
         ConnectionImportSource::XTerminal => {
@@ -848,15 +863,6 @@ fn parse_termius_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, Conne
         ));
     }
     parse_termius_file(path)
-}
-
-fn parse_windterm_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, ConnectionImportError> {
-    if path.is_dir() {
-        return Err(ConnectionImportError::InvalidPath(
-            path.display().to_string(),
-        ));
-    }
-    parse_windterm_file(path)
 }
 
 fn parse_electerm_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, ConnectionImportError> {
@@ -1567,78 +1573,6 @@ fn parse_termius_file(path: &Path) -> Result<Vec<ImportedConnectionDraft>, Conne
         return Err(ConnectionImportError::Parse {
             path: path.display().to_string(),
             message: "No hosts found in Termius export".to_string(),
-        });
-    }
-    Ok(drafts)
-}
-
-fn parse_windterm_file(path: &Path) -> Result<Vec<ImportedConnectionDraft>, ConnectionImportError> {
-    let content = read_text_file(path)?;
-    let values: Vec<serde_json::Value> =
-        serde_json::from_str(&content).map_err(|error| ConnectionImportError::Parse {
-            path: path.display().to_string(),
-            message: error.to_string(),
-        })?;
-    let mut drafts = Vec::new();
-
-    for value in values {
-        let serde_json::Value::Object(map) = value else {
-            continue;
-        };
-        let protocol = pick_json_string(&map, &["session.protocol"]).unwrap_or_default();
-        if !protocol.eq_ignore_ascii_case("ssh") {
-            continue;
-        }
-        let target = pick_json_string(&map, &["session.target"]).unwrap_or_default();
-        let (host, username) = parse_windterm_target(&target);
-        if host.is_empty() {
-            continue;
-        }
-        let name = pick_json_string(&map, &["session.label"]).unwrap_or_else(|| host.clone());
-        let port = pick_json_u16(&map, &["session.port"]).unwrap_or(22);
-        let group = pick_json_string(&map, &["session.group"])
-            .and_then(|value| group_from_segments(value.split('>')));
-
-        let mut unsupported_fields = Vec::new();
-        collect_secret_json_keys(&map, &mut unsupported_fields);
-        let warnings = if unsupported_fields.is_empty() {
-            Vec::new()
-        } else {
-            vec!["Password was not imported".to_string()]
-        };
-        let mut draft = ImportedConnectionDraft {
-            id: String::new(),
-            source: ConnectionImportSource::WindTerm,
-            source_path: path.display().to_string(),
-            name,
-            group: group.or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
-            protocol: ImportedConnectionProtocol::Ssh,
-            host,
-            port,
-            username,
-            domain: None,
-            initial_remote_path: None,
-            auth_type: ImportedConnectionAuthType::Password,
-            key_path: None,
-            cert_path: None,
-            proxy_chain: Vec::new(),
-            tags: vec![ConnectionImportSource::WindTerm.tag().to_string()],
-            warnings: dedupe(warnings),
-            unsupported_fields: dedupe(unsupported_fields),
-            duplicate: false,
-            importable: true,
-            has_password: false,
-            note: None,
-            has_saved_password: false,
-        };
-        draft.id = draft_id(&draft);
-        drafts.push(draft);
-    }
-
-    if drafts.is_empty() {
-        return Err(ConnectionImportError::Parse {
-            path: path.display().to_string(),
-            message: "No SSH sessions found in WindTerm export".to_string(),
         });
     }
     Ok(drafts)

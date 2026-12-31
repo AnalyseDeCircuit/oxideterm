@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "終端機輸出即時遮罩 IP 與電子郵件",
       "privacy_mask_dashboard_names": "隱私模式下遮罩 Dashboard 中的名稱",
       "privacy_mask_sftp_files": "隱私模式下遮罩 SFTP 的檔案名稱與路徑",
-      "privacy_mask_local_files": "隱私模式下遮罩本機檔案管理員的檔案名稱與路徑"
+      "privacy_mask_local_files": "隱私模式下遮罩本機檔案管理員的檔案名稱與路徑",
+      "startup_workspace_restore": "啟動時還原工作區",
+      "startup_workspace_restore_hint": "選擇啟動 OxideTerm 時是否還原上次開啟的分頁與分割版面。",
+      "startup_workspace_restore_off": "不還原",
+      "startup_workspace_restore_layout_only": "還原分頁版面（按需連線）",
+      "startup_workspace_restore_and_reconnect": "還原並自動重新連線"
     },
     "terminal": {
       "timestamp_hover": "懸停顯示本地時間",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "無法從此檔案解密 MobaXterm 密碼。",
         "mobaxterm_passwords_unmatched": "已解密 MobaXterm 密碼，但未配對到任何已匯入的 SSH 工作階段。",
         "mobaxterm_passwords_partial_failed": "部分 MobaXterm 密碼無法解密，已略過。",
+        "windterm_hint": "選擇 WindTerm 的 user.sessions 檔案或包含 user.config 的設定資料夾。若已設定主密碼，請輸入主密碼以匯入帳號與密碼。",
+        "windterm_master_password": "主密碼（選填，用於解密受保護的 WindTerm 設定）",
+        "windterm_passwords_matched": "已為 {{count}} 個連線配對到已儲存憑證。",
+        "windterm_master_password_required": "此 WindTerm 設定以主密碼保護已儲存憑證。輸入主密碼並重新預覽即可匯入密碼，留空則僅匯入主機資訊。",
+        "windterm_master_password_invalid": "無法解密 WindTerm 已儲存憑證，請確認主密碼後重試。",
+        "windterm_profile_config_missing": "在 user.sessions 旁找不到 user.config。請選擇 WindTerm 設定資料夾或一併加入 user.config 以解密已儲存憑證。",
+        "windterm_passwords_decrypt_failed": "無法從此 WindTerm 設定解密已儲存憑證。",
+        "windterm_passwords_partial_failed": "部分 WindTerm 已儲存憑證解密失敗，已略過。",
         "xterminal_hint": "將 XTerminal 的 SSH 連線匯出為文字檔。若要將私密金鑰存入 OxideTerm，請同時選取匯出檔與原始金鑰檔。",
         "xterminal_key_path": "只會儲存私密金鑰路徑。同時選取原始金鑰檔即可將金鑰存入 OxideTerm。",
         "xterminal_key_missing": "缺少私密金鑰。請單獨匯出此連線，再同時選取匯出檔與對應的金鑰檔。",

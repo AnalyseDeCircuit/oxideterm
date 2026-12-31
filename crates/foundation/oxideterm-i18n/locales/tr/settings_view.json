@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "Terminal çıktısındaki IP ve e-postaları maskele",
       "privacy_mask_dashboard_names": "Panodaki ana bilgisayar adlarını maskele",
       "privacy_mask_sftp_files": "SFTP'de dosya adlarını ve yolları maskele",
-      "privacy_mask_local_files": "Yerel Dosya Yöneticisi'nde dosya adlarını ve yolları maskele"
+      "privacy_mask_local_files": "Yerel Dosya Yöneticisi'nde dosya adlarını ve yolları maskele",
+      "startup_workspace_restore": "Önceki çalışma alanını geri yükle",
+      "startup_workspace_restore_hint": "OxideTerm başlatıldığında önceki sekmelerin ve bölünmüş düzenin geri yüklenip yüklenmeyeceğini seçin.",
+      "startup_workspace_restore_off": "Kapalı",
+      "startup_workspace_restore_layout_only": "Sekme düzenini geri yükle (istendiğinde bağlan)",
+      "startup_workspace_restore_and_reconnect": "Geri yükle ve otomatik yeniden bağlan"
     },
     "terminal": {
       "timestamp_hover": "Üzerine Gelince Yerel Saati Göster",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "Bu dosyadaki MobaXterm parolalarının şifresi çözülemedi.",
         "mobaxterm_passwords_unmatched": "MobaXterm parolalarının şifresi çözüldü, ancak hiçbiri içe aktarılan SSH oturumlarıyla eşleşmedi.",
         "mobaxterm_passwords_partial_failed": "Bazı MobaXterm parolalarının şifresi çözülemedi ve atlandı.",
+        "windterm_hint": "WindTerm user.sessions dosyasını veya user.config içeren WindTerm profil klasörünü seçin. Kayıtlı kimlik bilgileri korunuyorsa ana parolayı girin.",
+        "windterm_master_password": "Ana parola (isteğe bağlı, şifreli WindTerm profilleri için)",
+        "windterm_passwords_matched": "{{count}} bağlantı için kayıtlı kimlik bilgisi eşleştirildi.",
+        "windterm_master_password_required": "Bu WindTerm profili kayıtlı kimlik bilgilerini ana parola ile koruyor. Parolaları içe aktarmak için girip yeniden önizleyin veya yalnızca sunucular için boş bırakın.",
+        "windterm_master_password_invalid": "WindTerm kimlik bilgileri çözülemedi. Ana parolayı doğrulayıp tekrar deneyin.",
+        "windterm_profile_config_missing": "user.sessions yanında user.config bulunamadı. Kayıtlı kimlik bilgilerini çözmek için WindTerm profil klasörünü seçin veya user.config dosyasını ekleyin.",
+        "windterm_passwords_decrypt_failed": "Bu profilden WindTerm kimlik bilgileri çözülemedi.",
+        "windterm_passwords_partial_failed": "Bazı WindTerm kimlik bilgileri çözülemedi ve atlandı.",
         "xterminal_hint": "XTerminal'in SSH listesinden dışa aktarılan veriyi metin dosyası olarak kaydedin. Özel anahtarı OxideTerm'e kopyalamak için dışa aktarım dosyası ile anahtar dosyasını birlikte seçin.",
         "xterminal_key_path": "Yalnızca anahtar yolu kaydedilecek. OxideTerm'e kopyalamak için anahtar dosyasını da seçin.",
         "xterminal_key_missing": "Özel anahtar eksik. Bu bağlantıyı tek başına dışa aktarın ve metin dosyası ile anahtarını birlikte seçin.",

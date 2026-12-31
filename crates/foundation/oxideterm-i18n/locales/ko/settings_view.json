@@ -366,7 +366,12 @@
       "privacy_redact_terminal_endpoints": "터미널 출력의 IP 및 이메일 가리기",
       "privacy_mask_dashboard_names": "대시보드의 호스트 이름 가리기",
       "privacy_mask_sftp_files": "SFTP의 파일 이름과 경로 가리기",
-      "privacy_mask_local_files": "로컬 파일 관리자의 파일 이름과 경로 가리기"
+      "privacy_mask_local_files": "로컬 파일 관리자의 파일 이름과 경로 가리기",
+      "startup_workspace_restore": "이전 작업 공간 복원",
+      "startup_workspace_restore_hint": "OxideTerm 시작 시 이전 탭과 분할 레이아웃을 복원할지 선택합니다.",
+      "startup_workspace_restore_off": "복원 안 함",
+      "startup_workspace_restore_layout_only": "탭 레이아웃 복원 (요청 시 연결)",
+      "startup_workspace_restore_and_reconnect": "복원 후 자동 다시 연결"
     },
     "terminal": {
       "timestamp_hover": "마우스를 올리면 현지 시간 표시",
@@ -1316,6 +1321,14 @@
         "mobaxterm_passwords_decrypt_failed": "이 파일에서 MobaXterm 비밀번호를 복호화할 수 없습니다.",
         "mobaxterm_passwords_unmatched": "MobaXterm 비밀번호를 복호화했지만 가져올 SSH 세션과 일치하는 항목이 없습니다.",
         "mobaxterm_passwords_partial_failed": "일부 MobaXterm 비밀번호를 복호화할 수 없어 건너뛰었습니다.",
+        "windterm_hint": "WindTerm의 user.sessions 파일 또는 user.config가 포함된 프로필 폴더를 선택하세요. 저장된 자격 증명이 보호된 경우 마스터 비밀번호를 입력하세요.",
+        "windterm_master_password": "마스터 비밀번호(선택, 암호화된 WindTerm 프로필용)",
+        "windterm_passwords_matched": "{{count}}개 연결에 저장된 자격 증명을 일치시켰습니다.",
+        "windterm_master_password_required": "이 WindTerm 프로필은 마스터 비밀번호로 자격 증명을 보호합니다. 입력 후 다시 미리 보기하면 비밀번호를 가져올 수 있으며, 비워 두면 호스트만 가져옵니다.",
+        "windterm_master_password_invalid": "WindTerm 자격 증명을 복호화할 수 없습니다. 마스터 비밀번호를 확인하고 다시 시도하세요.",
+        "windterm_profile_config_missing": "user.sessions 옆에서 user.config를 찾지 못했습니다. 저장된 자격 증명을 복호화하려면 WindTerm 프로필 폴더를 선택하거나 user.config를 함께 추가하세요.",
+        "windterm_passwords_decrypt_failed": "이 WindTerm 프로필에서 저장된 자격 증명을 복호화할 수 없습니다.",
+        "windterm_passwords_partial_failed": "일부 WindTerm 자격 증명을 복호화하지 못해 건너뛰었습니다.",
         "xterminal_hint": "XTerminal의 SSH 목록에서 내보낸 내용을 텍스트 파일로 저장하세요. 개인 키도 OxideTerm에 복사하려면 텍스트 파일과 개인 키 파일을 함께 선택하세요.",
         "xterminal_key_path": "개인 키의 경로만 저장됩니다. 키도 OxideTerm에 복사하려면 개인 키 파일을 함께 선택하세요.",
         "xterminal_key_missing": "개인 키가 없습니다. 이 연결만 따로 내보낸 뒤 텍스트 파일과 해당 개인 키 파일을 함께 선택하세요.",
