@@ -3213,6 +3213,7 @@ impl TerminalPane {
         theme: TerminalUiTheme,
         background: Option<TerminalBackgroundPreferences>,
         transparent_background: bool,
+        workbench_canvas_tint: bool,
         cx: &mut Context<Self>,
     ) {
         let palette = theme.palette();
@@ -3224,6 +3225,7 @@ impl TerminalPane {
         self.preferences.theme = theme;
         self.preferences.background = background;
         self.preferences.transparent_background = transparent_background;
+        self.preferences.workbench_canvas_tint = workbench_canvas_tint;
         cx.notify();
     }
 
@@ -8609,7 +8611,13 @@ mod tests {
                 oxideterm_theme::theme_by_id("solarized-light"),
             ));
             pane.update(cx, |pane, cx| {
-                pane.set_appearance(TerminalUiTheme::default(), None, false, cx);
+                pane.set_appearance(
+                    TerminalUiTheme::default(),
+                    None,
+                    false,
+                    !appearance_only,
+                    cx,
+                );
                 let settled = {
                     let mut terminal = pane.terminal.lock();
                     // The cursor row is always damaged, so leave it below the colored row.
@@ -8623,7 +8631,8 @@ mod tests {
                 let mut preferences = pane.preferences.clone();
                 preferences.theme = light.clone();
                 if appearance_only {
-                    pane.set_appearance(light.clone(), None, false, cx);
+                    pane.set_appearance(light.clone(), None, false, appearance_only, cx);
+                    assert_eq!(pane.preferences.workbench_canvas_tint, appearance_only);
                 } else {
                     pane.set_preferences(preferences, cx);
                 }

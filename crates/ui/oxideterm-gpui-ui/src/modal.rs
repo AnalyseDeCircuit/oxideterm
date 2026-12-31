@@ -693,4 +693,93 @@ mod tests {
             IN_APP_BLUR_SCALE_BITS.store(self.blur_scale_bits, Ordering::Relaxed);
         }
     }
+
+    struct BudgetPageView {
+        build: Box<dyn Fn() -> AnyElement>,
+    }
+
+    impl Render for BudgetPageView {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            (self.build)()
+        }
+    }
+
+    #[gpui::test]
+    fn glass_page_budget_caps_opaque_card_without_blur_pass(cx: &mut TestAppContext) {
+        let _guard = SavedGlassGlobals::lock();
+        set_tauri_backdrop_blur_allowed(true);
+        let tokens = oxideterm_theme::default_tokens();
+        let card_color = tokens.ui.bg_card;
+        for (glass_opacity, expected) in [(0.7_f32, Some(0.80_f32)), (0.95_f32, None)] {
+            set_in_app_frosted_glass_state(true, glass_opacity, 0.5);
+            let (_, window) = cx.add_window_view(move |_, _| BudgetPageView {
+                build: Box::new(move || {
+                    let card = div()
+                        .w(px(200.))
+                        .h(px(100.))
+                        .bg(rgb(card_color))
+                        .into_any_element();
+                    let budgeted = crate::surface::frosted_glass_page_surface(&tokens, card);
+                    div()
+                        .size_full()
+                        .bg(crate::surface::in_app_frosted_glass_canvas_background(
+                            &tokens,
+                        ))
+                        .child(budgeted)
+                        .into_any_element()
+                }),
+            });
+            window.simulate_resize(gpui::size(px(600.0), px(400.0)));
+            window.update(|w, app| {
+                w.draw(app).clear(app);
+                let scene = w.rendered_scene();
+                assert!(
+                    scene.backdrop_filters.is_empty(),
+                    "glass budget must not add a blur pass"
+                );
+                let scale = w.scale_factor();
+                let mut quads: Vec<_> = scene
+                    .quads
+                    .iter()
+                    .filter(|q| {
+                        q.bounds.size.width.0 > 10.0
+                            && q.background.as_solid().is_some_and(|c| c.a > 0.0)
+                    })
+                    .collect();
+                quads.sort_by(|a, b| {
+                    a.bounds
+                        .size
+                        .width
+                        .partial_cmp(&b.bounds.size.width)
+                        .unwrap()
+                });
+                assert_eq!(quads.len(), 2, "expected base tint and card quads only");
+                let card_alpha = quads[0].background.as_solid().unwrap().a;
+                let base_alpha = quads[1].background.as_solid().unwrap().a;
+                let card_w_logical = quads[0].bounds.size.width.0 / scale;
+                assert!(
+                    (card_w_logical - 200.0).abs() < 1.0,
+                    "card width={card_w_logical}"
+                );
+                assert!(
+                    card_alpha > 0.05,
+                    "card fill must survive, card alpha={card_alpha}"
+                );
+                if let Some(expected_effective) = expected {
+                    assert!((base_alpha - 0.75).abs() < 0.01, "base alpha={base_alpha}");
+                    let effective = base_alpha + (1.0 - base_alpha) * card_alpha;
+                    assert!(
+                        (effective - expected_effective).abs() < 0.01,
+                        "effective={effective}"
+                    );
+                } else {
+                    assert!((base_alpha - 1.0).abs() < 0.01, "base alpha={base_alpha}");
+                }
+            });
+        }
+    }
 }

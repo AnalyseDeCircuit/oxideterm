@@ -291,7 +291,8 @@ impl WorkspaceApp {
             .map(|(id, pane)| (*id, pane.clone()))
             .collect();
         let layout = self.terminal_layout(cx);
-        let transparent = self.window_background_preferences().is_some();
+        let transparent = self.terminal_pane_transparent();
+        let workbench_canvas_tint = self.terminal_workbench_canvas_tint();
         let mut backgrounds = HashMap::new();
         for (id, pane) in panes {
             let key = layout
@@ -306,6 +307,7 @@ impl WorkspaceApp {
                     TerminalUiTheme::from_tokens(self.tokens),
                     background,
                     transparent,
+                    workbench_canvas_tint,
                     cx,
                 )
             });
@@ -343,7 +345,14 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let glass = cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled();
         let Some(background_key) = background_key else {
+            if glass && self.window_background_preferences().is_none() {
+                return oxideterm_gpui_ui::surface::frosted_glass_page_surface(
+                    &self.tokens,
+                    content,
+                );
+            }
             return if self.window_background_preferences().is_some() {
                 oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
             } else {
@@ -353,7 +362,13 @@ impl WorkspaceApp {
         if matches!(background_key, "terminal" | "local_terminal") {
             return content;
         }
-        let content = if self.background_surface_active(background_key) {
+        let has_wallpaper = self.window_background_preferences().is_some()
+            || self
+                .terminal_background_preferences(background_key)
+                .is_some();
+        let content = if glass && !has_wallpaper {
+            oxideterm_gpui_ui::surface::frosted_glass_page_surface(&self.tokens, content)
+        } else if self.background_surface_active(background_key) {
             oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
         } else {
             content

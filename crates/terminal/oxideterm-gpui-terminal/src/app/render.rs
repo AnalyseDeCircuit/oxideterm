@@ -722,22 +722,30 @@ impl Render for TerminalPane {
         }
         let transparent_pane_base =
             terminal_pane_base_is_transparent(self.preferences.transparent_background);
-        let background_scrim = (transparent_pane_base || background_layer.is_some()).then(|| {
-            // Keep terminal imagery behind the same uniform canvas tint used by
-            // non-terminal tabs and sidebars so bright backgrounds never expose raw pixels.
-            let alpha = (self
-                .theme
-                .tokens
-                .metrics
-                .sidebar_vibrancy_alpha
-                .clamp(0.0, 1.0)
-                * 255.0)
-                .round() as u32;
-            div()
-                .absolute()
-                .inset_0()
-                .bg(rgba((self.theme.background << 8) | alpha))
-        });
+        // main_column already paints the glass canvas tint when no window wallpaper is
+        // present; painting a second scrim here would compound alpha to near-solid.
+        let shell_owns_canvas_tint = cfg!(target_os = "macos")
+            && oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+            && self.preferences.workbench_canvas_tint
+            && background_layer.is_none();
+        let background_scrim = ((transparent_pane_base || background_layer.is_some())
+            && !shell_owns_canvas_tint)
+            .then(|| {
+                // Keep terminal imagery behind the same uniform canvas tint used by
+                // non-terminal tabs and sidebars so bright backgrounds never expose raw pixels.
+                let alpha = (self
+                    .theme
+                    .tokens
+                    .metrics
+                    .sidebar_vibrancy_alpha
+                    .clamp(0.0, 1.0)
+                    * 255.0)
+                    .round() as u32;
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba((self.theme.background << 8) | alpha))
+            });
         let bell_style = self.preferences.effective_bell_style();
         let bell_accent = self.theme.tokens.ui.accent;
         let bell_light = self.theme.tokens.ui.is_light();

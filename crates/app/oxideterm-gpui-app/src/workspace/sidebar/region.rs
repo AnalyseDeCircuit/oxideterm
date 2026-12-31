@@ -107,7 +107,9 @@ impl WorkspaceApp {
             self.workspace_chrome_divider(),
             self.rail_surface_background(RailSide::Right, base_color),
         );
-        if self.window_background_preferences().is_some()
+        if cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            oxideterm_gpui_ui::surface::frosted_glass_context_budget(&self.tokens, region)
+        } else if self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
         {
             oxideterm_gpui_ui::surface::tab_surface(&self.tokens, region)

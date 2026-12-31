@@ -20,6 +20,59 @@ pub fn in_app_frosted_glass_canvas_background(tokens: &ThemeTokens) -> Rgba {
     color_with_alpha(tokens.ui.bg, (opacity * 255.0).round() as u32)
 }
 
+fn frosted_glass_card_budget_limit(base_opacity: f32, target_opacity: f32) -> f32 {
+    let base = base_opacity.clamp(0.0, 1.0);
+    // TabSurface.limit caps card fills, so 0 would erase cards once the canvas is opaque.
+    if base >= 0.999 {
+        return 1.0;
+    }
+    ((target_opacity.clamp(0.0, 1.0) - base) / (1.0 - base)).clamp(0.0, 1.0)
+}
+
+const GLASS_CANVAS_TINT_STEP: f32 = 0.05;
+const GLASS_CARD_STEP_OVER_CANVAS: f32 = 0.05;
+const GLASS_CONTEXT_CARD_STEP: f32 = 0.10;
+
+fn glass_budget_colors(tokens: &ThemeTokens) -> Vec<gpui::Hsla> {
+    [
+        tokens.ui.bg,
+        tokens.ui.bg_panel,
+        tokens.ui.bg_card,
+        tokens.ui.bg_elevated,
+        tokens.ui.bg_sunken,
+        tokens.ui.bg_secondary,
+    ]
+    .into_iter()
+    .map(|color| rgb(color).into())
+    .collect()
+}
+
+fn frosted_glass_tab_budget(tokens: &ThemeTokens, limit: f32, content: AnyElement) -> AnyElement {
+    TabSurface {
+        content,
+        limit: (limit.clamp(0.0, 1.0) * 255.0).round() / 255.0,
+        colors: Some(glass_budget_colors(tokens)),
+        hover: Some((rgb(tokens.ui.bg_hover).into(), TAB_HOVER_MAX_ALPHA)),
+    }
+    .into_any_element()
+}
+
+/// Budget over the workbench canvas tint so cards reach (canvas + step) effective
+/// opacity over backdrop without painting a second base tint or blur pass.
+pub fn frosted_glass_page_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
+    let base_opacity =
+        (crate::modal::in_app_frosted_glass_opacity() + GLASS_CANVAS_TINT_STEP).clamp(0.0, 1.0);
+    let target_opacity = base_opacity + GLASS_CARD_STEP_OVER_CANVAS;
+    let limit = frosted_glass_card_budget_limit(base_opacity, target_opacity);
+    frosted_glass_tab_budget(tokens, limit, content)
+}
+
+/// Budget for docked context regions that paint their own base tint inside.
+pub fn frosted_glass_context_budget(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
+    let limit = crate::modal::in_app_frosted_glass_opacity() + GLASS_CONTEXT_CARD_STEP;
+    frosted_glass_tab_budget(tokens, limit, content)
+}
+
 /// Wraps non-terminal tab content with the uniform base tint and a shared panel
 /// tint budget so raw background imagery never shows through un-tinted while
 /// cards and nested panels step cleanly up to `panel_vibrancy_alpha`.
@@ -62,7 +115,9 @@ pub fn tab_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
                 tokens.ui.bg_elevated,
                 tokens.ui.bg_sunken,
             ]
-            .map(|color| rgb(color).into()),
+            .into_iter()
+            .map(|color| rgb(color).into())
+            .collect(),
         ),
         hover: Some((rgb(tokens.ui.bg_hover).into(), TAB_HOVER_MAX_ALPHA)),
     }
@@ -85,7 +140,7 @@ pub fn opaque_control_surface(content: impl IntoElement) -> AnyElement {
 struct TabSurface {
     content: AnyElement,
     limit: f32,
-    colors: Option<[gpui::Hsla; 5]>,
+    colors: Option<Vec<gpui::Hsla>>,
     hover: Option<(gpui::Hsla, f32)>,
 }
 
@@ -875,4 +930,19 @@ fn color_luma(color: u32) -> f32 {
     let green = ((color >> 8) & 0xff) as f32 / 255.0;
     let blue = (color & 0xff) as f32 / 255.0;
     red * 0.2126 + green * 0.7152 + blue * 0.0722
+}
+
+#[cfg(test)]
+mod frosted_budget_tests {
+    use super::frosted_glass_card_budget_limit;
+
+    #[test]
+    fn card_budget_limit_reaches_target_without_erasing_cards() {
+        let limit = frosted_glass_card_budget_limit(0.75, 0.80);
+        let effective = 0.75 + (1.0 - 0.75) * limit;
+        assert!((effective - 0.80).abs() < 1e-4, "effective={effective}");
+
+        assert_eq!(frosted_glass_card_budget_limit(1.0, 1.05), 1.0);
+        assert_eq!(frosted_glass_card_budget_limit(0.95 + 0.05, 1.05), 1.0);
+    }
 }
