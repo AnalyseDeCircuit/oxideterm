@@ -247,6 +247,11 @@ impl AppearancePage<'_> {
         } else {
             "settings_view.appearance.frosted_glass_dialog_blur_disabled"
         };
+        let blur_color = if cfg!(target_os = "macos") && self.render_policy.allow_background_blur {
+            self.tokens.ui.success
+        } else {
+            self.tokens.ui.text_muted
+        };
         let status_row = |color: u32, label: String| {
             div()
                 .w_full()
@@ -292,7 +297,7 @@ impl AppearancePage<'_> {
             .gap(px(6.0))
             .child(status_row(self.tokens.ui.accent, effective_text))
             .child(status_row(status_color, self.i18n.t(status_key)))
-            .child(status_row(self.tokens.ui.text_muted, self.i18n.t(blur_key)))
+            .child(status_row(blur_color, self.i18n.t(blur_key)))
             .into_any_element()
     }
 

@@ -343,7 +343,13 @@ impl SettingsComponents<'_> {
 
     pub fn settings_panel_background(&self, color: u32) -> Rgba {
         if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-            let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.06)
+            // macOS canvas base sits at glass opacity +5%, so keep cards one step above it.
+            let step = if cfg!(target_os = "macos") {
+                0.10
+            } else {
+                0.06
+            };
+            let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + step)
                 .clamp(0.06, 1.0)
                 * 255.0)
                 .round() as u32;
@@ -403,7 +409,12 @@ pub fn settings_card_surface_chrome(
             .has_background_image(has_background),
     );
     let background = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-        let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.06).clamp(0.06, 1.0)
+        let step = if cfg!(target_os = "macos") {
+            0.10
+        } else {
+            0.06
+        };
+        let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + step).clamp(0.06, 1.0)
             * 255.0)
             .round() as u32;
         rgba((color << 8) | alpha)

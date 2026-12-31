@@ -11,6 +11,7 @@ const COMMAND_PALETTE_BACKDROP_ALPHA: u32 = 0x66; // Tauri CommandPalette overla
 const QUICKLOOK_BACKDROP_ALPHA: u32 = 0xcc; // Tauri QuickLook bg-black/80.
 const TRANSPARENT_BACKDROP_ALPHA: u32 = 0x00; // Radix popover outside-hit-test layer.
 const TAILWIND_BACKDROP_BLUR_SM_PX: f32 = 4.0; // Tailwind backdrop-blur-sm.
+const IN_APP_SCRIM_BLUR_BASE_PX: f32 = 16.0;
 const GPUI_BORDER_1_WIDTH: f32 = 1.0; // GPUI border_1() occupies one logical pixel inside rounded shells.
 const GPUI_EDGE_CHILD_OVERDRAW_PX: f32 = 1.0; // Covers GPUI's rectangular overflow mask edge.
 static TAURI_BACKDROP_BLUR_ALLOWED: AtomicBool = AtomicBool::new(true);
@@ -146,13 +147,22 @@ pub fn backdrop_effect_with_blur_allowed(
     if !blur_allowed {
         effect.blur_px = None;
     } else if in_app_frosted_glass_enabled() {
-        // A translucent dialog owns the blur pass. Never restore a fixed scrim blur at 0%.
-        effect.blur_px =
-            if role == TauriBackdropRole::Dialog && in_app_frosted_glass_opacity() < 0.999 {
-                None
+        if cfg!(target_os = "macos") {
+            // The modal scrim owns backdrop blur so blur strength controls the dialog
+            // backdrop instead of hiding a second blur pass under the card's tint.
+            effect.blur_px = if role != TauriBackdropRole::Popover {
+                scaled_glass_blur(IN_APP_SCRIM_BLUR_BASE_PX)
             } else {
-                effect.blur_px.and_then(scaled_glass_blur)
+                None
             };
+        } else {
+            effect.blur_px =
+                if role == TauriBackdropRole::Dialog && in_app_frosted_glass_opacity() < 0.999 {
+                    None
+                } else {
+                    effect.blur_px.and_then(scaled_glass_blur)
+                };
+        }
     }
     effect
 }
@@ -536,4 +546,151 @@ pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
         .when(!modern, |footer| {
             footer.bg(rgba((theme.bg_panel << 8) | 0x26))
         })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use gpui::{Render, TestAppContext};
+
+    struct GlassDialogProbe {
+        tokens: oxideterm_theme::ThemeTokens,
+        has_wallpaper: bool,
+    }
+
+    impl Render for GlassDialogProbe {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let card = dialog_content(&self.tokens).h(px(180.));
+            let root = div().relative().size_full();
+            let root = if self.has_wallpaper {
+                root.child(div().absolute().inset_0().bg(rgb(0x405060)))
+            } else {
+                root
+            };
+            root.child(dialog_overlay(&self.tokens, card))
+        }
+    }
+
+    #[gpui::test]
+    fn glass_dialog_backdrop_blur_tracks_strength_and_render_policy(cx: &mut TestAppContext) {
+        let _globals_guard = SavedGlassGlobals::lock();
+
+        set_in_app_frosted_glass_state(false, 0.78, 0.5);
+        assert_eq!(
+            backdrop_effect_with_blur_allowed(TauriBackdropRole::Dialog, true).blur_px,
+            Some(TAILWIND_BACKDROP_BLUR_SM_PX)
+        );
+        assert_eq!(
+            backdrop_effect_with_blur_allowed(TauriBackdropRole::Dialog, false).blur_px,
+            None
+        );
+
+        set_in_app_frosted_glass_state(true, 0.78, 0.0);
+        for role in [
+            TauriBackdropRole::Dialog,
+            TauriBackdropRole::CommandPalette,
+            TauriBackdropRole::QuickLook,
+        ] {
+            assert_eq!(
+                backdrop_effect_with_blur_allowed(role, true).blur_px,
+                None,
+                "0% strength must skip scrim blur: {role:?}"
+            );
+        }
+
+        for (strength, expected_px) in [(0.25, 8.0), (0.5, 16.0), (1.0, 32.0)] {
+            set_in_app_frosted_glass_state(true, 0.78, strength);
+            assert_eq!(
+                backdrop_effect_with_blur_allowed(TauriBackdropRole::Dialog, true).blur_px,
+                Some(expected_px)
+            );
+        }
+
+        // Card opacity 100% hides the card backdrop, but the scrim around it still blurs.
+        set_in_app_frosted_glass_state(true, 1.0, 0.5);
+        assert_eq!(
+            backdrop_effect_with_blur_allowed(TauriBackdropRole::Dialog, true).blur_px,
+            Some(16.0)
+        );
+        assert_eq!(
+            backdrop_effect_with_blur_allowed(TauriBackdropRole::Popover, true).blur_px,
+            None
+        );
+        assert_eq!(
+            backdrop_effect_with_blur_allowed(TauriBackdropRole::Dialog, false).blur_px,
+            None
+        );
+
+        // Scene-level check on the real dialog overlay: blur lives on the full-window scrim
+        // exactly once (not duplicated behind the card tint), with or without a background layer.
+        for has_wallpaper in [false, true] {
+            for (strength, allowed, expected_filters) in [
+                (0.0_f32, true, 0_usize),
+                (0.5_f32, true, 1_usize),
+                (1.0_f32, true, 1_usize),
+                (0.5_f32, false, 0_usize),
+            ] {
+                set_tauri_backdrop_blur_allowed(allowed);
+                set_in_app_frosted_glass_state(true, 0.78, strength);
+                let mut tokens = oxideterm_theme::default_tokens();
+                tokens.apply_shell_style(oxideterm_theme::UiShellStyle::Modern);
+                tokens.apply_motion(oxideterm_theme::UiMotionProfile::Off);
+                let (_, window) = cx.add_window_view(move |_, _| GlassDialogProbe {
+                    tokens,
+                    has_wallpaper,
+                });
+                window.simulate_resize(gpui::size(px(600.0), px(400.0)));
+                window.update(|w, app| {
+                    w.draw(app).clear(app);
+                    let scene = w.rendered_scene();
+                    assert_eq!(scene.backdrop_filters.len(), expected_filters);
+                    for filter in &scene.backdrop_filters {
+                        let expected_w = f32::from(w.bounds().size.width) * w.scale_factor();
+                        assert!(
+                            filter.bounds.origin.x.0.abs() < 1.0
+                                && filter.bounds.origin.y.0.abs() < 1.0
+                        );
+                        assert!((filter.bounds.size.width.0 - expected_w).abs() < 1.0);
+                    }
+                });
+            }
+        }
+    }
+
+    static TEST_GLOBALS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct SavedGlassGlobals {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        backdrop_allowed: bool,
+        glass_enabled: bool,
+        opacity_bits: u32,
+        blur_scale_bits: u32,
+    }
+
+    impl SavedGlassGlobals {
+        fn lock() -> Self {
+            let lock = TEST_GLOBALS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            Self {
+                _lock: lock,
+                backdrop_allowed: TAURI_BACKDROP_BLUR_ALLOWED.load(Ordering::Relaxed),
+                glass_enabled: IN_APP_FROSTED_GLASS_ENABLED.load(Ordering::Relaxed),
+                opacity_bits: IN_APP_FROSTED_GLASS_OPACITY_BITS.load(Ordering::Relaxed),
+                blur_scale_bits: IN_APP_BLUR_SCALE_BITS.load(Ordering::Relaxed),
+            }
+        }
+    }
+
+    impl Drop for SavedGlassGlobals {
+        fn drop(&mut self) {
+            // Restore exact prior atomic values before releasing the test lock.
+            TAURI_BACKDROP_BLUR_ALLOWED.store(self.backdrop_allowed, Ordering::Relaxed);
+            IN_APP_FROSTED_GLASS_ENABLED.store(self.glass_enabled, Ordering::Relaxed);
+            IN_APP_FROSTED_GLASS_OPACITY_BITS.store(self.opacity_bits, Ordering::Relaxed);
+            IN_APP_BLUR_SCALE_BITS.store(self.blur_scale_bits, Ordering::Relaxed);
+        }
+    }
 }

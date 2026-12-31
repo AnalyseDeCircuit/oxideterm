@@ -173,7 +173,13 @@ pub(in crate::workspace) fn workspace_background(
     match mode {
         NativeVibrancyMode::Off => rgb(tokens.ui.bg),
         NativeVibrancyMode::System | NativeVibrancyMode::Mica | NativeVibrancyMode::Acrylic => {
-            rgba((tokens.ui.bg << 8) | alpha_byte(tokens.metrics.window_vibrancy_tint_alpha))
+            if cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+                // Panels and the settings canvas own their own glass tint over the native
+                // material on macOS; an extra root tint would stack alpha and hide the blur.
+                rgba(0x00000000)
+            } else {
+                rgba((tokens.ui.bg << 8) | alpha_byte(tokens.metrics.window_vibrancy_tint_alpha))
+            }
         }
     }
 }

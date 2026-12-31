@@ -461,6 +461,7 @@ impl WorkspaceWindowBackgroundEntity {
 pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     appearance_subscription: Option<Subscription>,
     applied_vibrancy: Option<(NativeVibrancyMode, bool)>,
+    applied_vibrancy_blur_radius: Option<f32>,
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
     applied_traffic_light_position: Option<(f32, f32)>,
@@ -498,6 +499,7 @@ impl WorkspaceWindowNativeStyle {
         Self {
             appearance_subscription: None,
             applied_vibrancy: None,
+            applied_vibrancy_blur_radius: None,
             applied_window_opacity: None,
             applied_window_decorations: None,
             applied_traffic_light_position: None,
@@ -526,6 +528,9 @@ impl WorkspaceWindowNativeStyle {
         }
         let (
             vibrancy_mode,
+            in_app_glass,
+            vibrancy_blur_strength,
+            allow_background_blur,
             window_opacity,
             corner_style,
             use_system_titlebar,
@@ -535,6 +540,9 @@ impl WorkspaceWindowNativeStyle {
             let settings = session.settings_store.settings();
             (
                 effective_vibrancy_mode(settings, &session.render_policy),
+                settings.appearance.in_app_frosted_glass,
+                settings.appearance.in_app_frosted_glass_blur_strength as f32,
+                session.render_policy.allow_background_blur,
                 normalized_window_opacity(settings.appearance.window_opacity),
                 settings.appearance.corner_style,
                 settings.appearance.use_system_titlebar,
@@ -582,14 +590,27 @@ impl WorkspaceWindowNativeStyle {
         let client_frame = cfg!(target_os = "linux")
             && matches!(window.window_decorations(), Decorations::Client { .. });
         let vibrancy = (vibrancy_mode, client_frame);
-        if self.applied_vibrancy != Some(vibrancy) {
-            let support = apply_window_vibrancy(window, vibrancy_mode);
+        // Radius is computed and owned per window shell, never shared between windows.
+        let vibrancy_blur_radius = if cfg!(target_os = "macos") {
+            oxideterm_gpui_platform::vibrancy::native_vibrancy_blur_radius(
+                vibrancy_blur_strength,
+                in_app_glass,
+                allow_background_blur,
+            )
+        } else {
+            0.0
+        };
+        if self.applied_vibrancy != Some(vibrancy)
+            || self.applied_vibrancy_blur_radius != Some(vibrancy_blur_radius)
+        {
+            let support = apply_window_vibrancy(window, vibrancy_mode, vibrancy_blur_radius);
             session.update(cx, |session, _cx| {
                 // The capability is platform-wide UI diagnostics; the applied
                 // mode remains exclusively owned by this native window shell.
                 session.vibrancy_support = support;
             });
             self.applied_vibrancy = Some(vibrancy);
+            self.applied_vibrancy_blur_radius = Some(vibrancy_blur_radius);
         }
     }
 }

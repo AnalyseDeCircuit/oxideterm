@@ -13,6 +13,13 @@ pub fn tab_base_background(tokens: &ThemeTokens) -> Rgba {
     color_with_alpha(tokens.ui.bg, alpha)
 }
 
+/// Main canvas tint for in-app frosted glass: ~5% more opaque than docked sidebars
+/// so center background gaps match sidebar frosted density instead of looking clear.
+pub fn in_app_frosted_glass_canvas_background(tokens: &ThemeTokens) -> Rgba {
+    let opacity = (crate::modal::in_app_frosted_glass_opacity() + 0.05).clamp(0.0, 1.0);
+    color_with_alpha(tokens.ui.bg, (opacity * 255.0).round() as u32)
+}
+
 /// Wraps non-terminal tab content with the uniform base tint and a shared panel
 /// tint budget so raw background imagery never shows through un-tinted while
 /// cards and nested panels step cleanly up to `panel_vibrancy_alpha`.
@@ -271,16 +278,29 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
         let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
         let (color, opacity, blur) = match role {
             MaterialRole::StickyHeader => unreachable!(),
-            MaterialRole::Popover => (
-                tokens.ui.bg_elevated,
-                (glass_opacity + 0.12).clamp(0.12, 1.0),
-                16.0,
-            ),
-            MaterialRole::Dialog => (
-                tokens.ui.bg_elevated,
-                (glass_opacity + 0.12).clamp(0.12, 1.0),
-                16.0,
-            ),
+            MaterialRole::Popover => {
+                if cfg!(target_os = "macos") {
+                    (tokens.ui.bg_elevated, glass_opacity, 16.0)
+                } else {
+                    (
+                        tokens.ui.bg_elevated,
+                        (glass_opacity + 0.12).clamp(0.12, 1.0),
+                        16.0,
+                    )
+                }
+            }
+            MaterialRole::Dialog => {
+                if cfg!(target_os = "macos") {
+                    // The modal scrim blurs the window backdrop on macOS; keep the card to its tint.
+                    (tokens.ui.bg_elevated, glass_opacity, 0.0)
+                } else {
+                    (
+                        tokens.ui.bg_elevated,
+                        (glass_opacity + 0.12).clamp(0.12, 1.0),
+                        16.0,
+                    )
+                }
+            }
         };
         if let Some(radius) = crate::modal::in_app_frosted_glass_blur(blur) {
             return surface
