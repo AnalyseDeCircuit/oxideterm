@@ -251,12 +251,12 @@ impl SettingsControls<'_> {
 
     fn host_tool_meta(key: &str) -> (&'static str, &'static str) {
         match key {
-            "monitor" => ("lucide/activity.svg", "sidebar.panels.monitor"),
+            "monitor" => ("lucide/activity.svg", "sidebar.panels.host_monitor"),
             "processes" => ("lucide/cpu.svg", "sidebar.panels.processes"),
             "gpu" => ("lucide/gpu.svg", "sidebar.panels.gpu"),
             "container" => ("lucide/package.svg", "sidebar.panels.container"),
             "services" => ("lucide/server-cog.svg", "sidebar.panels.services"),
-            "logs" => ("lucide/scroll-text.svg", "sidebar.panels.logs"),
+            "logs" => ("lucide/file-text.svg", "sidebar.panels.logs"),
             "ports" => ("lucide/network.svg", "sidebar.panels.ports"),
             "tmux" => ("lucide/terminal.svg", "sidebar.panels.tmux"),
             "filesystems" => ("lucide/hard-drive.svg", "sidebar.panels.filesystems"),
