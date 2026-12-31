@@ -955,7 +955,7 @@ impl ConnectionFormView {
             .w(px(sidebar_width))
             .flex_none()
             .min_h_0()
-            .bg(rgb(theme.bg_panel))
+            .map(dialog::solid_fallback(theme.bg_panel))
             .border_r_1()
             .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
             .flex()
@@ -1003,7 +1003,7 @@ impl ConnectionFormView {
             .w_full()
             // GPUI's overflow_hidden masks to a rectangle; match the modal shell's inner top radius.
             .rounded_t(px(top_radius))
-            .bg(rgb(theme.bg_panel))
+            .map(dialog::solid_fallback(theme.bg_panel))
             .border_b_1()
             .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))
             .px(px(20.0))
@@ -1184,15 +1184,7 @@ impl ConnectionFormView {
                     )
                     .child(Scrollbar::new(&scroll).axis(ScrollbarAxis::Vertical)),
             );
-        let card = if cfg!(target_os = "macos") {
-            oxideterm_gpui_ui::surface::material_surface(
-                &self.tokens,
-                card,
-                oxideterm_gpui_ui::surface::MaterialRole::Popover,
-            )
-        } else {
-            card.bg(rgb(theme.bg_elevated))
-        };
+        let (card, scrim) = dialog::appearance_popover(&self.tokens, card);
         div()
             .id("composer-appearance-popover-backdrop")
             .absolute()
@@ -1201,19 +1193,7 @@ impl ConnectionFormView {
             .flex()
             .items_center()
             .justify_center()
-            .when(cfg!(target_os = "macos"), |backdrop| {
-                let effect = oxideterm_gpui_ui::modal::backdrop_effect(
-                    oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
-                );
-                backdrop
-                    .bg(effect.color)
-                    .when_some(effect.blur_px, |backdrop, blur_px| {
-                        backdrop.backdrop_blur(px(blur_px))
-                    })
-            })
-            .when(!cfg!(target_os = "macos"), |backdrop| {
-                backdrop.bg(rgba(0x00000033))
-            })
+            .bg(scrim)
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

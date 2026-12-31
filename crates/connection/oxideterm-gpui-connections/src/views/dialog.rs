@@ -1,12 +1,54 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, IntoElement, MouseDownEvent, Window};
+use gpui::{
+    AnyElement, App, Div, IntoElement, MouseDownEvent, Rgba, Styled, Window, div, rgb, rgba,
+};
 use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
     toolbar_action_button,
 };
+use oxideterm_gpui_ui::{
+    modal::{backdrop_blur_allowed, dialog_backdrop_color, in_app_frosted_glass_enabled},
+    surface::{MaterialRole, material_surface},
+};
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
+
+fn use_glass() -> bool {
+    in_app_frosted_glass_enabled() && backdrop_blur_allowed()
+}
+
+/// Keep the shared modal material and its header/footer styling only when usable.
+pub(super) fn solid_fallback(color: u32) -> impl FnOnce(Div) -> Div {
+    move |section: Div| {
+        if use_glass() {
+            section
+        } else {
+            section.bg(rgb(color))
+        }
+    }
+}
+
+/// Batch add supplies its own dimensions, border and shadow instead of a modal container.
+pub(crate) fn batch_dialog_card(tokens: &ThemeTokens) -> Div {
+    if use_glass() {
+        material_surface(tokens, div(), MaterialRole::Dialog)
+    } else {
+        div().bg(rgb(tokens.ui.bg_elevated))
+    }
+}
+
+pub(super) fn appearance_popover(tokens: &ThemeTokens, card: Div) -> (Div, Rgba) {
+    if use_glass() {
+        // This popup sits inside a modal. Blur only its card, not the whole window again.
+        (
+            material_surface(tokens, card, MaterialRole::Popover),
+            dialog_backdrop_color(),
+        )
+    } else {
+        (card.bg(rgb(tokens.ui.bg_elevated)), rgba(0x00000033))
+    }
+}
 
 pub(super) struct DialogRenderer<'a, A> {
     pub tokens: &'a ThemeTokens,

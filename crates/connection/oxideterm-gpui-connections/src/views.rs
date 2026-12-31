@@ -4,7 +4,7 @@ use gpui::{AnyElement, App};
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 
-mod dialog;
+pub(crate) mod dialog;
 mod host_key;
 mod keyboard_interactive;
 mod select;

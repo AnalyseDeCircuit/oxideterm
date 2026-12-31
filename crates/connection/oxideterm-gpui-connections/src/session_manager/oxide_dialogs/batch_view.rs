@@ -227,63 +227,55 @@ impl OxideDialogs {
                 &self.tokens,
                 "batch-add-dialog-transition",
                 oxideterm_gpui_ui::surface::theme_overlay_surface_shadow(
-                    if cfg!(target_os = "macos") {
-                        oxideterm_gpui_ui::surface::material_surface(
-                            &self.tokens,
-                            div(),
-                            oxideterm_gpui_ui::surface::MaterialRole::Dialog,
+                    crate::views::dialog::batch_dialog_card(&self.tokens)
+                        .w(px(BATCH_ADD_DIALOG_WIDTH))
+                        .h(px(BATCH_ADD_DIALOG_HEIGHT))
+                        .max_w(relative(0.92))
+                        .max_h(relative(OXIDE_MODAL_MAX_HEIGHT_RATIO))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(self.tokens.radii.lg))
+                        .border_1()
+                        .border_color(rgb(theme.border))
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .px(px(OXIDE_MODAL_HEADER_PX))
+                                .py(px(OXIDE_MODAL_HEADER_PY))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .border_b_1()
+                                .border_color(rgb(theme.border))
+                                .child(
+                                    div()
+                                        .text_size(px(20.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.text_heading))
+                                        .child(self.render_display_text_with_role(
+                                            SelectableTextRole::PlainDocument,
+                                            "batch-add-dialog",
+                                            "title",
+                                            self.i18n.t("sessionManager.batchAdd.title"),
+                                            theme.text_heading,
+                                            cx,
+                                        )),
+                                )
+                                .child(close_button),
                         )
-                    } else {
-                        div().bg(rgb(theme.bg_elevated))
-                    }
-                    .w(px(BATCH_ADD_DIALOG_WIDTH))
-                    .h(px(BATCH_ADD_DIALOG_HEIGHT))
-                    .max_w(relative(0.92))
-                    .max_h(relative(OXIDE_MODAL_MAX_HEIGHT_RATIO))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(self.tokens.radii.lg))
-                    .border_1()
-                    .border_color(rgb(theme.border))
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .px(px(OXIDE_MODAL_HEADER_PX))
-                            .py(px(OXIDE_MODAL_HEADER_PY))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(rgb(theme.border))
-                            .child(
-                                div()
-                                    .text_size(px(20.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_heading))
-                                    .child(self.render_display_text_with_role(
-                                        SelectableTextRole::PlainDocument,
-                                        "batch-add-dialog",
-                                        "title",
-                                        self.i18n.t("sessionManager.batchAdd.title"),
-                                        theme.text_heading,
-                                        cx,
-                                    )),
-                            )
-                            .child(close_button),
-                    )
-                    .child(body)
-                    .child(
-                        div()
-                            .px(px(OXIDE_MODAL_BODY_P))
-                            .pt(px(8.0))
-                            .pb(px(OXIDE_MODAL_HEADER_PY))
-                            .border_t_1()
-                            .border_color(rgb(theme.border))
-                            .child(footer),
-                    ),
+                        .child(body)
+                        .child(
+                            div()
+                                .px(px(OXIDE_MODAL_BODY_P))
+                                .pt(px(8.0))
+                                .pb(px(OXIDE_MODAL_HEADER_PY))
+                                .border_t_1()
+                                .border_color(rgb(theme.border))
+                                .child(footer),
+                        ),
                     &self.tokens,
                 ),
                 phase == oxideterm_gpui_ui::motion::ExitPhase::Visible,

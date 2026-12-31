@@ -2121,9 +2121,7 @@ impl ConnectionFormView {
                 &self.tokens,
                 "jump-server-form-enter",
                 modal_container(&self.tokens)
-                    .when(!cfg!(target_os = "macos"), |dialog| {
-                        dialog.bg(rgb(theme.bg_elevated))
-                    })
+                    .map(dialog::solid_fallback(theme.bg_elevated))
                     .shadow(modal_shadows)
                     .overflow_hidden()
                     .w(px(modal_width))
@@ -2138,9 +2136,7 @@ impl ConnectionFormView {
                             .flex_none()
                             .w_full()
                             .rounded_t(px(top_radius))
-                            .when(!cfg!(target_os = "macos"), |header| {
-                                header.bg(rgb(theme.bg_panel))
-                            })
+                            .map(dialog::solid_fallback(theme.bg_panel))
                             .border_b_1()
                             .border_color(seam)
                             .px(px(20.0))
@@ -2486,9 +2482,7 @@ impl ConnectionFormView {
                     .child(
                         modal_footer(&self.tokens)
                             .flex_none()
-                            .when(!cfg!(target_os = "macos"), |footer| {
-                                footer.bg(rgb(theme.bg_panel))
-                            })
+                            .map(dialog::solid_fallback(theme.bg_panel))
                             .px(px(22.0))
                             .py(px(13.0))
                             .justify_between()

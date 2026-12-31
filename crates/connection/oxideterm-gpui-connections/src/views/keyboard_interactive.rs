@@ -12,7 +12,10 @@ use oxideterm_gpui_ui::{
 };
 use zeroize::Zeroizing;
 
-use super::{ConnectionsEnvironment, dialog::DialogRenderer};
+use super::{
+    ConnectionsEnvironment,
+    dialog::{self, DialogRenderer},
+};
 mod input;
 use oxideterm_gpui_editor::line_edit::LineEdit as PromptDraft;
 
@@ -414,9 +417,7 @@ impl DialogRenderer<'_, KeyboardAction> {
                 self.tokens,
                 "keyboard-interactive-dialog-transition",
                 modal_container(self.tokens)
-                    .when(!cfg!(target_os = "macos"), |dialog| {
-                        dialog.bg(rgb(theme.bg_elevated))
-                    })
+                    .map(dialog::solid_fallback(theme.bg_elevated))
                     .w(px(self.tokens.metrics.modal_width))
                     .rounded(px(self.tokens.radii.md))
                     .overflow_hidden()
@@ -429,9 +430,7 @@ impl DialogRenderer<'_, KeyboardAction> {
                         div()
                             .px(px(self.tokens.metrics.modal_header_padding_x))
                             .py(px(self.tokens.metrics.modal_header_padding_y))
-                            .when(!cfg!(target_os = "macos"), |header| {
-                                header.bg(rgb(theme.bg_panel))
-                            })
+                            .map(dialog::solid_fallback(theme.bg_panel))
                             // Browser DialogContent clips the painted header
                             // into the shell radius; keep native KBI prompts
                             // from exposing square top-corner pixels.
@@ -507,9 +506,7 @@ impl DialogRenderer<'_, KeyboardAction> {
                             .gap_2()
                             .border_t_1()
                             .border_color(rgb(theme.border))
-                            .when(!cfg!(target_os = "macos"), |footer| {
-                                footer.bg(rgb(theme.bg_panel))
-                            })
+                            .map(dialog::solid_fallback(theme.bg_panel))
                             // Footer chrome is flush with the dialog bottom,
                             // so it owns the inner bottom corners too.
                             .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
