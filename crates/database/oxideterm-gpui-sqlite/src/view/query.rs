@@ -671,6 +671,7 @@ impl SqliteWorkbenchView {
                             .border_color(border)
                             .bg(self.card_bg(tokens, has_background))
                             .overflow_hidden()
+                            .clip_rounded()
                             .flex()
                             .flex_col();
 

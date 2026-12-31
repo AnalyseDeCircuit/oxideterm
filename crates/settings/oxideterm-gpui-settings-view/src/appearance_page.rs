@@ -111,10 +111,10 @@ impl CoreAppearancePage<'_> {
             self.controls.dispatch.clone(),
         )
     }
-    pub(crate) fn appearance_mode_and_scheme_controls(
+    pub(crate) fn appearance_mode_controls(
         &self,
         settings: &PersistedSettings,
-        cx: &App,
+        _cx: &App,
     ) -> Vec<AnyElement> {
         use oxideterm_settings::AppearanceScheme;
         let follow = settings.appearance.follow_system_appearance;
@@ -175,6 +175,15 @@ impl CoreAppearancePage<'_> {
                     .into_any_element(),
             );
         }
+        rows
+    }
+
+    pub(crate) fn appearance_mode_and_scheme_controls(
+        &self,
+        settings: &PersistedSettings,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let mut rows = self.appearance_mode_controls(settings, cx);
         rows.push(self.appearance_scheme_control("theme-scheme", false, cx));
         rows
     }

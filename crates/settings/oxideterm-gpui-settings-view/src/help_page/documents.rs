@@ -1,17 +1,20 @@
+use std::sync::OnceLock;
+
 use gpui::{AnyElement, App, MouseButton, div, prelude::*, px, relative, rgb};
+#[cfg(not(target_family = "wasm"))]
+use oxideterm_gpui_markdown::markdown_virtual_with_code_actions;
 use oxideterm_gpui_markdown::{
-    MarkdownCodeBlockActions, MarkdownOptions, MarkdownVirtualListScrollHandle,
-    markdown_virtual_with_code_actions,
+    Document, MarkdownCodeBlockActions, MarkdownOptions, MarkdownVirtualListScrollHandle, parser,
+    render::render_document_virtual_with_code_actions,
 };
 use oxideterm_gpui_ui::{
     ConfirmDialogAction,
-    button::{
-        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
-        toolbar_button,
-    },
+    button::{ButtonRadius, IconButtonOptions, icon_button},
+    chrome_seam_color,
+    icons::LucideIcon,
     modal::{
-        dialog_content, dialog_description, dialog_footer, dialog_header, dialog_title,
-        dismissible_dialog_backdrop, overlay_content_boundary,
+        dialog_content, dialog_description, dialog_title, dismissible_dialog_backdrop,
+        overlay_content_boundary, rounded_shell_child_radius,
     },
     motion::ExitPhase,
 };
@@ -28,6 +31,16 @@ const HELP_THIRD_PARTY_MARKDOWN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../THIRD_PARTY_NOTICES.md"
 ));
+
+fn cached_legal_document(third_party: bool) -> &'static Document {
+    if third_party {
+        static DOC: OnceLock<Document> = OnceLock::new();
+        DOC.get_or_init(|| parser::parse_with_smart_punctuation(HELP_THIRD_PARTY_MARKDOWN, true))
+    } else {
+        static DOC: OnceLock<Document> = OnceLock::new();
+        DOC.get_or_init(|| parser::parse_with_smart_punctuation(HELP_LEGAL_MARKDOWN, true))
+    }
+}
 
 pub struct SettingsMarkdownDialog<'a> {
     pub tokens: &'a ThemeTokens,
@@ -82,7 +95,9 @@ impl SettingsMarkdownDialog<'_> {
         finish: impl Fn(bool, &mut App) + Clone + 'static,
     ) -> AnyElement {
         self.options.base_font_size = self.tokens.metrics.ui_text_sm;
-        self.options.block_gap = 8.0;
+        self.options.block_gap = 12.0;
+        // Scale down headings slightly inside the modal sheet so H1/H2 feel balanced.
+        self.options.heading_font_scales = [1.5, 1.28, 1.12, 1.0, 0.92, 0.88];
         let options = self.options;
         let backdrop = dismissible_dialog_backdrop().on_mouse_down(MouseButton::Left, {
             let finish = finish.clone();
@@ -91,25 +106,33 @@ impl SettingsMarkdownDialog<'_> {
                 cx.stop_propagation();
             }
         });
-        let button = toolbar_button(
+        let close_button = icon_button(
             self.tokens,
-            self.i18n.t("settings_view.help.legal_notice_close"),
-            None,
-            ToolbarButtonOptions {
-                button: ButtonOptions {
-                    variant: ButtonVariant::Secondary,
-                    radius: ButtonRadius::Md,
-                    size: ButtonSize::Sm,
-                    disabled: false,
-                },
+            gpui::svg()
+                .path(LucideIcon::X.path())
+                .size(px(15.0))
+                .text_color(rgb(self.tokens.ui.text_muted))
+                .into_any_element(),
+            IconButtonOptions {
+                radius: ButtonRadius::Md,
+                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
                 focus_visible: self.focus == Some(ConfirmDialogAction::Cancel),
-                ..Default::default()
+                ..IconButtonOptions::compact(28.0)
             },
         )
+        .id("help-legal-notice-close")
+        .aria_label(self.i18n.t("settings_view.help.legal_notice_close"))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             finish(true, cx);
             cx.stop_propagation();
         });
+        let shell_radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.modern_modal()
+        } else {
+            self.tokens.radii.lg
+        };
+        let inner_radius = rounded_shell_child_radius(shell_radius);
+        let document = cached_legal_document(third_party);
         let form = overlay_content_boundary(
             dialog_content(self.tokens)
                 .flex()
@@ -119,45 +142,63 @@ impl SettingsMarkdownDialog<'_> {
                 .h(px(720.0))
                 .max_h(relative(0.90))
                 .child(
-                    dialog_header(self.tokens)
-                        .child(dialog_title(
-                            self.tokens,
-                            self.i18n.t(if third_party {
-                                "settings_view.help.third_party_notices"
-                            } else {
-                                "settings_view.help.disclaimer"
-                            }),
-                        ))
-                        .child(dialog_description(
-                            self.tokens,
-                            self.i18n.t(if third_party {
-                                "settings_view.help.third_party_notices_description"
-                            } else {
-                                "settings_view.help.legal_notice_description"
-                            }),
-                        )),
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .rounded_t(px(inner_radius))
+                        .px(px(24.0))
+                        .py(px(16.0))
+                        .bg(rgb(self.tokens.ui.bg_panel))
+                        .border_b_1()
+                        .border_color(chrome_seam_color(self.tokens, false))
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(dialog_title(
+                                    self.tokens,
+                                    self.i18n.t(if third_party {
+                                        "settings_view.help.third_party_notices"
+                                    } else {
+                                        "settings_view.help.disclaimer"
+                                    }),
+                                ))
+                                .child(dialog_description(
+                                    self.tokens,
+                                    self.i18n.t(if third_party {
+                                        "settings_view.help.third_party_notices_description"
+                                    } else {
+                                        "settings_view.help.legal_notice_description"
+                                    }),
+                                )),
+                        )
+                        .child(close_button),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .p(px(16.0))
-                        .bg(rgb(self.tokens.ui.bg))
+                        .rounded_b(px(inner_radius))
+                        .px(px(28.0))
+                        .py(px(20.0))
+                        .bg(rgb(self.tokens.ui.bg_card))
                         .text_color(rgb(self.tokens.ui.text))
-                        .child(markdown_virtual_with_code_actions(
+                        .child(render_document_virtual_with_code_actions(
                             "settings-help-legal-notice-markdown",
+                            document,
                             self.tokens,
-                            if third_party {
-                                HELP_THIRD_PARTY_MARKDOWN
-                            } else {
-                                HELP_LEGAL_MARKDOWN
-                            },
                             &options,
                             scroll,
-                            &self.actions,
+                            Some(&self.actions),
                         )),
-                )
-                .child(dialog_footer(self.tokens).child(button)),
+                ),
         );
         settings_dialog_transition(
             self.tokens,

@@ -92,9 +92,218 @@ impl CoreAppearancePage<'_> {
         if let Some(preview) = preview {
             rows.push(preview);
         }
-        let controls = self.appearance_mode_and_scheme_controls(settings, cx);
+        let mut controls = self.appearance_mode_controls(settings, cx);
+        controls.push(self.themes_scheme_slots(settings));
         rows.extend(self.separated_settings_rows(controls));
         self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows)
+    }
+
+    /// Dual Light / Dark theme slot selector showing each scheme's bound theme
+    /// and mini palette swatch so users can edit either slot regardless of the
+    /// active appearance mode.
+    fn themes_scheme_slots(&self, settings: &PersistedSettings) -> AnyElement {
+        let theme = self.tokens.ui;
+        let selected_dark = self.edit_scheme.unwrap_or(self.system_dark);
+        let active_dark = settings
+            .appearance
+            .active_scheme(self.system_dark)
+            .map(|scheme| scheme.is_dark());
+        let legacy_unassigned = !settings.appearance.follow_system_appearance
+            && settings.appearance.manual_scheme.is_none();
+        let target = self.theme_gallery_target;
+
+        let slot_card = |dark: bool| {
+            let is_editing = selected_dark == dark;
+            let is_live = active_dark == Some(dark);
+            let app_id = ThemeTarget::Application.scheme_id(settings, dark);
+            let term_id = ThemeTarget::Terminal.scheme_id(settings, dark);
+            let primary_id = match target {
+                ThemeTarget::Application => app_id,
+                ThemeTarget::Terminal => term_id,
+            };
+            let secondary_id = match target {
+                ThemeTarget::Application => term_id,
+                ThemeTarget::Terminal => app_id,
+            };
+            let primary_name = custom_theme_display_name(settings, primary_id);
+            let secondary_name = (secondary_id != primary_id)
+                .then(|| custom_theme_display_name(settings, secondary_id));
+            let ui_colors = theme_ui_colors(settings, app_id);
+            let term_colors = appearance_theme_palette(settings, term_id);
+            let icon = if dark {
+                "lucide/moon.svg"
+            } else {
+                "lucide/sun.svg"
+            };
+            let label = self.i18n.t(if dark {
+                "settings_view.appearance.mode_dark"
+            } else {
+                "settings_view.appearance.mode_light"
+            });
+
+            let swatch_dot = |color: u32| {
+                div()
+                    .size(px(11.0))
+                    .rounded_full()
+                    .bg(rgb(color))
+                    .border_1()
+                    .border_color(rgba((theme.border_strong << 8) | 0x88))
+                    .flex_none()
+            };
+
+            div()
+                .id(("themes-scheme-slot", u64::from(dark)))
+                .flex_1()
+                .min_w(px(200.0))
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(if is_editing {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.border)
+                })
+                .bg(if is_editing {
+                    rgba((theme.accent << 8) | if theme.is_light() { 0x12 } else { 0x1c })
+                } else {
+                    rgb(theme.bg_panel)
+                })
+                .cursor_pointer()
+                .hover(move |s| {
+                    if is_editing {
+                        s
+                    } else {
+                        s.bg(rgb(theme.bg_hover))
+                            .border_color(rgb(theme.border_strong))
+                    }
+                })
+                .on_click(self.click(AppearanceAction::Scheme(dark)))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(render_icon(
+                            icon,
+                            15.0,
+                            rgb(if is_editing {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(if is_editing {
+                                                    theme.text_heading
+                                                } else {
+                                                    theme.text_secondary
+                                                }))
+                                                .child(label),
+                                        )
+                                        .when(is_live, |row| {
+                                            row.child(
+                                                div()
+                                                    .size(px(6.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(theme.success))
+                                                    .flex_none(),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                                .font_weight(if is_editing {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::MEDIUM
+                                                })
+                                                .text_color(rgb(theme.text))
+                                                .child(primary_name),
+                                        )
+                                        .when_some(secondary_name, |row, secondary| {
+                                            row.child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child(format!("· {secondary}")),
+                                            )
+                                        }),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(swatch_dot(ui_colors.bg))
+                        .child(swatch_dot(ui_colors.accent))
+                        .child(swatch_dot(term_colors.background)),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.two))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(self.tokens.spacing.two))
+                    .child(slot_card(false))
+                    .child(slot_card(true)),
+            )
+            .when(legacy_unassigned, |col| {
+                col.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(self.appearance_action_button(
+                            "lucide/check.svg",
+                            self.i18n.t("settings_view.appearance.use_current_scheme"),
+                            self.press(AppearanceAction::Assign(selected_dark)),
+                        )),
+                )
+            })
+            .into_any_element()
     }
 
     fn themes_gallery_card(&self, settings: &PersistedSettings) -> AnyElement {

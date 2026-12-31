@@ -252,12 +252,7 @@ fn render_hex_viewer(
         );
     }
 
-    div()
-        .id("sqlite-insp-hex-x")
-        .w_full()
-        .overflow_x_scrollbar()
-        .child(rows)
-        .into_any_element()
+    rows.into_any_element()
 }
 
 fn render_json_viewer(
@@ -332,12 +327,7 @@ fn render_json_viewer(
         );
     }
 
-    div()
-        .id("sqlite-insp-json-x")
-        .w_full()
-        .overflow_x_scrollbar()
-        .child(container)
-        .into_any_element()
+    container.into_any_element()
 }
 
 fn render_json_value_token(
@@ -968,7 +958,7 @@ impl SqliteWorkbenchView {
                         .border_1()
                         .border_color(border)
                         .bg(self.card_bg(tokens, has_background))
-                        .overflow_y_scrollbar()
+                        .overflow_scrollbar()
                         .p(px(10.0))
                         .child(body_content),
                 ),

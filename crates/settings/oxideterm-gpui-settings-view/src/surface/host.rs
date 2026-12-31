@@ -199,7 +199,7 @@ fn prepare_appearance<H: SettingsSurfaceHost>(
             hovered_theme: hovered.as_deref(),
         };
         let player = state.read(cx).theme_background_preview.clone();
-        let (element, preferences) = preview.prepare(controls.settings, player.clone(), true, cx);
+        let (element, preferences) = preview.prepare(controls.settings, player.clone(), false, cx);
         player.update(cx, |preview, cx| preview.set_preferences(preferences, cx));
         return Some(PreparedSettingsPage::ThemePreview(element));
     }
