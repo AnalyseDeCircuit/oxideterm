@@ -659,6 +659,8 @@ impl WorkspaceApp {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let has_background = has_background
+            || (cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled());
         let settings = self.settings_store.settings();
         let recent = welcome_recent_connections(&self.connection_store, RECENT_CONNECTION_LIMIT);
         let saved_count = self.connection_store.connections().len()

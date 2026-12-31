@@ -471,6 +471,7 @@ fn benchmark_background(
                 effect,
             }),
             false,
+            false,
             cx,
         );
     });

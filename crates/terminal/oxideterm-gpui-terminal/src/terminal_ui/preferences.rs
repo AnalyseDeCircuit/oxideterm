@@ -20,6 +20,7 @@ pub struct TerminalWindowPreferences {
     pub render_policy: EffectiveRenderPolicy,
     pub background: Option<TerminalBackgroundPreferences>,
     pub transparent_background: bool,
+    pub workbench_canvas_tint: bool,
     pub theme: TerminalUiTheme,
     pub terminal_encoding: TerminalEncoding,
     pub notice_sink: Arc<dyn Fn(TerminalNotice) + Send + Sync>,
@@ -293,6 +294,7 @@ impl TerminalUiPreferences {
             render_policy,
             background,
             transparent_background,
+            workbench_canvas_tint,
             theme,
             terminal_encoding,
             notice_sink,
@@ -406,6 +408,7 @@ impl TerminalUiPreferences {
             render_policy,
             background,
             transparent_background,
+            workbench_canvas_tint,
             autosuggest_labels: TerminalAutosuggestLabels {
                 selection_shortcut: Some(selection_shortcut),
                 history_source: i18n.t("terminal.command_bar.source_history"),

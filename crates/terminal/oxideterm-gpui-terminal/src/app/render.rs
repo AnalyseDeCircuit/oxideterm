@@ -727,7 +727,12 @@ impl Render for TerminalPane {
         }
         let transparent_pane_base =
             terminal_pane_base_is_transparent(self.preferences.transparent_background);
-        let background_scrim = (transparent_pane_base || background_layer.is_some()).then(|| {
+        // A wallpaper needs its own scrim. Without one, tint the pane itself
+        // with the terminal palette, independently of the application theme.
+        let has_wallpaper = transparent_pane_base || background_layer.is_some();
+        let glass_base =
+            self.native_backdrop && self.preferences.workbench_canvas_tint && !has_wallpaper;
+        let background_scrim = has_wallpaper.then(|| {
             // Keep terminal imagery behind the same uniform canvas tint used by
             // non-terminal tabs and sidebars so bright backgrounds never expose raw pixels.
             let alpha = (self
@@ -1175,7 +1180,7 @@ impl Render for TerminalPane {
         .timestamp_precision(self.preferences.timestamp_precision)
         .line_numbers_enabled(self.terminal_line_numbers_enabled)
         .gutter_buffer_lines(self.gutter_buffer_lines())
-        .transparent_background(background.is_some() || self.preferences.transparent_background)
+        .transparent_background(has_wallpaper || glass_base)
         .ghost_text(self.terminal_ghost_text())
         .viewport_rows(viewport_rows)
         .scrollbar_display_offset(scrollbar_display_offset)
@@ -1242,6 +1247,8 @@ impl Render for TerminalPane {
             font_family: SharedString::from(self.preferences.font_family.clone()),
             background: if transparent_pane_base {
                 rgba(0x00000000)
+            } else if glass_base {
+                oxideterm_gpui_ui::surface::glass_canvas_tint(self.theme.background)
             } else {
                 rgb(self.theme.background)
             },

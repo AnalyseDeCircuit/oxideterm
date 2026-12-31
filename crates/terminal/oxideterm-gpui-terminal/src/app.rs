@@ -632,6 +632,7 @@ pub struct TerminalPane {
     selection_highlight_cache: Option<SelectionHighlightCache>,
     preferences: TerminalUiPreferences,
     sheet_corners: oxideterm_gpui_terminal_view::surface::TerminalSheetCorners,
+    native_backdrop: bool,
     settings: TerminalUiSettings,
     theme: TerminalUiTheme,
     theme_transition: Option<TerminalThemeTransition>,
@@ -2021,6 +2022,7 @@ impl TerminalPane {
             window_subscriptions,
             preferences,
             sheet_corners: Default::default(),
+            native_backdrop: false,
         };
         pane.sync_terminal_output_events_enabled();
         cx.on_release(|pane, cx| {
@@ -3313,6 +3315,7 @@ impl TerminalPane {
         theme: TerminalUiTheme,
         background: Option<TerminalBackgroundPreferences>,
         transparent_background: bool,
+        workbench_canvas_tint: bool,
         cx: &mut Context<Self>,
     ) {
         let palette = theme.palette();
@@ -3324,6 +3327,7 @@ impl TerminalPane {
         self.preferences.theme = theme;
         self.preferences.background = background;
         self.preferences.transparent_background = transparent_background;
+        self.preferences.workbench_canvas_tint = workbench_canvas_tint;
         cx.notify();
     }
 
@@ -7446,6 +7450,15 @@ impl TerminalPane {
         }
     }
 
+    /// Detached windows reuse the same pane but have an opaque native backdrop.
+    pub fn set_native_backdrop(&mut self, enabled: bool) -> bool {
+        if self.native_backdrop == enabled {
+            return false;
+        }
+        self.native_backdrop = enabled;
+        true
+    }
+
     pub fn set_sheet_corners(
         &mut self,
         corners: oxideterm_gpui_terminal_view::surface::TerminalSheetCorners,
@@ -8709,7 +8722,13 @@ mod tests {
                 oxideterm_theme::theme_by_id("solarized-light"),
             ));
             pane.update(cx, |pane, cx| {
-                pane.set_appearance(TerminalUiTheme::default(), None, false, cx);
+                pane.set_appearance(
+                    TerminalUiTheme::default(),
+                    None,
+                    false,
+                    !appearance_only,
+                    cx,
+                );
                 let settled = {
                     let mut terminal = pane.terminal.lock();
                     // The cursor row is always damaged, so leave it below the colored row.
@@ -8723,7 +8742,8 @@ mod tests {
                 let mut preferences = pane.preferences.clone();
                 preferences.theme = light.clone();
                 if appearance_only {
-                    pane.set_appearance(light.clone(), None, false, cx);
+                    pane.set_appearance(light.clone(), None, false, appearance_only, cx);
+                    assert_eq!(pane.preferences.workbench_canvas_tint, appearance_only);
                 } else {
                     pane.set_preferences(preferences, cx);
                 }

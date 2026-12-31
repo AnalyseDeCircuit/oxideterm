@@ -220,6 +220,7 @@ pub struct TerminalUiPreferences {
     pub render_policy: EffectiveRenderPolicy,
     pub background: Option<TerminalBackgroundPreferences>,
     pub transparent_background: bool,
+    pub workbench_canvas_tint: bool,
     pub processing_failed_message: String,
     pub function_key_prompt: [String; 3],
     pub reconnect_label: String,
@@ -390,6 +391,7 @@ impl Default for TerminalUiPreferences {
             render_policy: EffectiveRenderPolicy::quality(),
             background: None,
             transparent_background: false,
+            workbench_canvas_tint: false,
             function_key_prompt: Default::default(),
             processing_failed_message:
                 "Terminal processing stopped. Reconnect this session to continue.".into(),

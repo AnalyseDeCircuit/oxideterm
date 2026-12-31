@@ -1225,6 +1225,7 @@ impl Workspace {
                     i18n: &self.i18n.clone(),
                     header_background: self.chrome_fill(t.ui.shell_bg()),
                     divider: border,
+                    canvas_tint: None,
                 }
                 .render(&root, self, w, cx)
             } else {
