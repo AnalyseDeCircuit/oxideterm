@@ -101,7 +101,7 @@ impl ConnectionFormView {
                     .h_auto()
                     .min_h(px(self.tokens.metrics.modal_footer_height))
                     .flex_wrap()
-                    .bg(rgb(theme.bg_panel))
+                    .map(dialog::solid_fallback(theme.bg_panel))
                     .px(px(studio_layout.content_padding_x))
                     .py(px(13.0))
                     .gap(px(8.0))

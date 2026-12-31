@@ -227,8 +227,7 @@ impl OxideDialogs {
                 &self.tokens,
                 "batch-add-dialog-transition",
                 oxideterm_gpui_ui::surface::theme_overlay_surface_shadow(
-                    div()
-                        .bg(rgb(theme.bg_elevated))
+                    crate::views::dialog::batch_dialog_card(&self.tokens)
                         .w(px(BATCH_ADD_DIALOG_WIDTH))
                         .h(px(BATCH_ADD_DIALOG_HEIGHT))
                         .max_w(relative(0.92))

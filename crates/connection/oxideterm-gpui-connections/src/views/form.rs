@@ -1,6 +1,7 @@
 #[cfg(not(target_family = "wasm"))]
 use super::ConnectionsViewBindings;
 use super::algorithms::{FormAlgorithmCapabilities, SshAlgorithmEditor};
+use super::dialog;
 use crate::form_state::restore_saved_password_placeholder_if_empty;
 use crate::icons::{
     DISTRO_ICONS, SERVICE_ICONS, SESSION_ICON_CHOICES, SessionIcon, is_dark_surface,
@@ -729,9 +730,8 @@ impl ConnectionFormView {
                 inset: false,
             },
         ];
-        // An opaque surface keeps workspace text from bleeding through long forms.
         modal_container(&self.tokens)
-            .bg(rgb(theme.bg_elevated))
+            .map(dialog::solid_fallback(theme.bg_elevated))
             .shadow(modal_shadows)
             .overflow_hidden()
             .w(px(width))
