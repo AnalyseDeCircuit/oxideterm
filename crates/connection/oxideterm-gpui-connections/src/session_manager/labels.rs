@@ -165,17 +165,17 @@ pub fn format_last_used(last_used: Option<&str>, i18n: &I18n) -> String {
     }
     if diff_mins < 60 {
         return i18n
-            .t("sessionManager.time.minutes_ago")
+            .t_ref("sessionManager.time.minutes_ago")
             .replace("{{count}}", &diff_mins.to_string());
     }
     if diff_hours < 24 {
         return i18n
-            .t("sessionManager.time.hours_ago")
+            .t_ref("sessionManager.time.hours_ago")
             .replace("{{count}}", &diff_hours.to_string());
     }
     if diff_days < 7 {
         return i18n
-            .t("sessionManager.time.days_ago")
+            .t_ref("sessionManager.time.days_ago")
             .replace("{{count}}", &diff_days.to_string());
     }
 

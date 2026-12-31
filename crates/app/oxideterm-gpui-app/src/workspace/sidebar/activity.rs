@@ -254,7 +254,7 @@ impl WorkspaceApp {
             el.active(|style| style.opacity(0.74))
         })
         .role(gpui::Role::Button)
-        .aria_label(tooltip.clone())
+        .aria_label(tooltip)
         .aria_toggled(if active {
             gpui::Toggled::True
         } else {
@@ -267,7 +267,7 @@ impl WorkspaceApp {
             move |this, event: &MouseMoveEvent, _window, cx| {
                 this.queue_workspace_tooltip(
                     tooltip_id_for_move.clone(),
-                    tooltip.clone(),
+                    tooltip,
                     f32::from(event.position.x) + 12.0,
                     f32::from(event.position.y) + 16.0,
                     cx,
@@ -301,33 +301,36 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn activity_icon_tooltip(&self, section: SidebarSection) -> String {
+    pub(in crate::workspace) fn activity_icon_tooltip(
+        &self,
+        section: SidebarSection,
+    ) -> &'static str {
         match section {
-            SidebarSection::Sessions => self.i18n.t("sidebar.panels.sessions"),
-            SidebarSection::Connections => self.i18n.t("sidebar.panels.session_manager"),
-            SidebarSection::Forwards => self.i18n.t("forwards.table.title"),
-            SidebarSection::Terminal => self.i18n.t("sidebar.panels.runtime_overview"),
-            SidebarSection::Runtime => self.i18n.t("sidebar.panels.runtime"),
-            SidebarSection::Network => self.i18n.t("sidebar.panels.connection_matrix"),
-            SidebarSection::Extensions => self.i18n.t("sidebar.panels.plugins"),
-            SidebarSection::CloudSync => self.i18n.t("plugin.cloud_sync.panel_title"),
-            SidebarSection::Knowledge => self.i18n.t("sidebar.panels.knowledge"),
+            SidebarSection::Sessions => self.i18n.t_ref("sidebar.panels.sessions"),
+            SidebarSection::Connections => self.i18n.t_ref("sidebar.panels.session_manager"),
+            SidebarSection::Forwards => self.i18n.t_ref("forwards.table.title"),
+            SidebarSection::Terminal => self.i18n.t_ref("sidebar.panels.runtime_overview"),
+            SidebarSection::Runtime => self.i18n.t_ref("sidebar.panels.runtime"),
+            SidebarSection::Network => self.i18n.t_ref("sidebar.panels.connection_matrix"),
+            SidebarSection::Extensions => self.i18n.t_ref("sidebar.panels.plugins"),
+            SidebarSection::CloudSync => self.i18n.t_ref("plugin.cloud_sync.panel_title"),
+            SidebarSection::Knowledge => self.i18n.t_ref("sidebar.panels.knowledge"),
             SidebarSection::Assistant => {
                 if self.settings_store.settings().ai.enabled {
-                    self.i18n.t("sidebar.panels.ai")
+                    self.i18n.t_ref("sidebar.panels.ai")
                 } else {
-                    self.i18n.t("sidebar.tooltips.ai_disabled")
+                    self.i18n.t_ref("sidebar.tooltips.ai_disabled")
                 }
             }
-            SidebarSection::HostTools => self.i18n.t("sidebar.panels.host_tools"),
-            SidebarSection::Automation => self.i18n.t("sidebar.panels.activity"),
+            SidebarSection::HostTools => self.i18n.t_ref("sidebar.panels.host_tools"),
+            SidebarSection::Automation => self.i18n.t_ref("sidebar.panels.activity"),
             SidebarSection::Workspace if !self.detached_local_terminals.is_empty() => {
-                self.i18n.t("local_shell.background.title")
+                self.i18n.t_ref("local_shell.background.title")
             }
-            SidebarSection::Workspace => self.i18n.t("sidebar.actions.new_local_terminal"),
-            SidebarSection::Files => self.i18n.t("sidebar.panels.files"),
-            SidebarSection::Notifications => self.i18n.t("sidebar.panels.notifications"),
-            SidebarSection::Settings => self.i18n.t("sidebar.tooltips.settings"),
+            SidebarSection::Workspace => self.i18n.t_ref("sidebar.actions.new_local_terminal"),
+            SidebarSection::Files => self.i18n.t_ref("sidebar.panels.files"),
+            SidebarSection::Notifications => self.i18n.t_ref("sidebar.panels.notifications"),
+            SidebarSection::Settings => self.i18n.t_ref("sidebar.tooltips.settings"),
         }
     }
 
@@ -561,7 +564,9 @@ impl ShellHost for WorkspaceApp {
                 menu.allow_hide = area == Area::Terminal;
                 match area {
                     Area::Navigation => {
-                        menu.navigation(|section| Some(self.activity_icon_tooltip(section)));
+                        menu.navigation(|section| {
+                            Some(self.activity_icon_tooltip(section).to_owned())
+                        });
                         let contributions = self.plugin_entity.read(cx).registry().contributions();
                         let panels = contributions.runtime_sidebar_panels();
                         let actions = contributions.runtime_activity_bar_items();

@@ -769,26 +769,41 @@ impl NotificationFrame {
             NotificationSeverity::Error => (LucideIcon::AlertCircle, theme.error),
             NotificationSeverity::Critical => (LucideIcon::Shield, theme.error),
         };
-        let kind = self.i18n.t(notification_kind_key(entry.kind));
+        let kind = self.i18n.t_ref(notification_kind_key(entry.kind));
         let status_unread = entry.status == NotificationStatus::Unread;
-        let timestamp = format_notification_relative_time(&self.i18n, entry.created_at);
-        let scope = match &entry.scope {
-            NotificationScope::Global => self.i18n.t("event_log.notification_scope.global"),
-            NotificationScope::Node(node_id) => {
-                format!(
-                    "{}: {}",
-                    self.i18n.t("event_log.category.node"),
-                    short_scope_id(node_id)
-                )
+        let mut metadata = format_notification_relative_time(&self.i18n, entry.created_at);
+        let (scope, scope_id) = match &entry.scope {
+            NotificationScope::Global => {
+                (self.i18n.t_ref("event_log.notification_scope.global"), None)
             }
-            NotificationScope::Connection(connection_id) => {
-                format!(
-                    "{}: {}",
-                    self.i18n.t("event_log.category.connection"),
-                    short_scope_id(connection_id)
-                )
+            NotificationScope::Node(id) => {
+                (self.i18n.t_ref("event_log.category.node"), Some(id.trim()))
             }
+            NotificationScope::Connection(id) => (
+                self.i18n.t_ref("event_log.category.connection"),
+                Some(id.trim()),
+            ),
         };
+        const SEPARATOR: &str = " · ";
+        metadata.reserve(
+            kind.len()
+                + scope.len()
+                + 2 * SEPARATOR.len()
+                + scope_id.map_or(0, |id| id.len().min(16) + 2),
+        );
+        metadata.push_str(SEPARATOR);
+        metadata.push_str(kind);
+        metadata.push_str(SEPARATOR);
+        metadata.push_str(scope);
+        if let Some(id) = scope_id {
+            metadata.push_str(": ");
+            if id.len() <= 16 {
+                metadata.push_str(id);
+            } else {
+                metadata.push_str(&id[..id.floor_char_boundary(12)]);
+                metadata.push('…');
+            }
+        }
 
         let action = self.actions.label(entry);
         let modern = self.tokens.is_modern_shell();
@@ -893,7 +908,7 @@ impl NotificationFrame {
                                     .truncate()
                                     .text_size(px(self.tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
-                                    .child(format!("{timestamp} · {kind} · {scope}")),
+                                    .child(metadata),
                             ),
                     )
                     .when_some(action, |row, label| {
@@ -955,23 +970,14 @@ fn format_notification_relative_time(i18n: &I18n, created_at: web_time::SystemTi
     if elapsed_secs < 60 {
         i18n.t("sessionManager.time.just_now")
     } else if elapsed_secs < 3600 {
-        i18n.t("sessionManager.time.minutes_ago")
+        i18n.t_ref("sessionManager.time.minutes_ago")
             .replace("{{count}}", &(elapsed_secs / 60).to_string())
     } else if elapsed_secs < 86_400 {
-        i18n.t("sessionManager.time.hours_ago")
+        i18n.t_ref("sessionManager.time.hours_ago")
             .replace("{{count}}", &(elapsed_secs / 3600).to_string())
     } else {
-        i18n.t("sessionManager.time.days_ago")
+        i18n.t_ref("sessionManager.time.days_ago")
             .replace("{{count}}", &(elapsed_secs / 86_400).to_string())
-    }
-}
-
-fn short_scope_id(id: &str) -> String {
-    let trimmed = id.trim();
-    if trimmed.len() <= 16 {
-        trimmed.to_string()
-    } else {
-        format!("{}…", &trimmed[..12])
     }
 }
 

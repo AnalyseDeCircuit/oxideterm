@@ -46,7 +46,6 @@ fn main() {
 
     let mut locale_entries: Vec<(&str, BTreeMap<String, String>)> =
         Vec::with_capacity(LOCALES.len());
-    let mut all_keys = BTreeSet::new();
 
     for &locale in LOCALES {
         let mut entries = BTreeMap::new();
@@ -58,14 +57,18 @@ fn main() {
                 serde_json::from_slice(&source).unwrap_or_else(|error| panic!("{path}: {error}"));
             flatten_json("", value, &mut entries);
         }
-        all_keys.extend(entries.keys().cloned());
         locale_entries.push((locale, entries));
     }
 
-    let sorted_keys: Vec<String> = all_keys.into_iter().collect();
+    // The catalogs outlive serialization; the union needs no copies of key text.
+    let mut all_keys = BTreeSet::new();
+    for (_, entries) in &locale_entries {
+        all_keys.extend(entries.keys().map(String::as_str));
+    }
+    let sorted_keys: Vec<&str> = all_keys.into_iter().collect();
     write_compressed_table(
         &out_dir.join("keys.bin.zlib"),
-        sorted_keys.iter().map(|key| Some(key.as_str())),
+        sorted_keys.iter().copied().map(Some),
     );
 
     let mut catalogs = String::from(
@@ -77,7 +80,7 @@ fn main() {
             &out_dir.join(&file_name),
             sorted_keys
                 .iter()
-                .map(|key| entries.get(key).map(String::as_str)),
+                .map(|&key| entries.get(key).map(String::as_str)),
         );
         let const_name = locale.replace('-', "_").to_ascii_uppercase();
         writeln!(
@@ -87,7 +90,19 @@ fn main() {
         .unwrap();
     }
 
-    fs::write(out_dir.join("catalogs.rs"), catalogs).unwrap();
+    write_if_changed(&out_dir.join("catalogs.rs"), catalogs.as_bytes());
+}
+
+// A locale edit reruns the whole build script. Preserve the timestamps of
+// unchanged include! and include_bytes! inputs, including the shared key table.
+fn write_if_changed(path: &Path, bytes: &[u8]) {
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => return,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{}: {error}", path.display()),
+    }
+    fs::write(path, bytes).unwrap();
 }
 
 /// Encodes a table as `[count: u32][len_or_absent: u32 * count][utf8 payload]`
@@ -119,7 +134,7 @@ fn write_compressed_table<'a>(path: &Path, items: impl ExactSizeIterator<Item = 
     encoder.write_all(&header).unwrap();
     encoder.write_all(&payload).unwrap();
     let compressed = encoder.finish().unwrap();
-    fs::write(path, compressed).unwrap();
+    write_if_changed(path, &compressed);
 }
 
 fn flatten_json(prefix: &str, value: Value, entries: &mut BTreeMap<String, String>) {

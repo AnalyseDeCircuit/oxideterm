@@ -296,9 +296,9 @@ impl CatalogView {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(
                         if self.session_manager.read(cx).search_query.trim().is_empty() {
-                            self.i18n.t("sessionManager.table.no_connections")
+                            self.i18n.t_ref("sessionManager.table.no_connections")
                         } else {
-                            self.i18n.t("sessionManager.table.no_search_results")
+                            self.i18n.t_ref("sessionManager.table.no_search_results")
                         },
                     ),
             )
@@ -608,7 +608,7 @@ impl CatalogView {
             format!(
                 "{} · {}",
                 item.subtitle,
-                self.i18n.t("command_palette.ssh_config_source")
+                self.i18n.t_ref("command_palette.ssh_config_source")
             )
         } else {
             item.subtitle.clone()
@@ -788,13 +788,13 @@ impl CatalogView {
                         div()
                             .min_w(px(0.0))
                             .flex_1()
-                            .child(self.i18n.t("sessionManager.table.name")),
+                            .child(self.i18n.t_ref("sessionManager.table.name")),
                     )
                     .child(
                         div()
                             .w(px(MANAGER_LIST_LAST_USED_WIDTH))
                             .flex_none()
-                            .child(self.i18n.t("sessionManager.table.last_used")),
+                            .child(self.i18n.t_ref("sessionManager.table.last_used")),
                     )
                     .child(
                         div()
@@ -802,7 +802,7 @@ impl CatalogView {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .child(self.i18n.t("sessionManager.table.actions")),
+                            .child(self.i18n.t_ref("sessionManager.table.actions")),
                     ),
             )
             .child(
@@ -1351,7 +1351,7 @@ impl CatalogView {
                     );
                     let hint = format!(
                         "{}: {}",
-                        self.i18n.t("sessionManager.table.last_used"),
+                        self.i18n.t_ref("sessionManager.table.last_used"),
                         format_last_used(item.last_used().as_deref(), &self.i18n)
                     );
                     let clear_id = tooltip_id.clone();
@@ -1763,7 +1763,7 @@ impl CatalogView {
             format!(
                 "{} · {}",
                 item.subtitle,
-                self.i18n.t("command_palette.ssh_config_source")
+                self.i18n.t_ref("command_palette.ssh_config_source")
             )
         } else {
             item.subtitle.clone()
@@ -3183,71 +3183,74 @@ impl CatalogView {
             SessionManagerRowActionTarget::Group(_) => MANAGER_ROW_ACTION_MENU_SAVED_GROUP_HEIGHT,
         };
         let menu_width = {
-            let mut labels: Vec<String> = Vec::new();
+            let mut labels: Vec<&str> = Vec::new();
             match &menu.target {
                 SessionManagerRowActionTarget::DiscoverySource(_) => {
                     labels.extend(
                         source_actions
                             .iter()
-                            .map(|(label, _, _)| self.i18n.t(label)),
+                            .map(|(label, _, _)| self.i18n.t_ref(label)),
                     );
                 }
                 SessionManagerRowActionTarget::GroupRoot => {
-                    labels.push(self.i18n.t("sessionManager.folder_tree.new_group"));
+                    labels.push(self.i18n.t_ref("sessionManager.folder_tree.new_group"));
                     if self.host_tools {
-                        labels.push(self.i18n.t("sessionManager.toolbar.privacy_mode"));
+                        labels.push(self.i18n.t_ref("sessionManager.toolbar.privacy_mode"));
                     }
                 }
                 SessionManagerRowActionTarget::Group(_) => {
-                    labels.push(self.i18n.t("sessionManager.folder_tree.connect_group"));
-                    labels.push(self.i18n.t("sessionManager.toolbar.new_connection"));
-                    labels.push(self.i18n.t("sessionManager.folder_tree.new_subgroup"));
-                    labels.push(self.i18n.t("sessionManager.folder_tree.rename_group"));
-                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                    labels.push(self.i18n.t_ref("sessionManager.folder_tree.connect_group"));
+                    labels.push(self.i18n.t_ref("sessionManager.toolbar.new_connection"));
+                    labels.push(self.i18n.t_ref("sessionManager.folder_tree.new_subgroup"));
+                    labels.push(self.i18n.t_ref("sessionManager.folder_tree.rename_group"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.delete"));
                 }
                 SessionManagerRowActionTarget::SshConfig(_) => {
-                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.connect"));
                     if supports_sftp_console {
-                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                        labels.push(self.i18n.t_ref("sessionManager.actions.open_sftp_console"));
                     }
-                    labels.push(self.i18n.t("settings_view.connections.ssh_config.import"));
+                    labels.push(
+                        self.i18n
+                            .t_ref("settings_view.connections.ssh_config.import"),
+                    );
                 }
                 SessionManagerRowActionTarget::Discovery(_) => {
-                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.connect"));
                 }
                 SessionManagerRowActionTarget::Tunnel(_) => {
-                    labels.push(self.i18n.t("sessionManager.actions.start_tunnel"));
-                    labels.push(self.i18n.t("sessionManager.actions.stop_tunnel"));
-                    labels.push(self.i18n.t("sessionManager.actions.edit"));
-                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.start_tunnel"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.stop_tunnel"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.delete"));
                 }
                 SessionManagerRowActionTarget::Connection(_) => {
-                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.connect"));
                     if files_target.is_some() {
-                        labels.push(self.i18n.t("sessions.tree.actions.sftp"));
+                        labels.push(self.i18n.t_ref("sessions.tree.actions.sftp"));
                     }
                     if supports_sftp_console {
-                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                        labels.push(self.i18n.t_ref("sessionManager.actions.open_sftp_console"));
                     }
-                    labels.push(self.i18n.t("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.edit"));
                     if self.host_tools {
-                        labels.push(self.i18n.t("sessionManager.actions.test_connection"));
+                        labels.push(self.i18n.t_ref("sessionManager.actions.test_connection"));
                     }
-                    labels.push(self.i18n.t("sessionManager.actions.duplicate"));
-                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.duplicate"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.delete"));
                 }
                 SessionManagerRowActionTarget::StandaloneSftp(_) => {
-                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.connect"));
                     if supports_sftp_console {
-                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                        labels.push(self.i18n.t_ref("sessionManager.actions.open_sftp_console"));
                     }
-                    labels.push(self.i18n.t("sessionManager.actions.edit"));
-                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.delete"));
                 }
                 _ => {
-                    labels.push(self.i18n.t("sessionManager.actions.connect"));
-                    labels.push(self.i18n.t("sessionManager.actions.edit"));
-                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t_ref("sessionManager.actions.delete"));
                 }
             }
             oxideterm_gpui_ui::estimate_menu_width(
@@ -3255,7 +3258,7 @@ impl CatalogView {
                 MANAGER_ROW_ACTION_MENU_WIDTH,
                 280.0,
                 true,
-                labels.iter().map(String::as_str),
+                labels,
             )
         };
         let (requested_x, requested_y) = match menu.origin {

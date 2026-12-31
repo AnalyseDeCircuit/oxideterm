@@ -1,4 +1,4 @@
-use std::{io::Read as _, sync::OnceLock};
+use std::{fmt::Write as _, io::Read, sync::OnceLock};
 
 use flate2::read::ZlibDecoder;
 
@@ -21,33 +21,22 @@ struct StringTable {
 
 impl StringTable {
     fn decode_compressed(blob: &[u8]) -> Self {
-        let mut decoder = ZlibDecoder::new(blob);
-        let mut raw = Vec::new();
-        decoder
-            .read_to_end(&mut raw)
-            .expect("built-in i18n catalog must be valid zlib data");
-        Self::decode_raw(raw)
+        Self::decode_raw(ZlibDecoder::new(blob))
     }
 
-    fn decode_raw(mut raw: Vec<u8>) -> Self {
-        assert!(raw.len() >= 4, "i18n table truncated before entry count");
-        let count = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-        let header_len = 4usize
-            .checked_add(count.checked_mul(4).expect("i18n header length overflow"))
-            .expect("i18n header length overflow");
-        assert!(
-            raw.len() >= header_len,
-            "i18n table truncated inside length header"
-        );
-
+    fn decode_raw(mut reader: impl Read) -> Self {
+        let mut count = [0; 4];
+        reader.read_exact(&mut count).expect("i18n entry count");
+        let count = u32::from_le_bytes(count) as usize;
+        let mut lengths = vec![0; count.checked_mul(4).expect("i18n header length overflow")];
+        reader.read_exact(&mut lengths).expect("i18n length header");
         let mut offsets = Vec::with_capacity(count + 1);
         let mut present: Option<Vec<u64>> = None;
         let mut cursor = 0u32;
         offsets.push(0);
 
-        for index in 0..count {
-            let offset = 4 + index * 4;
-            let len = u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
+        for (index, entry) in lengths.chunks_exact(4).enumerate() {
+            let len = u32::from_le_bytes(entry.try_into().unwrap());
             if len == ABSENT_ENTRY_LEN {
                 let words = present.get_or_insert_with(|| vec![u64::MAX; count.div_ceil(64)]);
                 words[index / 64] &= !(1u64 << (index % 64));
@@ -59,10 +48,13 @@ impl StringTable {
             offsets.push(cursor);
         }
 
-        let payload_bytes = raw.split_off(header_len);
+        // Decode directly into the final string storage, without copying the payload.
+        drop(lengths);
+        let mut payload_bytes = vec![0; cursor as usize];
+        reader.read_exact(&mut payload_bytes).expect("i18n payload");
         assert_eq!(
-            payload_bytes.len(),
-            cursor as usize,
+            reader.read(&mut [0]).expect("i18n stream end"),
+            0,
             "i18n payload byte length mismatch"
         );
         let payload =
@@ -100,12 +92,25 @@ impl StringTable {
     }
 
     fn index_of(&self, target: &str) -> Option<usize> {
+        self.find_key(|key| key.cmp(target))
+    }
+
+    fn plural_index(&self, base: &str, category: PluralCategory) -> Option<usize> {
+        let suffix = category.key_suffix().as_bytes();
+        self.find_key(|key| {
+            // Compare as bytes: a different key may have a scalar crossing base.len().
+            let (prefix, tail) = key.as_bytes().split_at(base.len().min(key.len()));
+            prefix.cmp(base.as_bytes()).then_with(|| tail.cmp(suffix))
+        })
+    }
+
+    fn find_key(&self, compare: impl Fn(&str) -> std::cmp::Ordering) -> Option<usize> {
         let mut low = 0usize;
         let mut high = self.len();
         while low < high {
             let mid = low + (high - low) / 2;
             let current = self.get(mid).unwrap_or("");
-            match current.cmp(target) {
+            match compare(current) {
                 std::cmp::Ordering::Less => low = mid + 1,
                 std::cmp::Ordering::Greater => high = mid,
                 std::cmp::Ordering::Equal => return Some(mid),
@@ -141,13 +146,17 @@ impl PluralCategory {
     ];
 
     pub const fn suffix(self) -> &'static str {
+        self.key_suffix().split_at(1).1
+    }
+
+    const fn key_suffix(self) -> &'static str {
         match self {
-            Self::Zero => "zero",
-            Self::One => "one",
-            Self::Two => "two",
-            Self::Few => "few",
-            Self::Many => "many",
-            Self::Other => "other",
+            Self::Zero => "_zero",
+            Self::One => "_one",
+            Self::Two => "_two",
+            Self::Few => "_few",
+            Self::Many => "_many",
+            Self::Other => "_other",
         }
     }
 }
@@ -252,17 +261,21 @@ impl Locale {
     /// Returns the CLDR cardinal plural category for an integer `count`.
     pub const fn plural_category(self, count: u64) -> PluralCategory {
         match self {
-            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Vi | Self::Id | Self::Tr => {
-                PluralCategory::Other
+            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Id => PluralCategory::Other,
+            // For unscaled integers CLDR's million rule excludes zero.
+            Self::FrFr | Self::PtBr | Self::EsEs | Self::It
+                if count != 0 && count.is_multiple_of(1_000_000) =>
+            {
+                PluralCategory::Many
             }
-            Self::En | Self::De | Self::EsEs | Self::It => {
+            Self::En | Self::De | Self::EsEs | Self::It | Self::Tr => {
                 if count == 1 {
                     PluralCategory::One
                 } else {
                     PluralCategory::Other
                 }
             }
-            Self::FrFr | Self::PtBr => {
+            Self::FrFr | Self::PtBr | Self::Vi => {
                 if count <= 1 {
                     PluralCategory::One
                 } else {
@@ -274,16 +287,18 @@ impl Locale {
         }
     }
 
-    /// CLDR integer cardinal categories that must be present in a plural family
-    /// for this locale (`Other` may be satisfied by either `{base}_other` or `{base}`).
+    /// CLDR integer cardinal categories to cover, including shared translations.
     pub const fn required_plural_categories(self) -> &'static [PluralCategory] {
         match self {
-            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Vi | Self::Id | Self::Tr => {
-                &[PluralCategory::Other]
-            }
-            Self::En | Self::De | Self::EsEs | Self::It | Self::FrFr | Self::PtBr => {
+            Self::ZhCn | Self::ZhTw | Self::Ja | Self::Ko | Self::Id => &[PluralCategory::Other],
+            Self::En | Self::De | Self::Tr | Self::Vi => {
                 &[PluralCategory::One, PluralCategory::Other]
             }
+            Self::EsEs | Self::It | Self::FrFr | Self::PtBr => &[
+                PluralCategory::One,
+                PluralCategory::Many,
+                PluralCategory::Other,
+            ],
             Self::Pl | Self::Ru | Self::Uk => &[
                 PluralCategory::One,
                 PluralCategory::Few,
@@ -312,15 +327,22 @@ impl I18n {
     }
 
     pub fn t(&self, key: &str) -> String {
+        self.t_ref(key).to_owned()
+    }
+
+    /// Borrows the catalog entry or, for an unknown key, the caller's key.
+    /// Literal keys therefore yield static text even after a locale change.
+    pub fn t_ref<'k>(&self, key: &'k str) -> &'k str {
         let Some(index) = key_table().index_of(key) else {
-            return key.to_owned();
+            return key;
         };
-        if self.locale != Locale::En
-            && let Some(message) = self.locale.table().get(index)
-        {
-            return message.to_owned();
+        if let Some(message) = self.locale.table().get(index) {
+            return message;
         }
-        Locale::En.table().get(index).unwrap_or(key).to_owned()
+        if self.locale != Locale::En {
+            return Locale::En.table().get(index).unwrap_or(key);
+        }
+        key
     }
 
     /// Resolves the CLDR plural form for `base_key` and `count` without
@@ -329,95 +351,103 @@ impl I18n {
     /// When the active locale has none of those forms, falls back to English
     /// using English's own CLDR plural category.
     pub fn t_plural(&self, base_key: &str, count: u64) -> String {
+        self.t_plural_ref(base_key, count).to_owned()
+    }
+
+    /// Borrowed counterpart of `t_plural`, including locale-specific English fallback.
+    pub fn t_plural_ref<'k>(&self, base_key: &'k str, count: u64) -> &'k str {
         if self.locale != Locale::En
             && let Some(message) = lookup_plural_in_locale(self.locale, base_key, count)
         {
-            return message.to_owned();
+            return message;
         }
-        if let Some(message) = lookup_plural_in_locale(Locale::En, base_key, count) {
-            return message.to_owned();
-        }
-        base_key.to_owned()
+        lookup_plural_in_locale(Locale::En, base_key, count).unwrap_or(base_key)
     }
 
     /// Resolves the CLDR plural form for `base_key` and substitutes `{{count}}`
     /// (or `{count}`) with `count`.
     pub fn t_count(&self, base_key: &str, count: u64) -> String {
-        let count_text = count.to_string();
-        let message = self.t_plural(base_key, count);
-        if message.contains("{{count}}") {
-            message.replace("{{count}}", &count_text)
-        } else if message.contains("{count}") {
-            message.replace("{count}", &count_text)
-        } else {
-            message
-        }
+        self.t_count_with(base_key, count, &[])
     }
 
     /// Resolves the CLDR plural form for `base_key`, substitutes `{{count}}`
     /// (or `{count}`), and substitutes additional `{{name}}` or `{name}` args.
     pub fn t_count_with(&self, base_key: &str, count: u64, args: &[(&str, &str)]) -> String {
-        let mut message = self.t_count(base_key, count);
-        for (name, value) in args {
-            let double = format!("{{{{{name}}}}}");
-            if message.contains(&double) {
-                message = message.replace(&double, value);
-            } else {
-                message = message.replace(&format!("{{{name}}}"), value);
-            }
-        }
-        message
+        interpolate(self.t_plural_ref(base_key, count), Some(count), args)
     }
 
-    /// Translates a message and substitutes `{name}` placeholders with the
-    /// given argument values. Substitution is textual and runs in argument
-    /// order, so argument values must not contain the placeholder of a later
-    /// argument; callers pass identifiers, numbers and error text, which do
-    /// not. Missing arguments keep their placeholder visible instead of
-    /// collapsing into an empty span.
+    /// Substitute single- or double-braced names. Missing arguments stay visible;
+    /// argument values are literal text, never another template.
     pub fn t_with(&self, key: &str, args: &[(&str, &str)]) -> String {
-        let mut message = self.t(key);
-        for (name, value) in args {
-            message = message.replace(&format!("{{{name}}}"), value);
-        }
-        message
+        interpolate(self.t_ref(key), None, args)
     }
 
     /// Keep the settings path in both SSH probe views in sync with the connection editor.
     pub fn ssh_login_actions_hint(&self, configured: bool) -> String {
-        self.t(if configured {
-            "profiler.probe.check_login_actions"
-        } else {
-            "profiler.probe.add_login_actions"
-        })
-        .replace("{{edit}}", &self.t("sessionManager.edit_properties.title"))
-        .replace("{{actions}}", &self.t("ssh.login_actions.title"))
+        self.t_with(
+            if configured {
+                "profiler.probe.check_login_actions"
+            } else {
+                "profiler.probe.add_login_actions"
+            },
+            &[
+                ("edit", self.t_ref("sessionManager.edit_properties.title")),
+                ("actions", self.t_ref("ssh.login_actions.title")),
+            ],
+        )
     }
+}
+
+fn interpolate(template: &str, count: Option<u64>, args: &[(&str, &str)]) -> String {
+    if count.is_none() && args.is_empty() {
+        return template.to_owned();
+    }
+    let mut output = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        output.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let width = if rest.starts_with("{{") { 2 } else { 1 };
+        let Some(end) = rest[width..].find(['{', '}']).map(|n| n + width) else {
+            break;
+        };
+        let closing = if width == 2 { "}}" } else { "}" };
+        if !rest[end..].starts_with(closing) {
+            output.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        let name = &rest[width..end];
+        if name == "count"
+            && let Some(count) = count
+        {
+            write!(output, "{count}").unwrap();
+        } else if let Some((_, value)) = args.iter().find(|(key, _)| *key == name) {
+            output.push_str(value);
+        } else {
+            output.push_str(&rest[..end + width]);
+        }
+        rest = &rest[end + width..];
+    }
+    output.push_str(rest);
+    output
 }
 
 fn lookup_plural_in_locale(locale: Locale, base_key: &str, count: u64) -> Option<&'static str> {
     let shared_keys = key_table();
     let table = locale.table();
     let category = locale.plural_category(count);
-    let mut candidate = String::with_capacity(base_key.len() + 6);
-
-    candidate.push_str(base_key);
-    candidate.push('_');
-    candidate.push_str(category.suffix());
-    if let Some(index) = shared_keys.index_of(&candidate)
+    if let Some(index) = shared_keys.plural_index(base_key, category)
         && let Some(message) = table.get(index)
     {
         return Some(message);
     }
 
-    if category != PluralCategory::Other {
-        candidate.truncate(base_key.len() + 1);
-        candidate.push_str(PluralCategory::Other.suffix());
-        if let Some(index) = shared_keys.index_of(&candidate)
-            && let Some(message) = table.get(index)
-        {
-            return Some(message);
-        }
+    if category != PluralCategory::Other
+        && let Some(index) = shared_keys.plural_index(base_key, PluralCategory::Other)
+        && let Some(message) = table.get(index)
+    {
+        return Some(message);
     }
 
     if let Some(index) = shared_keys.index_of(base_key)
@@ -445,7 +475,12 @@ mod tests {
         assert_eq!(i18n.t("menu.new_terminal"), "新建终端");
         assert_eq!(i18n.t("missing.key"), "missing.key");
 
+        let label: &'static str = i18n.t_ref("menu.new_terminal");
         i18n.set_locale(Locale::En);
+        assert_eq!(label, "新建终端");
+        assert_eq!(i18n.t_ref("menu.new_terminal"), "New Terminal");
+        let unknown = String::from("missing.key");
+        assert_eq!(i18n.t_ref(&unknown), unknown.as_str());
         assert_eq!(i18n.t("menu.new_terminal"), "New Terminal");
     }
 
@@ -464,6 +499,25 @@ mod tests {
         );
         // Messages without placeholders ignore the arguments entirely.
         assert_eq!(i18n.t_with("menu.new_terminal", &[("x", "y")]), "新建终端");
+        assert_eq!(
+            i18n.t_with(
+                "settings_view.discovery.refreshed",
+                &[("time", "{count}"), ("count", "7")],
+            ),
+            "列表已刷新 · {count} · 目标数：7"
+        );
+        assert_eq!(
+            i18n.t_with("sidebar.session_footer_counts", &[("active", "2")]),
+            "活动 2 · 已选 {{selected}}"
+        );
+        assert_eq!(
+            interpolate(
+                "{count}/{{count}} · {name} {{name}} {missing}",
+                Some(3),
+                &[("name", "中")]
+            ),
+            "3/3 · 中 中 {missing}"
+        );
     }
 
     #[test]
@@ -563,8 +617,23 @@ mod tests {
             for &base in &plural_families {
                 for &cat in locale.required_plural_categories() {
                     let suffixed = format!("{base}_{}", cat.suffix());
-                    let satisfied = localized_keys.contains(suffixed.as_str())
-                        || (cat == PluralCategory::Other && localized_keys.contains(base));
+                    // Invariant counted nouns share a base; million forms may
+                    // reuse the ordinary plural, never a Slavic singular.
+                    let shared = match (*locale, cat) {
+                        (_, PluralCategory::Other)
+                        | (Locale::Tr | Locale::Vi, PluralCategory::One) => {
+                            localized_keys.contains(base)
+                        }
+                        (
+                            Locale::EsEs | Locale::It | Locale::FrFr | Locale::PtBr,
+                            PluralCategory::Many,
+                        ) => {
+                            localized_keys.contains(base)
+                                || localized_keys.contains(format!("{base}_other").as_str())
+                        }
+                        _ => false,
+                    };
+                    let satisfied = localized_keys.contains(suffixed.as_str()) || shared;
                     if !satisfied {
                         missing_plural.push(suffixed);
                     }
@@ -581,27 +650,31 @@ mod tests {
     fn cldr_cardinal_rules_cover_west_european_east_asian_polish_and_east_slavic_boundaries() {
         use PluralCategory::*;
 
-        // English: only 1 is One.
-        assert_eq!(Locale::En.plural_category(0), Other);
-        assert_eq!(Locale::En.plural_category(1), One);
-        assert_eq!(Locale::En.plural_category(2), Other);
+        for locale in [Locale::En, Locale::De, Locale::Tr, Locale::It, Locale::EsEs] {
+            assert_eq!(locale.plural_category(0), Other);
+            assert_eq!(locale.plural_category(1), One);
+            assert_eq!(locale.plural_category(2), Other);
+        }
 
-        // French / Brazilian Portuguese: 0 and 1 are One.
-        for locale in [Locale::FrFr, Locale::PtBr] {
+        for locale in [Locale::FrFr, Locale::PtBr, Locale::Vi] {
             assert_eq!(locale.plural_category(0), One);
             assert_eq!(locale.plural_category(1), One);
             assert_eq!(locale.plural_category(2), Other);
         }
 
-        // East Asian / Turkic / Indonesian / Vietnamese: always Other.
+        for locale in [Locale::FrFr, Locale::PtBr, Locale::It, Locale::EsEs] {
+            assert_eq!(locale.plural_category(1_000_000), Many);
+            assert_eq!(locale.plural_category(2_000_000), Many);
+            assert_eq!(locale.plural_category(2_000_001), Other);
+        }
+        assert_eq!(Locale::Vi.plural_category(1_000_000), Other);
+
         for locale in [
             Locale::ZhCn,
             Locale::ZhTw,
             Locale::Ja,
             Locale::Ko,
-            Locale::Vi,
             Locale::Id,
-            Locale::Tr,
         ] {
             assert_eq!(locale.plural_category(0), Other);
             assert_eq!(locale.plural_category(1), Other);
@@ -673,6 +746,8 @@ mod tests {
         );
         assert_eq!(en.t_plural("sidebar.multiplexer.tabs_suffix", 1), "tab");
         assert_eq!(en.t_plural("sidebar.multiplexer.tabs_suffix", 3), "tabs");
+        assert_eq!(en.t_plural_ref("sidebar.multiplexer.tabs_suffix", 1), "tab");
+        assert_eq!(en.t_plural_ref("missing.key", 1), "missing.key");
 
         // French treats 0 as One per CLDR cardinal rules.
         let fr = I18n::new(Locale::FrFr);
@@ -687,6 +762,10 @@ mod tests {
         assert_eq!(
             fr.t_count("settings_view.sftp.transfer_count", 2),
             "2 transferts"
+        );
+        assert_eq!(
+            fr.t_count("settings_view.sftp.transfer_count", 1_000_000),
+            "1000000 transferts"
         );
 
         // Polish resolves three cardinal forms (One / Few / Many) directly from catalog.
@@ -845,7 +924,7 @@ mod tests {
         }
         raw.extend_from_slice(&payload);
 
-        let table = StringTable::decode_raw(raw);
+        let table = StringTable::decode_raw(raw.as_slice());
         assert_eq!(table.len(), count);
         assert_eq!(table.get(0), Some(""));
         assert_eq!(table.get(1), None);

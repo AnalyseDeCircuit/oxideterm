@@ -16,19 +16,20 @@ from typing import Any
 DEFAULT_LOCALE_ROOT = Path("crates/foundation/oxideterm-i18n/locales")
 DEFAULT_SOURCE_ROOTS = (Path("crates"),)
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+SINGLE_PLACEHOLDER_RE = re.compile(r"(?<!\{)\{([A-Za-z0-9_.-]+)\}(?!\})")
 PLURAL_SUFFIXES = ("zero", "one", "two", "few", "many", "other")
 REQUIRED_PLURAL_CATEGORIES: dict[str, tuple[str, ...]] = {
     "de": ("one", "other"),
     "en": ("one", "other"),
-    "es-ES": ("one", "other"),
-    "fr-FR": ("one", "other"),
-    "it": ("one", "other"),
-    "pt-BR": ("one", "other"),
+    "es-ES": ("one", "many", "other"),
+    "fr-FR": ("one", "many", "other"),
+    "it": ("one", "many", "other"),
+    "pt-BR": ("one", "many", "other"),
     "id": ("other",),
     "ja": ("other",),
     "ko": ("other",),
-    "tr": ("other",),
-    "vi": ("other",),
+    "tr": ("one", "other"),
+    "vi": ("one", "other"),
     "zh-CN": ("other",),
     "zh-TW": ("other",),
     # Slavic & future CLDR cardinal families ready out of the box.
@@ -38,13 +39,8 @@ REQUIRED_PLURAL_CATEGORIES: dict[str, tuple[str, ...]] = {
     "cs": ("one", "few", "other"),
     "sk": ("one", "few", "other"),
 }
-RUST_KEY_PATTERNS = (
-    # Native Rust code generally calls I18n::t or the WorkspaceApp helper.
-    re.compile(r"(?:^|[^\w])(?:i18n_with|t)\(\s*\"([A-Za-z0-9_.:-]+)\""),
-    re.compile(r"\.t\(\s*\"([A-Za-z0-9_.:-]+)\""),
-)
-RUST_PLURAL_KEY_PATTERNS = (
-    re.compile(r"\.(?:t_plural|t_count|t_count_with)\(\s*\"([A-Za-z0-9_.:-]+)\""),
+RUST_KEY_RE = re.compile(
+    r'\b(i18n_with|t|t_ref|t_with|t_plural|t_plural_ref|t_count|t_count_with)\(\s*"([A-Za-z0-9_.:-]+)"'
 )
 DEFAULT_IGNORED_SOURCE_KEYS = frozenset(
     {
@@ -182,11 +178,18 @@ def locale_satisfies_plural_category(
 ) -> bool:
     if f"{base_key}_{category}" in catalog.values:
         return True
+    # Counted nouns can share a base in TR/VI. A million may use the
+    # ordinary plural in Romance languages, but never in PL/RU/UK.
+    if category == "one" and catalog.locale in ("tr", "vi"):
+        return base_key in catalog.values
+    if category == "many" and catalog.locale in ("es-ES", "fr-FR", "it", "pt-BR"):
+        return base_key in catalog.values or f"{base_key}_other" in catalog.values
     return category == "other" and base_key in catalog.values
 
 
 def scan_source_keys(
-    source_roots: tuple[Path, ...], ignored_source_keys: set[str]
+    source_roots: tuple[Path, ...], ignored_source_keys: set[str],
+    *, interpolated: set[str] | None = None,
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     found: dict[str, set[str]] = defaultdict(set)
     found_plural: dict[str, set[str]] = defaultdict(set)
@@ -200,18 +203,14 @@ def scan_source_keys(
                 text = source_file.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
-            for pattern in RUST_KEY_PATTERNS:
-                for match in pattern.finditer(text):
-                    key = match.group(1)
-                    if "." not in key or key in ignored_source_keys:
-                        continue
-                    found[key].add(str(source_file))
-            for pattern in RUST_PLURAL_KEY_PATTERNS:
-                for match in pattern.finditer(text):
-                    key = match.group(1)
-                    if "." not in key or key in ignored_source_keys:
-                        continue
-                    found_plural[key].add(str(source_file))
+            for match in RUST_KEY_RE.finditer(text):
+                method, key = match.groups()
+                if "." not in key or key in ignored_source_keys:
+                    continue
+                destination = found_plural if method.startswith(("t_plural", "t_count")) else found
+                destination[key].add(str(source_file))
+                if interpolated is not None and method in ("t_with", "t_count", "t_count_with", "i18n_with"):
+                    interpolated.add(key)
     return (
         {key: sorted(paths) for key, paths in sorted(found.items())},
         {key: sorted(paths) for key, paths in sorted(found_plural.items())},
@@ -222,7 +221,10 @@ def audit(
     locale_root: Path, source_roots: tuple[Path, ...], ignored_source_keys: set[str]
 ) -> AuditResult:
     catalogs, parse_errors = load_catalogs(locale_root)
-    source_keys, plural_source_keys = scan_source_keys(source_roots, ignored_source_keys)
+    interpolated: set[str] = set()
+    source_keys, plural_source_keys = scan_source_keys(
+        source_roots, ignored_source_keys, interpolated=interpolated
+    )
 
     file_union = sorted({file_name for catalog in catalogs.values() for file_name in catalog.files})
     missing_files = {
@@ -250,6 +252,14 @@ def audit(
     }
     plural_member_keys = {key for members in plural_families.values() for key in members}
     plain_keys = [key for key in key_union if key not in plural_member_keys]
+
+    # Plain text can contain localized examples in braces. Only treat single
+    # braces as parameters for templates passed to interpolation APIs.
+    for base in interpolated:
+        for key in plural_families.get(base, [base]):
+            for catalog in catalogs.values():
+                if key in catalog.values:
+                    catalog.placeholders[key].update(SINGLE_PLACEHOLDER_RE.findall(catalog.values[key]))
 
     missing_by_locale: dict[str, list[str]] = {}
     for locale, catalog in catalogs.items():

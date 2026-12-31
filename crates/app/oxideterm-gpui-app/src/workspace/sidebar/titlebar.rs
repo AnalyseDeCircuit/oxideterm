@@ -460,7 +460,7 @@ impl WorkspaceApp {
         locked: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let label = self.i18n.t(button.label_key);
+        let label = self.i18n.t_ref(button.label_key);
         let tooltip = button
             .shortcut
             .and_then(|key| {
@@ -469,7 +469,10 @@ impl WorkspaceApp {
                     &self.settings_store.settings().keybindings.overrides,
                 )
             })
-            .map_or_else(|| label.clone(), |shortcut| format!("{label} ({shortcut})"));
+            .map_or_else(
+                || label.to_owned(),
+                |shortcut| format!("{label} ({shortcut})"),
+            );
         let action = button.action;
         let disabled =
             locked || (matches!(action, TitlebarAction::Theme) && self.theme_transition.is_some());
@@ -526,8 +529,8 @@ impl WorkspaceApp {
         } else {
             (LucideIcon::Shield, "privacy.badge.capture_protected")
         };
-        let label = self.i18n.t(label_key);
-        let tooltip = self.i18n.t("privacy.badge.tooltip");
+        let label = self.i18n.t_ref(label_key);
+        let tooltip = self.i18n.t_ref("privacy.badge.tooltip");
         let tone_color = if self.privacy_curtain || capture_protected {
             theme.warning
         } else {
@@ -538,8 +541,6 @@ impl WorkspaceApp {
         let pill_border = rgba((tone_color << 8) | if theme.is_light() { 0x48 } else { 0x5c });
         let estimated_width = (label.chars().count() as f32 * 6.8 + 34.0).clamp(64.0, 150.0);
         let workspace = cx.entity();
-        let hover_tooltip = tooltip.clone();
-        let click_tooltip = tooltip.clone();
         let element = div()
             .id("titlebar-privacy-indicator")
             .flex_none()
@@ -570,15 +571,14 @@ impl WorkspaceApp {
                     })
                     .when(disclaimer_locked, |pill| pill.opacity(0.42))
                     .role(gpui::Role::Button)
-                    .aria_label(label.clone())
+                    .aria_label(label)
                     .on_hover(move |hovered, window, cx| {
-                        let text = hover_tooltip.clone();
                         let pos = window.mouse_position();
                         workspace.update(cx, |this, cx| {
                             if *hovered {
                                 this.queue_workspace_tooltip(
                                     "titlebar-privacy-indicator",
-                                    text,
+                                    tooltip,
                                     f32::from(pos.x),
                                     f32::from(pos.y),
                                     cx,
@@ -592,7 +592,6 @@ impl WorkspaceApp {
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
                             this.clear_workspace_tooltip("titlebar-privacy-indicator", cx);
-                            let _ = &click_tooltip;
                             if this.privacy_mode {
                                 this.toggle_privacy_mode(cx);
                             } else if this.privacy_curtain {
@@ -624,17 +623,17 @@ impl WorkspaceApp {
         disclaimer_locked: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let background_count_label = background_count.to_string();
-        let background_label = self
-            .i18n
-            .t("sidebar.background_tasks.summary")
-            .replace("{{count}}", &background_count_label);
-        let background_workspace = cx.entity().downgrade();
         oxideterm_gpui_ui::motion::inline_presence(
             &self.tokens,
             "titlebar-background-tasks-presence",
             background_count > 0,
             (background_count > 0).then(|| {
+                let background_count_label = background_count.to_string();
+                let background_label = self.i18n.t_with(
+                    "sidebar.background_tasks.summary",
+                    &[("count", &background_count_label)],
+                );
+                let background_workspace = cx.entity().downgrade();
                 div()
                     .id("titlebar-background-tasks-button")
                     .flex_none()
@@ -678,7 +677,7 @@ impl WorkspaceApp {
                     .child(oxideterm_gpui_ui::motion::status_crossfade(
                         &self.tokens,
                         "titlebar-background-tasks-count",
-                        background_count_label.clone(),
+                        background_count_label,
                         |label| div().child(label.clone()).into_any_element(),
                     ))
                     .into_any_element()
@@ -743,7 +742,7 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let use_native_caption_hit_test = cfg!(target_os = "windows");
         let (button_id, icon_id, group_id) = icon.ids();
-        let accessibility_label = self.i18n.t(icon.accessibility_key());
+        let accessibility_label = self.i18n.t_ref(icon.accessibility_key());
         let pressed_bg = mix_rgb(hover_bg, 0x000000, 0.18);
 
         div()

@@ -506,7 +506,7 @@ pub fn empty_body(tokens: &ThemeTokens, i18n: &I18n, empty: Option<AnyElement>) 
             .p_4()
             .text_size(px(tokens.metrics.sidebar_title_font_size))
             .text_color(rgb(tokens.ui.text_muted))
-            .child(i18n.t("sidebar.search.empty")),
+            .child(i18n.t_ref("sidebar.search.empty")),
     }
 }
 
@@ -536,16 +536,24 @@ pub fn footer(
     // selection action resets it; otherwise both live counts are shown.
     let label = if let Some((removed, skipped)) = summary {
         if skipped > 0 {
-            i18n.t("sidebar.session_removed_count_skipped")
-                .replace("{{removed}}", &removed.to_string())
-                .replace("{{skipped}}", &skipped.to_string())
+            i18n.t_with(
+                "sidebar.session_removed_count_skipped",
+                &[
+                    ("removed", &removed.to_string()),
+                    ("skipped", &skipped.to_string()),
+                ],
+            )
         } else {
             i18n.t_count("sidebar.session_removed_count", removed as u64)
         }
     } else {
-        i18n.t("sidebar.session_footer_counts")
-            .replace("{{active}}", &count.to_string())
-            .replace("{{selected}}", &selected.to_string())
+        i18n.t_with(
+            "sidebar.session_footer_counts",
+            &[
+                ("active", &count.to_string()),
+                ("selected", &selected.to_string()),
+            ],
+        )
     };
     div()
         .w_full()
