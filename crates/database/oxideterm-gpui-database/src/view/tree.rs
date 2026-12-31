@@ -34,6 +34,7 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 enum TreeSlice {
+    BackendObject(usize),
     Header(usize),
     Entries(usize, usize, usize),
 }
@@ -86,10 +87,22 @@ impl SqliteWorkbenchView {
             session.expanded_groups,
             self.disclosure_motions.signature("sqlite:"),
         );
-        let large = groups(session).iter().map(|g| g.len()).sum::<usize>() > 96;
+        let large = groups(session).iter().map(|g| g.len()).sum::<usize>()
+            + session.backend().map_or(0, |b| b.folders.len())
+            > 96;
         if cache.key.as_ref() != Some(&key) {
             let mut rows = TreeRows::default();
             let query = &key.0;
+            if let Some(b) = session.backend() {
+                for (index, object) in b.folders.iter().enumerate() {
+                    if query.is_empty()
+                        || object.has_children
+                        || oxideterm_sqlite::identifier_contains(&object.path.name, query)
+                    {
+                        rows.slices.push(TreeSlice::BackendObject(index));
+                    }
+                }
+            }
             for (group, entries) in groups(session).into_iter().enumerate() {
                 let indices = &mut rows.visible[group];
                 indices.extend(entries.iter().enumerate().filter_map(|(i, entry)| {
@@ -262,12 +275,61 @@ impl SqliteWorkbenchView {
         let active_row_bg = rgba((theme.accent << 8) | 0x1a);
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
-        let is_rw = session.mode() == oxideterm_sqlite::SqliteOpenMode::ReadWrite;
+        let is_rw =
+            session.is_sqlite() && session.mode() == oxideterm_sqlite::SqliteOpenMode::ReadWrite;
         let active_table_name = session.active_tab().and_then(|t| match &t.kind {
             InnerTabKind::Table(t) => Some(t.table_name.as_str()),
             _ => None,
         });
         let (group, start, end) = match slice {
+            TreeSlice::BackendObject(index) => {
+                let Some(b) = session.backend() else {
+                    return div().into_any_element();
+                };
+                let Some(entry) = b.folders.get(index) else {
+                    return div().into_any_element();
+                };
+                let path = entry.path.clone();
+                let label = crate::backend::qualified(&path);
+                let expand = entry.has_children && !b.expanded.contains(&path);
+                let icon = if expand {
+                    LucideIcon::ChevronRight
+                } else {
+                    LucideIcon::Database
+                };
+                return div()
+                    .id(("db-object", index))
+                    .h(px(26.))
+                    .px(px(6.))
+                    .rounded(px(tokens.radii.sm))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text))
+                    .when(expand, |row| {
+                        row.cursor_pointer()
+                            .hover(move |s| s.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, _, cx| {
+                                    entity.update(cx, |s, cx| {
+                                        s.expand_backend_folder(tab_id, path.clone(), cx)
+                                    });
+                                    cx.stop_propagation();
+                                }),
+                            )
+                    })
+                    .child(
+                        svg()
+                            .path(icon.path())
+                            .size(px(13.))
+                            .flex_none()
+                            .text_color(rgb(theme.text_muted)),
+                    )
+                    .child(div().min_w_0().truncate().child(label))
+                    .into_any_element();
+            }
             TreeSlice::Header(i) => {
                 let label = [
                     "sqlite.tree.tables",

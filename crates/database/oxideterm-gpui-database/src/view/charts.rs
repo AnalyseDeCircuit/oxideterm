@@ -1312,33 +1312,41 @@ impl SqliteWorkbenchView {
                                     ),
                             )
                         })
-                        .when(query.chart_data.is_some(), |row| {
-                            row.child(
-                                toolbar_action(tokens, "SVG".to_owned(), None, true, false)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            svg_entity.update(cx, |s, cx| {
-                                                s.export_query_chart_svg(tab_id, inner_id, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            )
-                            .child(toolbar_sep(tokens))
-                            .child(
-                                toolbar_action(tokens, "PNG".to_owned(), None, true, false)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            png_entity.update(cx, |s, cx| {
-                                                s.export_query_chart_png(tab_id, inner_id, cx);
-                                            });
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            )
-                        }),
+                        .when(
+                            query.chart_data.is_some()
+                                && self
+                                    .entity
+                                    .read(cx)
+                                    .session(tab_id)
+                                    .is_some_and(|s| s.can_transfer()),
+                            |row| {
+                                row.child(
+                                    toolbar_action(tokens, "SVG".to_owned(), None, true, false)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                svg_entity.update(cx, |s, cx| {
+                                                    s.export_query_chart_svg(tab_id, inner_id, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        ),
+                                )
+                                .child(toolbar_sep(tokens))
+                                .child(
+                                    toolbar_action(tokens, "PNG".to_owned(), None, true, false)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |_, _, _, cx| {
+                                                png_entity.update(cx, |s, cx| {
+                                                    s.export_query_chart_png(tab_id, inner_id, cx);
+                                                });
+                                                cx.stop_propagation();
+                                            }),
+                                        ),
+                                )
+                            },
+                        ),
                 ),
         );
 

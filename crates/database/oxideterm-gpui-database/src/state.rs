@@ -1,9 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod backend_jobs;
 mod dba;
 mod grid_copy;
 mod jobs;
+use crate::backend::{self, BackendSession, Connection};
 use crate::convert::{foreign_key_target, result_set_to_snapshot, structure_columns_snapshot};
 use crate::session::*;
 use anyhow::Result;
@@ -153,6 +155,7 @@ impl SqliteWorkbenchEntity {
         let edit_placeholder = i18n.t("sqlite.inspector.edit_placeholder");
 
         for session in self.sessions.values_mut() {
+            let can_edit = session.can_edit();
             let mut sync = |field: &Entity<LineField>, key: &str| {
                 field.update(cx, |f, cx| f.environment(tokens, i18n.t(key), cx));
             };
@@ -235,10 +238,10 @@ impl SqliteWorkbenchEntity {
                                     .sort_column
                                     .as_deref()
                                     .map(|c| (c, table.sort_direction)),
-                                Some(&table.pending_edits),
+                                Some(table),
                                 true,
                                 table.structure.as_deref(),
-                                session.mode == SqliteOpenMode::ReadWrite && !table.is_view,
+                                can_edit && !table.is_view,
                                 i18n.t("sqlite.table.empty").into(),
                             );
                             table.data_grid.update(cx, |grid, cx| {
@@ -404,6 +407,67 @@ impl SqliteWorkbenchEntity {
                 .to_string()
         });
 
+        self.init_session(
+            tab_id,
+            path,
+            display_name,
+            mode,
+            remote_source_label,
+            Connection::Sqlite(worker),
+            schema,
+            Some(pragma),
+            cx,
+        );
+    }
+
+    /// Transfers ownership of one connected driver to the tab.
+    pub fn open_backend_session(
+        &mut self,
+        tab_id: TabId,
+        title: String,
+        source_badge: Option<String>,
+        backend: Arc<dyn oxideterm_db_core::DatabaseBackend>,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if backend.capabilities().read_only {
+            SqliteOpenMode::ReadOnly
+        } else {
+            SqliteOpenMode::ReadWrite
+        };
+        let connection = Connection::Backend(Box::new(BackendSession {
+            driver: backend,
+            executor: cx.background_executor().clone(),
+            paths: Default::default(),
+            metrics: Vec::new(),
+            folders: Vec::new(),
+            expanded: Default::default(),
+        }));
+        self.init_session(
+            tab_id,
+            PathBuf::new(),
+            title,
+            mode,
+            source_badge,
+            connection,
+            Default::default(),
+            None,
+            cx,
+        );
+        self.refresh_backend(tab_id, cx);
+    }
+
+    fn init_session(
+        &mut self,
+        tab_id: TabId,
+        path: PathBuf,
+        display_name: String,
+        mode: SqliteOpenMode,
+        remote_source_label: Option<String>,
+        connection: Connection,
+        schema: oxideterm_sqlite::SqliteSchemaOverview,
+        pragma: Option<oxideterm_sqlite::SqlitePragmaInfo>,
+        cx: &mut Context<Self>,
+    ) {
         let tokens = self.env.tokens;
         let filter_placeholder = self.env.i18n.t("sqlite.tree.filter_placeholder");
         let tree_filter_field = cx.new(|cx| LineField::new(tokens, filter_placeholder, true, cx));
@@ -441,7 +505,7 @@ impl SqliteWorkbenchEntity {
             path,
             display_name,
             remote_source_label,
-            worker,
+            connection,
             mode,
             transaction: false,
             busy: None,
@@ -450,7 +514,7 @@ impl SqliteWorkbenchEntity {
             columns_loaded: false,
             schema_epoch: 0,
             pending_expansions: Default::default(),
-            pragma: Some(pragma),
+            pragma,
             tree_visible: true,
             tree_filter_field,
             _tree_filter_sub: tree_filter_sub,
@@ -490,7 +554,7 @@ impl SqliteWorkbenchEntity {
 
         if let Some((name, is_view)) = first_table {
             self.open_table_tab(tab_id, name, is_view, cx);
-        } else {
+        } else if self.sessions[&tab_id].is_sqlite() {
             self.open_query_tab(tab_id, None, cx);
         }
         cx.notify();
@@ -580,7 +644,7 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn toggle_pragma_popover(&mut self, tab_id: TabId, cx: &mut Context<Self>) {
-        if let Some(session) = self.sessions.get_mut(&tab_id) {
+        if let Some(session) = self.sessions.get_mut(&tab_id).filter(|s| s.is_sqlite()) {
             let open = !session.pragma_popover_open;
             session.close_popovers();
             session.pragma_popover_open = open;
@@ -749,6 +813,8 @@ impl SqliteWorkbenchEntity {
                 _structure_grid_sub: structure_grid_sub,
                 ddl_editor,
                 pending_edits: PendingEditBatch::default(),
+                backend_page: None,
+                backend_edits: self.sessions[&tab_id].backend().map(|_| Default::default()),
                 insert_draft: None,
                 show_sql_preview: false,
                 last_error: None,
@@ -770,6 +836,22 @@ impl SqliteWorkbenchEntity {
         initial_sql: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .sessions
+            .get(&tab_id)
+            .is_some_and(SqliteTabSession::can_query)
+        {
+            return;
+        }
+        self.create_query_tab(tab_id, initial_sql, cx);
+    }
+
+    fn create_query_tab(
+        &mut self,
+        tab_id: TabId,
+        initial_sql: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.sessions.get(&tab_id).is_some_and(|s| s.busy.is_some()) {
             return;
         }
@@ -779,6 +861,9 @@ impl SqliteWorkbenchEntity {
             session.query_counter += 1;
             let title = format!("Query {}", session.query_counter);
             let default_sql = initial_sql.unwrap_or_else(|| {
+                if !session.is_sqlite() {
+                    return String::new();
+                }
                 if let Some(first) = session.schema.tables.first() {
                     format!(
                         "SELECT * FROM {} LIMIT 100;",
@@ -845,6 +930,8 @@ impl SqliteWorkbenchEntity {
             id: inner_id,
             title,
             kind: InnerTabKind::Query(QueryTabState {
+                backend_pages: Vec::new(),
+                filtered_rows: None,
                 original,
                 saved_path: None,
                 dirty: false,
@@ -1124,12 +1211,7 @@ impl SqliteWorkbenchEntity {
                 ..
             }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
-            let total = table
-                .result
-                .as_ref()
-                .and_then(|r| r.total_rows)
-                .unwrap_or(0) as usize;
-            let total_pages = total.div_ceil(table.page_size.max(1)).max(1);
+            let total_pages = table.page_bound();
             let target = page_1_based.clamp(1, total_pages).saturating_sub(1);
             if target == table.page_index {
                 return;
@@ -1246,12 +1328,7 @@ impl SqliteWorkbenchEntity {
                 ..
             }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
-            let total = table
-                .result
-                .as_ref()
-                .and_then(|r| r.total_rows)
-                .unwrap_or(0) as usize;
-            let max_page = total.saturating_sub(1) / table.page_size.max(1);
+            let max_page = table.page_bound() - 1;
             let next = (table.page_index as isize + delta).clamp(0, max_page as isize) as usize;
             if next == table.page_index {
                 return;
@@ -1269,6 +1346,7 @@ impl SqliteWorkbenchEntity {
         cx: &mut Context<Self>,
     ) {
         if let Some(session) = self.sessions.get_mut(&tab_id)
+            && (mode != QueryResultViewMode::Explain || session.can_explain())
             && let Some(InnerTab {
                 kind: InnerTabKind::Query(query),
                 ..
@@ -1541,7 +1619,7 @@ impl SqliteWorkbenchEntity {
         let columns = self
             .sessions
             .get(&tab_id)
-            .filter(|s| s.mode() == SqliteOpenMode::ReadWrite)
+            .filter(|s| s.can_insert())
             .and_then(|s| s.tabs.iter().find(|t| t.id == inner_id))
             .and_then(|t| match &t.kind {
                 InnerTabKind::Table(table) if !table.is_view => {
@@ -1615,7 +1693,7 @@ impl SqliteWorkbenchEntity {
         let collected = self
             .sessions
             .get(&tab_id)
-            .filter(|s| s.mode() == SqliteOpenMode::ReadWrite)
+            .filter(|s| s.can_insert())
             .and_then(|s| s.tabs.iter().find(|t| t.id == inner_id))
             .and_then(|t| match &t.kind {
                 InnerTabKind::Table(table) => table.insert_draft.as_ref().map(|draft| {
@@ -1666,9 +1744,24 @@ impl SqliteWorkbenchEntity {
             }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
             && let Some(structure) = &table.structure
         {
-            table
-                .pending_edits
-                .stage_insert(cols, vals, structure.schema_version);
+            if let Some(edits) = &mut table.backend_edits {
+                let Connection::Backend(b) = &session.connection else {
+                    return;
+                };
+                let Some(path) = b.paths.get(&table.table_name) else {
+                    return;
+                };
+                if let Err(err) = edits.insert(path.clone(), structure, cols, vals) {
+                    session.status_notice = Some((jobs::failure(err, &self.env.i18n), true));
+                    cx.notify();
+                    return;
+                }
+                table.show_sql_preview = false;
+            } else {
+                table
+                    .pending_edits
+                    .stage_insert(cols, vals, structure.schema_version);
+            }
             table.insert_draft = None;
             table.last_error = None;
             cx.notify();
@@ -1680,10 +1773,17 @@ impl SqliteWorkbenchEntity {
             session.inspector_open = !session.inspector_open;
             if session.inspector_open
                 && let Some(sel) = &session.selected_cell
-                && sel.identity.is_some()
+                && (sel.identity.is_some() || !session.is_sqlite())
             {
                 let (inner, row, col) = (sel.inner_tab_id, sel.row_index, sel.col_index);
-                self.select_cell_from_table(tab_id, inner, row, col, true, cx);
+                if matches!(
+                    session.active_tab().map(|t| &t.kind),
+                    Some(InnerTabKind::Query(_))
+                ) {
+                    self.select_cell_from_query(tab_id, inner, row, col, true, cx);
+                } else {
+                    self.select_cell_from_table(tab_id, inner, row, col, true, cx);
+                }
             }
             cx.notify();
         }
@@ -1770,7 +1870,7 @@ impl SqliteWorkbenchEntity {
         let Some(session) = self.sessions.get_mut(&tab_id) else {
             return false;
         };
-        if session.mode() != SqliteOpenMode::ReadWrite {
+        if !session.can_edit() || session.busy.is_some() {
             return false;
         }
         let Some(sel) = session.selected_cell.as_ref() else {
@@ -1779,9 +1879,7 @@ impl SqliteWorkbenchEntity {
         if !sel.editable || session.active_inner_tab != Some(sel.inner_tab_id) {
             return false;
         }
-        let Some(identity) = sel.identity.clone() else {
-            return false;
-        };
+        let identity = sel.identity.clone();
         let new_value = if set_null {
             SqliteValue::Null
         } else {
@@ -1824,7 +1922,7 @@ impl SqliteWorkbenchEntity {
             ..
         }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
-            if table.pending_edits.deleted(&identity)
+            if table.delete_target(row_index) != Some(false)
                 || (set_null
                     && table.structure.as_deref().is_some_and(|info| {
                         crate::convert::column_requires_value(info, &sel.column_name)
@@ -1833,11 +1931,30 @@ impl SqliteWorkbenchEntity {
                 return false;
             }
             let new_value = Arc::new(new_value);
-            table.pending_edits.stage_cell_update(
-                identity.clone(),
-                sel.column_name.clone(),
-                new_value.clone(),
-            );
+            if let Some(identity) = &identity {
+                table.pending_edits.stage_cell_update(
+                    identity.clone(),
+                    sel.column_name.clone(),
+                    new_value.clone(),
+                );
+            } else if let (Some(page), Some(edits)) =
+                (&table.backend_page, &mut table.backend_edits)
+            {
+                let update = (
+                    sel.col_index,
+                    sel.column_name.clone(),
+                    new_value.clone(),
+                    sel.column_type.as_deref().unwrap_or_default(),
+                );
+                if let Err(err) = edits.change(page, row_index, Some(update)) {
+                    session.status_notice = Some((jobs::failure(err, &self.env.i18n), true));
+                    cx.notify();
+                    return false;
+                }
+                table.show_sql_preview = false;
+            } else {
+                return false;
+            }
             if let Some(sel_mut) = session.selected_cell.as_mut() {
                 sel_mut.formatted.get_mut().take();
                 sel_mut.read_request = None;
@@ -1849,7 +1966,11 @@ impl SqliteWorkbenchEntity {
                         .update(cx, |field, cx| field.sync_value(&raw, cx));
                 }
             }
-            self.refresh_edited_row(tab_id, inner_id, row_index, &identity, cx);
+            if let Some(identity) = identity {
+                self.refresh_edited_row(tab_id, inner_id, row_index, &identity, cx);
+            } else {
+                self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
+            }
             return true;
         }
         false
@@ -1868,7 +1989,7 @@ impl SqliteWorkbenchEntity {
         let Some(session) = self.sessions.get_mut(&tab_id) else {
             return;
         };
-        if session.mode() != SqliteOpenMode::ReadWrite {
+        if !session.can_delete() {
             return;
         }
         if session.active_inner_tab != Some(inner_id) {
@@ -1879,6 +2000,27 @@ impl SqliteWorkbenchEntity {
             ..
         }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
+            if let (Some(page), Some(edits)) = (&table.backend_page, &mut table.backend_edits) {
+                if table.is_view || !page.identified(row_index) {
+                    return;
+                }
+                if let Err(err) = edits.change(page, row_index, None) {
+                    session.status_notice = Some((jobs::failure(err, &self.env.i18n), true));
+                    cx.notify();
+                    return;
+                }
+                table.show_sql_preview = false;
+                let selected = session
+                    .selected_cell
+                    .as_ref()
+                    .filter(|s| s.row_index == row_index && s.inner_tab_id == inner_id)
+                    .map(|s| s.col_index);
+                self.refresh_table_grid_snapshot(tab_id, inner_id, cx);
+                if let Some(col) = selected {
+                    self.select_cell_from_table(tab_id, inner_id, row_index, col, false, cx);
+                }
+                return;
+            }
             let Some(rowid) = table
                 .result
                 .as_ref()
@@ -1918,6 +2060,7 @@ impl SqliteWorkbenchEntity {
             let source = Arc::new(crate::convert::SqliteCells {
                 page: result.clone(),
                 edits: table.pending_edits.grid_lookup(),
+                backend: None,
             });
             if table
                 .data_grid
@@ -1937,6 +2080,10 @@ impl SqliteWorkbenchEntity {
                 ..
             }) = session.tabs.iter_mut().find(|t| t.id == inner_id)
         {
+            if table.backend_edits.is_some() && !table.show_sql_preview {
+                self.apply_backend_edits(tab_id, inner_id, true, cx);
+                return;
+            }
             table.show_sql_preview = !table.show_sql_preview;
             cx.notify();
         }
@@ -1956,7 +2103,7 @@ impl SqliteWorkbenchEntity {
         }
         let Some(count) = self
             .table_mut(id, inner)
-            .map(|table| table.pending_edits.change_count())
+            .map(|table| table.change_count())
             .filter(|&n| n > 0)
         else {
             return;
@@ -1993,6 +2140,9 @@ impl SqliteWorkbenchEntity {
         {
             session.selected_cell = None;
             table.pending_edits.clear();
+            if let Some(edits) = &mut table.backend_edits {
+                **edits = Default::default();
+            }
             table.show_sql_preview = false;
             table
                 .data_grid
@@ -2024,10 +2174,10 @@ impl SqliteWorkbenchEntity {
                     .sort_column
                     .as_deref()
                     .map(|c| (c, table.sort_direction)),
-                Some(&table.pending_edits),
+                Some(table),
                 true,
                 table.structure.as_deref(),
-                session.mode == SqliteOpenMode::ReadWrite && !table.is_view,
+                session.can_edit() && !table.is_view,
                 empty_label,
             );
             table.data_grid.update(cx, |grid, cx| {
@@ -2054,9 +2204,7 @@ impl SqliteWorkbenchEntity {
             return true;
         }
         let session = &self.sessions[&id];
-        if session.busy.is_some()
-            || session.active_inner_tab != Some(inner)
-            || session.mode() != SqliteOpenMode::ReadWrite
+        if session.busy.is_some() || session.active_inner_tab != Some(inner) || !session.can_edit()
         {
             return false;
         }
@@ -2076,11 +2224,11 @@ impl SqliteWorkbenchEntity {
         value: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.sessions.get(&id).is_some_and(|s| {
-            s.busy.is_none()
-                && s.mode == SqliteOpenMode::ReadWrite
-                && s.active_inner_tab == Some(inner)
-        }) {
+        if !self
+            .sessions
+            .get(&id)
+            .is_some_and(|s| s.busy.is_none() && s.can_edit() && s.active_inner_tab == Some(inner))
+        {
             return false;
         }
         self.select_cell_from_table(id, inner, row, col, false, cx);
@@ -2135,6 +2283,7 @@ impl SqliteWorkbenchEntity {
             .get(row)
             .and_then(Option::as_deref)
             .and_then(|key| table.pending_edits.update_for(key, name))
+            .or_else(|| table.backend_value(row, name).map(Arc::as_ref))
             .unwrap_or(raw);
         if matches!(value, SqliteValue::Null | SqliteValue::Deferred { .. }) {
             return;
@@ -2143,7 +2292,10 @@ impl SqliteWorkbenchEntity {
             .schema
             .tables
             .iter()
-            .find(|t| t.name.eq_ignore_ascii_case(&fk.to_table))
+            .find(|t| {
+                t.name == fk.to_table
+                    || (session.is_sqlite() && t.name.eq_ignore_ascii_case(&fk.to_table))
+            })
             .map_or(&fk.to_table, |t| &t.name)
             .clone();
         let literal = value.predicate_literal();
@@ -2157,6 +2309,27 @@ impl SqliteWorkbenchEntity {
             this.open_table_filtered(id, target, false, Some(filter), cx);
         };
         if column.is_empty() {
+            if let Some(b) = session.backend() {
+                let Some(path) = b.paths.get(&parent).cloned() else {
+                    return;
+                };
+                let driver = b.driver.clone();
+                self.submit_backend(
+                    id,
+                    async move {
+                        let info = driver.table_structure(&path).await?;
+                        anyhow::ensure!(info.key_columns.len() == 1, "sqlite.work.conflict");
+                        Ok(info.key_columns[0].clone())
+                    },
+                    move |this, id, result, cx| {
+                        if let Ok(column) = result {
+                            open(this, id, column, cx);
+                        }
+                    },
+                    cx,
+                );
+                return;
+            }
             self.submit(
                 id,
                 move |db| {
@@ -2173,20 +2346,14 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn undo_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
-        self.move_edit_history(id, inner, PendingEditBatch::undo, cx);
+        self.move_edit_history(id, inner, false, cx);
     }
 
     pub fn redo_pending_edits(&mut self, id: TabId, inner: u64, cx: &mut Context<Self>) {
-        self.move_edit_history(id, inner, PendingEditBatch::redo, cx);
+        self.move_edit_history(id, inner, true, cx);
     }
 
-    fn move_edit_history(
-        &mut self,
-        id: TabId,
-        inner: u64,
-        step: fn(&mut PendingEditBatch) -> bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn move_edit_history(&mut self, id: TabId, inner: u64, redo: bool, cx: &mut Context<Self>) {
         let Some(session) = self
             .sessions
             .get(&id)
@@ -2200,6 +2367,21 @@ impl SqliteWorkbenchEntity {
             .filter(|c| c.inner_tab_id == inner)
             .map(|c| (c.row_index, c.col_index));
         if let Some(table) = self.table_mut(id, inner) {
+            if let Some(edits) = &mut table.backend_edits {
+                edits.step(redo);
+                table.show_sql_preview = false;
+                self.sessions.get_mut(&id).unwrap().selected_cell = None;
+                self.refresh_table_grid_snapshot(id, inner, cx);
+                if let Some((row, col)) = selected {
+                    self.select_cell_from_table(id, inner, row, col, false, cx);
+                }
+                return;
+            }
+            let step = if redo {
+                PendingEditBatch::redo
+            } else {
+                PendingEditBatch::undo
+            };
             let before = table.pending_edits.grid_lookup();
             if !step(&mut table.pending_edits) {
                 return;
@@ -2208,6 +2390,7 @@ impl SqliteWorkbenchEntity {
                 let source = Arc::new(crate::convert::SqliteCells {
                     page: page.clone(),
                     edits: table.pending_edits.grid_lookup(),
+                    backend: None,
                 });
                 table.data_grid.update(cx, |grid, cx| {
                     grid.refresh_source(
@@ -2571,7 +2754,7 @@ impl SqliteWorkbenchEntity {
         let Some(session) = self.sessions.get_mut(&tab_id) else {
             return;
         };
-        let is_rw = session.mode() == SqliteOpenMode::ReadWrite;
+        let is_rw = session.can_edit();
         let selected = session
             .tabs
             .iter()
@@ -2587,15 +2770,22 @@ impl SqliteWorkbenchEntity {
                     let edit = identity.as_deref().and_then(|key| edits.get(key));
                     let value = edit
                         .and_then(|(_, changes)| changes.get(&column_name))
+                        .or_else(|| table.backend_value(row, &column_name))
                         .cloned()
                         .map(SelectedValue::shared)
                         .unwrap_or(raw_value);
                     let editable = is_rw
                         && !table.is_view
-                        && !edit.is_some_and(|(deleted, _)| deleted)
-                        && identity
-                            .as_ref()
-                            .is_some_and(|key| key.editable(&column_name));
+                        && if let Some(key) = &identity {
+                            !edit.is_some_and(|(deleted, _)| deleted) && key.editable(&column_name)
+                        } else {
+                            table.delete_target(row) == Some(false)
+                                && table.structure.as_ref().is_some_and(|st| {
+                                    st.columns
+                                        .iter()
+                                        .any(|c| c.name == column_name && !c.generated)
+                                })
+                        };
                     let info = SelectedCellInfo {
                         read_request: None,
                         formatted: Default::default(),
@@ -2638,55 +2828,17 @@ impl SqliteWorkbenchEntity {
                     cx.notify();
                     return;
                 }
-                let mut info = info;
-                let request = Arc::new(());
-                info.read_request = Some(request.clone());
-                session.selected_cell = Some(info);
-                session.inspector_open = true;
-                session
-                    .inspector_edit_field
-                    .update(cx, |field, cx| field.sync_value("", cx));
-                let task = session
-                    .worker
-                    .grid_read(oxideterm_sqlite::GridRead::Inspector, move |db| {
-                        db.read_cell(&identity, col)
-                    });
-                cx.notify();
-                cx.spawn(async move |owner, cx| {
-                    let result = task.await;
-                    let _ = owner.update(cx, |this, cx| {
-                        let Some(s) = this
-                            .sessions
-                            .get_mut(&tab_id)
-                            .filter(|s| s.active_inner_tab == Some(inner_id))
-                        else {
-                            return;
-                        };
-                        let Some(sel) = s.selected_cell.as_mut().filter(|sel| {
-                            sel.read_request
-                                .as_ref()
-                                .is_some_and(|active| Arc::ptr_eq(active, &request))
-                                && matches!(sel.value.as_ref(), SqliteValue::Deferred { .. })
-                        }) else {
-                            return;
-                        };
-                        sel.read_request = None;
-                        match result {
-                            Ok(value) => {
-                                sel.formatted.get_mut().take();
-                                sel.value = SelectedValue::shared(Arc::new(value));
-                                let text = inspector_edit_text(&sel.value);
-                                s.inspector_edit_field
-                                    .update(cx, |field, cx| field.sync_value(&text, cx));
-                            }
-                            Err(err) => {
-                                s.status_notice = Some((jobs::failure(err, &this.env.i18n), true))
-                            }
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                let Some(worker) = session.worker() else {
+                    return;
+                };
+                let task = worker.grid_read(oxideterm_sqlite::GridRead::Inspector, move |db| {
+                    db.read_cell(&identity, col)
+                });
+                self.read_inspector(tab_id, info, task, cx);
+                return;
+            }
+            if !session.is_sqlite() && matches!(info.value.as_ref(), SqliteValue::Deferred { .. }) {
+                self.inspect_backend_cell(tab_id, info, cx);
                 return;
             }
             let raw_text = inspector_edit_text(&info.value);
@@ -2696,6 +2848,95 @@ impl SqliteWorkbenchEntity {
             session.selected_cell = Some(info);
             cx.notify();
         }
+    }
+
+    fn inspect_backend_cell(
+        &mut self,
+        tab_id: TabId,
+        info: SelectedCellInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let session = &self.sessions[&tab_id];
+        let Some(b) = session.backend() else { return };
+        let (row, col) = (info.row_index, info.col_index);
+        if session.selected_cell.as_ref().is_some_and(|old| {
+            old.inner_tab_id == info.inner_tab_id
+                && (old.row_index, old.col_index) == (row, col)
+                && old.editable == info.editable
+                && (old.read_request.is_some()
+                    || !matches!(old.value.as_ref(), SqliteValue::Deferred { .. }))
+        }) {
+            cx.notify();
+            return;
+        }
+        let page = session.active_tab().and_then(|t| match &t.kind {
+            InnerTabKind::Table(t) => Some((t.backend_page.clone()?, row)),
+            InnerTabKind::Query(q) => Some((
+                q.backend_pages.get(q.result_index)?.clone(),
+                q.filtered_rows.as_ref().map_or(row, |rows| rows[row]),
+            )),
+            _ => None,
+        });
+        let Some((page, row)) = page else { return };
+        let driver = b.driver.clone();
+        let name = info.column_name.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { page.read(&driver, row, col, &name).await });
+        self.read_inspector(tab_id, info, task, cx);
+    }
+
+    fn read_inspector(
+        &mut self,
+        tab_id: TabId,
+        info: SelectedCellInfo,
+        task: impl Future<Output = Result<SqliteValue>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let inner_id = info.inner_tab_id;
+        let session = self.sessions.get_mut(&tab_id).unwrap();
+        let mut info = info;
+        let request = Arc::new(());
+        info.read_request = Some(request.clone());
+        session.selected_cell = Some(info);
+        session.inspector_open = true;
+        session
+            .inspector_edit_field
+            .update(cx, |field, cx| field.sync_value("", cx));
+        cx.notify();
+        cx.spawn(async move |owner, cx| {
+            let result = task.await;
+            let _ = owner.update(cx, |this, cx| {
+                let Some(s) = this
+                    .sessions
+                    .get_mut(&tab_id)
+                    .filter(|s| s.active_inner_tab == Some(inner_id))
+                else {
+                    return;
+                };
+                let Some(sel) = s.selected_cell.as_mut().filter(|sel| {
+                    sel.read_request
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &request))
+                        && matches!(sel.value.as_ref(), SqliteValue::Deferred { .. })
+                }) else {
+                    return;
+                };
+                sel.read_request = None;
+                match result {
+                    Ok(value) => {
+                        sel.formatted.get_mut().take();
+                        sel.value = SelectedValue::shared(Arc::new(value));
+                        let text = inspector_edit_text(&sel.value);
+                        s.inspector_edit_field
+                            .update(cx, |field, cx| field.sync_value(&text, cx));
+                    }
+                    Err(err) => s.status_notice = Some((jobs::failure(err, &this.env.i18n), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn select_cell_from_query(
@@ -2740,6 +2981,13 @@ impl SqliteWorkbenchEntity {
         if let Some(info) = selected {
             if force_open {
                 session.inspector_open = true;
+            }
+            if !session.is_sqlite()
+                && session.inspector_open
+                && matches!(info.value.as_ref(), SqliteValue::Deferred { .. })
+            {
+                self.inspect_backend_cell(tab_id, info, cx);
+                return;
             }
             // Re-selecting the same query cell must not discard an explicit
             // rerun when the display snapshot still holds the placeholder.
@@ -2886,7 +3134,8 @@ impl SqliteWorkbenchEntity {
     }
 
     fn open_ddl(&mut self, id: TabId, kind: DdlDialogKind, cx: &mut Context<Self>) {
-        if !self.write_allowed(id, cx) {
+        if !self.session(id).is_some_and(SqliteTabSession::is_sqlite) || !self.write_allowed(id, cx)
+        {
             return;
         }
         match &kind {

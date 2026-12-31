@@ -51,13 +51,18 @@ impl SqliteWorkbenchView {
         let inspector_entity = entity.clone();
 
         let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
-        let is_remote = session.remote_source_label.is_some();
+        let is_remote = session.is_sqlite() && session.remote_source_label.is_some();
         let db_name_display = if privacy && oxideterm_gpui_ui::privacy_mask_local_files() {
             oxideterm_gpui_ui::mask_filename(&session.display_name)
         } else {
             session.display_name.clone()
         };
-        let path_display = if is_remote {
+        let path_display = if let Some(c) = session.capabilities() {
+            match &c.engine_version {
+                Some(v) => format!("{} {v}", c.engine_name),
+                None => c.engine_name.clone(),
+            }
+        } else if is_remote {
             i18n.t("sqlite.work.snapshot")
         } else {
             let raw = session.path.display().to_string();
@@ -211,25 +216,31 @@ impl SqliteWorkbenchView {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .when(session.busy.is_some(), |row| {
-                                        let stop = entity.clone();
-                                        row.child(
-                                            button(
-                                                tokens,
-                                                i18n.t("sqlite.work.stop"),
-                                                ButtonTone::Secondary,
+                                    .when(
+                                        session.busy.is_some()
+                                            && session
+                                                .capabilities()
+                                                .is_none_or(|c| c.cancel_query),
+                                        |row| {
+                                            let stop = entity.clone();
+                                            row.child(
+                                                button(
+                                                    tokens,
+                                                    i18n.t("sqlite.work.stop"),
+                                                    ButtonTone::Secondary,
+                                                )
+                                                .h(px(24.0))
+                                                .px(px(8.0))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |_, _, _, cx| {
+                                                        stop.update(cx, |s, cx| s.stop(tab_id, cx));
+                                                        cx.stop_propagation();
+                                                    }),
+                                                ),
                                             )
-                                            .h(px(24.0))
-                                            .px(px(8.0))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |_, _, _, cx| {
-                                                    stop.update(cx, |s, cx| s.stop(tab_id, cx));
-                                                    cx.stop_propagation();
-                                                }),
-                                            ),
-                                        )
-                                    })
+                                        },
+                                    )
                                     .when(session.busy.is_none() && session.transaction, |row| {
                                         let commit_entity = entity.clone();
                                         let rollback_entity = entity.clone();
@@ -343,7 +354,7 @@ impl SqliteWorkbenchView {
                                             ),
                                         )
                                     })
-                                    .when(!is_remote, |row| {
+                                    .when(session.is_sqlite() && !is_remote, |row| {
                                         row.child(
                                             div()
                                                 .id(("sqlite-ro-toggle", tab_id.0))
@@ -413,40 +424,42 @@ impl SqliteWorkbenchView {
                                         )
                                     })
                                     .child(divider())
-                                    .child(
-                                        div()
-                                            .id(("sqlite-toolbar-search", tab_id.0))
-                                            .size(px(26.0))
-                                            .rounded(px(tokens.radii.sm))
-                                            .hover(move |s| s.bg(hover_bg))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .tooltip(move |_window, cx| {
-                                                oxideterm_gpui_ui::tooltip::tooltip_view(
-                                                    tokens_copy,
-                                                    search_tip.clone(),
-                                                    None,
-                                                    cx,
+                                    .when(session.is_sqlite(), |row| {
+                                        row.child(
+                                            div()
+                                                .id(("sqlite-toolbar-search", tab_id.0))
+                                                .size(px(26.0))
+                                                .rounded(px(tokens.radii.sm))
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .tooltip(move |_window, cx| {
+                                                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                                                        tokens_copy,
+                                                        search_tip.clone(),
+                                                        None,
+                                                        cx,
+                                                    )
+                                                })
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |_, _, _, cx| {
+                                                        search_entity.update(cx, |s, cx| {
+                                                            s.open_global_search(tab_id, cx)
+                                                        });
+                                                        cx.stop_propagation();
+                                                    }),
                                                 )
-                                            })
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |_, _, _, cx| {
-                                                    search_entity.update(cx, |s, cx| {
-                                                        s.open_global_search(tab_id, cx)
-                                                    });
-                                                    cx.stop_propagation();
-                                                }),
-                                            )
-                                            .child(
-                                                svg()
-                                                    .path(LucideIcon::Search.path())
-                                                    .size(px(13.5))
-                                                    .text_color(rgb(theme.text_muted)),
-                                            ),
-                                    )
+                                                .child(
+                                                    svg()
+                                                        .path(LucideIcon::Search.path())
+                                                        .size(px(13.5))
+                                                        .text_color(rgb(theme.text_muted)),
+                                                ),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .id(("sqlite-toolbar-tools", tab_id.0))
@@ -500,7 +513,7 @@ impl SqliteWorkbenchView {
                                                     .text_color(rgb(theme.text_muted)),
                                             ),
                                     )
-                                    .when(!is_remote && !is_ro, |row| {
+                                    .when(session.is_sqlite() && !is_remote && !is_ro, |row| {
                                         row.child(
                                             div()
                                                 .id(("sqlite-toolbar-import", tab_id.0))
@@ -604,49 +617,53 @@ impl SqliteWorkbenchView {
                                                     .text_color(rgb(theme.text_muted)),
                                             ),
                                     )
-                                    .child(
-                                        div()
-                                            .id(("sqlite-pragma", tab_id.0))
-                                            .size(px(26.0))
-                                            .rounded(px(tokens.radii.sm))
-                                            .bg(if session.pragma_popover_open {
-                                                hover_bg
-                                            } else {
-                                                rgba(0x00000000).into()
-                                            })
-                                            .hover(move |s| s.bg(hover_bg))
-                                            .cursor_pointer()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .tooltip(move |_window, cx| {
-                                                oxideterm_gpui_ui::tooltip::tooltip_view(
-                                                    tokens_copy,
-                                                    pragma_tip.clone(),
-                                                    None,
-                                                    cx,
-                                                )
-                                            })
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |_, _, _, cx| {
-                                                    pragma_entity.update(cx, |s, cx| {
-                                                        s.toggle_pragma_popover(tab_id, cx)
-                                                    });
-                                                    cx.stop_propagation();
-                                                }),
-                                            )
-                                            .child(
-                                                svg()
-                                                    .path(LucideIcon::Info.path())
-                                                    .size(px(13.5))
-                                                    .text_color(if session.pragma_popover_open {
-                                                        rgb(theme.accent)
-                                                    } else {
-                                                        rgb(theme.text_muted)
+                                    .when(session.is_sqlite(), |row| {
+                                        row.child(
+                                            div()
+                                                .id(("sqlite-pragma", tab_id.0))
+                                                .size(px(26.0))
+                                                .rounded(px(tokens.radii.sm))
+                                                .bg(if session.pragma_popover_open {
+                                                    hover_bg
+                                                } else {
+                                                    rgba(0x00000000).into()
+                                                })
+                                                .hover(move |s| s.bg(hover_bg))
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .tooltip(move |_window, cx| {
+                                                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                                                        tokens_copy,
+                                                        pragma_tip.clone(),
+                                                        None,
+                                                        cx,
+                                                    )
+                                                })
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |_, _, _, cx| {
+                                                        pragma_entity.update(cx, |s, cx| {
+                                                            s.toggle_pragma_popover(tab_id, cx)
+                                                        });
+                                                        cx.stop_propagation();
                                                     }),
-                                            ),
-                                    )
+                                                )
+                                                .child(
+                                                    svg()
+                                                        .path(LucideIcon::Info.path())
+                                                        .size(px(13.5))
+                                                        .text_color(
+                                                            if session.pragma_popover_open {
+                                                                rgb(theme.accent)
+                                                            } else {
+                                                                rgb(theme.text_muted)
+                                                            },
+                                                        ),
+                                                ),
+                                        )
+                                    })
                                     .child(divider())
                                     .child(
                                         div()

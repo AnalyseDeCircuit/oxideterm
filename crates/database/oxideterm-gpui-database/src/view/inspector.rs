@@ -997,12 +997,13 @@ impl SqliteWorkbenchView {
         }
 
         let large_blob = binary && sel.value.byte_len() > MAX_INLINE_HEX_EDIT_BYTES;
-        if binary
-            || (sel.editable
-                && sel
-                    .column_type
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("blob")))
+        if session.is_sqlite()
+            && (binary
+                || (sel.editable
+                    && sel
+                        .column_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("blob"))))
         {
             let mut actions = div()
                 .px(px(10.0))

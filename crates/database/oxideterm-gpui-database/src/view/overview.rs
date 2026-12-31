@@ -130,6 +130,48 @@ impl SqliteWorkbenchView {
         let hairline = surface::hairline_divider_color(tokens, false);
         let hover_bg = surface::control_soft_hover_color(tokens);
         let card_bg = self.card_bg(tokens, has_background);
+        if let Some(b) = session.backend() {
+            return div()
+                .id(("db-metrics", inner_id))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_heading))
+                        .child(b.driver.capabilities().engine_name.clone()),
+                )
+                .children(b.metrics.iter().map(|m| {
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap(px(8.))
+                        .bg(card_bg)
+                        .rounded(px(tokens.radii.sm))
+                        .p(px(10.))
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .child(
+                            div()
+                                .text_color(rgb(theme.text_muted))
+                                .child(m.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font.clone())
+                                .text_color(rgb(theme.text))
+                                .child(m.value.clone()),
+                        )
+                }))
+                .into_any_element();
+        }
         let card_radius = if tokens.is_modern_shell() {
             tokens.radii.modern_scaled(10.0, 14.0)
         } else {

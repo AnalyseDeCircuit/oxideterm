@@ -44,7 +44,7 @@ impl SqliteWorkbenchView {
         &self,
         inner_id: u64,
         table: &TableTabState,
-        mode: SqliteOpenMode,
+        session: &crate::session::SqliteTabSession,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font: &SharedString,
@@ -68,27 +68,22 @@ impl SqliteWorkbenchView {
         let insert_entity = entity.clone();
         let del_entity = entity.clone();
         let hover_bg = surface::control_soft_hover_color(tokens);
-        let is_rw = mode == SqliteOpenMode::ReadWrite;
+        let is_rw = session.is_sqlite() && session.mode() == SqliteOpenMode::ReadWrite;
 
-        let can_edit_rows = mode == SqliteOpenMode::ReadWrite
+        let can_edit_rows = session.mode() == SqliteOpenMode::ReadWrite
             && !table.is_view
             && table.structure.as_ref().is_some_and(|s| {
-                !s.is_view && (s.rowid_alias.is_some() || !s.key_columns.is_empty())
+                !s.is_view
+                    && (!session.is_sqlite()
+                        || s.rowid_alias.is_some()
+                        || !s.key_columns.is_empty())
             });
 
         let delete_target = table
             .data_grid
             .read(cx)
             .selection_info()
-            .and_then(|(focus, _, _)| {
-                let key = table
-                    .result
-                    .as_ref()?
-                    .identities
-                    .get(focus.row)?
-                    .as_deref()?;
-                Some((focus.row, table.pending_edits.deleted(key)))
-            });
+            .and_then(|(focus, _, _)| Some((focus.row, table.delete_target(focus.row)?)));
         let active_mode_index = usize::from(table.mode == TableViewMode::Structure);
         let previous_mode_index = self
             .user_motion
@@ -404,50 +399,53 @@ impl SqliteWorkbenchView {
                             )
                         }),
                 )
-                .when(is_rw && !table.is_view, |row| {
-                    row.child(
-                        div()
-                            .id(("sqlite-table-import-btn", inner_id))
-                            .size(px(24.0))
-                            .flex_none()
-                            .rounded(px(tokens.radii.xs))
-                            .border_1()
-                            .border_color(border)
-                            .hover(move |s| s.bg(hover_bg))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .tooltip(move |_, cx| {
-                                oxideterm_gpui_ui::tooltip::tooltip_view(
-                                    tokens_copy,
-                                    import_tip.clone(),
-                                    None,
-                                    cx,
+                .when(
+                    session.can_insert() && session.can_transfer() && !table.is_view,
+                    |row| {
+                        row.child(
+                            div()
+                                .id(("sqlite-table-import-btn", inner_id))
+                                .size(px(24.0))
+                                .flex_none()
+                                .rounded(px(tokens.radii.xs))
+                                .border_1()
+                                .border_color(border)
+                                .hover(move |s| s.bg(hover_bg))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tooltip(move |_, cx| {
+                                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                                        tokens_copy,
+                                        import_tip.clone(),
+                                        None,
+                                        cx,
+                                    )
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        table_import_entity.update(cx, |s, cx| {
+                                            s.request_import_file(
+                                                tab_id,
+                                                Some(table_name_for_import.clone()),
+                                                cx,
+                                            );
+                                        });
+                                        cx.stop_propagation();
+                                    }),
                                 )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    table_import_entity.update(cx, |s, cx| {
-                                        s.request_import_file(
-                                            tab_id,
-                                            Some(table_name_for_import.clone()),
-                                            cx,
-                                        );
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .child(
-                                svg()
-                                    .path(LucideIcon::FileUp.path())
-                                    .size(px(12.0))
-                                    .text_color(rgb(theme.text_muted)),
-                            ),
-                    )
-                })
-                .when(can_edit_rows, |row| {
+                                .child(
+                                    svg()
+                                        .path(LucideIcon::FileUp.path())
+                                        .size(px(12.0))
+                                        .text_color(rgb(theme.text_muted)),
+                                ),
+                        )
+                    },
+                )
+                .when(can_edit_rows && session.can_insert(), |row| {
                     row.child(
                         button(
                             tokens,
@@ -470,7 +468,9 @@ impl SqliteWorkbenchView {
                             }),
                         ),
                     )
-                    .child(
+                })
+                .when(can_edit_rows && session.can_delete(), |row| {
+                    row.child(
                         button(
                             tokens,
                             if delete_target.is_some_and(|(_, deleted)| deleted) {
@@ -1100,15 +1100,17 @@ impl SqliteWorkbenchView {
                 );
             }
 
-            let can_undo = table.pending_edits.can_undo();
-            let can_redo = table.pending_edits.can_redo();
-            if !table.pending_edits.is_empty() || can_undo || can_redo {
+            let can_undo = table.pending_edits.can_undo()
+                || table.backend_edits.as_ref().is_some_and(|e| e.can_undo());
+            let can_redo = table.pending_edits.can_redo()
+                || table.backend_edits.as_ref().is_some_and(|e| e.can_redo());
+            if table.has_changes() || can_undo || can_redo {
                 let undo_entity = entity.clone();
                 let redo_entity = entity.clone();
                 let preview_entity = entity.clone();
                 let commit_entity = entity.clone();
                 let discard_entity = entity.clone();
-                let count = table.pending_edits.change_count();
+                let count = table.change_count();
                 let undo_tip = i18n.t("sqlite.edits.undo");
                 let redo_tip = i18n.t("sqlite.edits.redo");
                 body = body.child(
@@ -1219,7 +1221,7 @@ impl SqliteWorkbenchView {
                                                 .text_color(rgb(theme.text)),
                                         ),
                                 )
-                                .when(!table.pending_edits.is_empty(), |row| {
+                                .when(table.has_changes(), |row| {
                                     row.child(
                                         button(
                                             tokens,
@@ -1279,7 +1281,7 @@ impl SqliteWorkbenchView {
                                 }),
                         ),
                 );
-                if table.show_sql_preview && !table.pending_edits.is_empty() {
+                if table.show_sql_preview && table.has_changes() {
                     body = body.child(
                         div()
                             .max_h(px(120.0))
@@ -1292,7 +1294,13 @@ impl SqliteWorkbenchView {
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text))
                             .child(gpui::SharedString::from(
-                                table.pending_edits.shared_preview(&table.table_name),
+                                table
+                                    .backend_edits
+                                    .as_ref()
+                                    .and_then(|e| e.preview.clone())
+                                    .unwrap_or_else(|| {
+                                        table.pending_edits.shared_preview(&table.table_name)
+                                    }),
                             )),
                     );
                 }

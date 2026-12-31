@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_gpui_settings_view::components::settings_mono_font_family;
-use oxideterm_gpui_sftp::{SftpPane, SftpRemoteId, native::SftpRoutes};
-use oxideterm_gpui_sqlite::{
+use oxideterm_gpui_database::{
     SqliteHostRequest, SqliteWorkbenchEntity, SqliteWorkbenchView, SqliteWorkspaceEnvironment,
 };
+use oxideterm_gpui_settings_view::components::settings_mono_font_family;
+use oxideterm_gpui_sftp::{SftpPane, SftpRemoteId, native::SftpRoutes};
 use oxideterm_sftp::{SftpFileEntry, SftpFileType};
 use oxideterm_sqlite::{
     DatabaseWorker, OpenedDatabase, SnapshotDir, SqliteDatabase, SqliteOpenMode,
@@ -507,6 +507,41 @@ impl WorkspaceApp {
             },
             cx,
         );
+    }
+
+    pub(in crate::workspace) fn mount_database_backend_tab(
+        &mut self,
+        tab_id: TabId,
+        title: String,
+        source_badge: Option<String>,
+        backend: Arc<dyn oxideterm_db_core::DatabaseBackend>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sqlite.entity.update(cx, |state, cx| {
+            state.open_backend_session(tab_id, title.clone(), source_badge, backend, cx);
+        });
+        let env = self.sqlite_environment();
+        self.sqlite.entity.update(cx, |state, cx| {
+            state.sync_environment(env, cx);
+        });
+        let entity = self.sqlite.entity.clone();
+        let view = cx.new(|cx| SqliteWorkbenchView::new(tab_id, entity, cx));
+        self.sqlite.views.insert(tab_id, view);
+        self.insert_tab(
+            Tab {
+                id: tab_id,
+                kind: TabKind::Sqlite,
+                title,
+                title_source: TabTitleSource::Static,
+                root_pane: None,
+                active_pane_id: None,
+            },
+            cx,
+        );
+        self.set_main_window_active_tab(Some(tab_id), cx);
+        self.active_surface = ActiveSurface::Terminal;
+        self.needs_active_pane_focus = false;
+        cx.notify();
     }
 
     pub(in crate::workspace) fn open_sqlite_tab(

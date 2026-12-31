@@ -7,8 +7,7 @@ use oxideterm_gpui_datagrid::{
     DataGridSortDirection, DataGridSource,
 };
 use oxideterm_sqlite::{
-    PendingEditBatch, SqliteResultSet, SqliteSortDirection, SqliteTableStructure, SqliteValue,
-    looks_like_json,
+    SqliteResultSet, SqliteSortDirection, SqliteTableStructure, SqliteValue, looks_like_json,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -170,6 +169,10 @@ pub(super) fn foreign_key_target<'a>(
 pub(super) struct SqliteCells {
     pub page: Arc<SqliteResultSet>,
     pub edits: oxideterm_sqlite::GridEdits,
+    pub backend: Option<(
+        Arc<crate::backend::BackendPage>,
+        Arc<crate::backend::Changes>,
+    )>,
 }
 
 impl DataGridSource for SqliteCells {
@@ -178,6 +181,9 @@ impl DataGridSource for SqliteCells {
     }
 
     fn deleted(&self, row: usize) -> bool {
+        if let Some((page, edits)) = &self.backend {
+            return edits.deleted(page, row);
+        }
         self.page
             .identities
             .get(row)
@@ -212,6 +218,17 @@ impl DataGridSource for SqliteCells {
     }
 
     fn inline_editable(&self, row: usize, col: usize, column: &DataGridColumn) -> bool {
+        if let Some((page, edits)) = &self.backend {
+            return page.identified(row)
+                && !edits.deleted(page, row)
+                && edits
+                    .value(page, row, &column.key)
+                    .map(Arc::as_ref)
+                    .or_else(|| self.page.rows.get(row)?.get(col))
+                    .is_some_and(|v| {
+                        !matches!(v, SqliteValue::Blob(_) | SqliteValue::Deferred { .. })
+                    });
+        }
         // Column editability was resolved against the same schema at snapshot creation.
         let Some(key) = self.page.identities.get(row).and_then(Option::as_deref) else {
             return false;
@@ -227,6 +244,9 @@ impl DataGridSource for SqliteCells {
     }
 
     fn editable(&self, row: usize, col: usize) -> bool {
+        if let Some((page, edits)) = &self.backend {
+            return page.identified(row) && !edits.deleted(page, row);
+        }
         self.page
             .identities
             .get(row)
@@ -248,10 +268,21 @@ impl DataGridSource for SqliteCells {
             .get(row)
             .and_then(Option::as_deref)
             .and_then(|key| self.edits.get(key));
-        let changed = edit.and_then(|(_, changes)| changes.get(column.key.as_ref()));
+        let changed = edit
+            .and_then(|(_, changes)| changes.get(column.key.as_ref()))
+            .or_else(|| {
+                self.backend
+                    .as_ref()
+                    .and_then(|(page, edits)| edits.value(page, row, &column.key))
+            });
         let decl = self.page.column_types.get(col).and_then(Option::as_deref);
         let mut cell = sqlite_value_to_grid_cell(changed.map(Arc::as_ref).unwrap_or(value), decl);
-        cell.modified = changed.is_some() && !edit.is_some_and(|(deleted, _)| deleted);
+        cell.modified = changed.is_some()
+            && !edit.is_some_and(|(deleted, _)| deleted)
+            && !self
+                .backend
+                .as_ref()
+                .is_some_and(|(page, edits)| edits.deleted(page, row));
         Some(cell)
     }
 }
@@ -259,7 +290,7 @@ impl DataGridSource for SqliteCells {
 pub fn result_set_to_snapshot(
     result: &Arc<SqliteResultSet>,
     sort: Option<(&str, SqliteSortDirection)>,
-    pending: Option<&PendingEditBatch>,
+    table: Option<&crate::session::TableTabState>,
     sortable: bool,
     structure: Option<&SqliteTableStructure>,
     editable: bool,
@@ -337,8 +368,14 @@ pub fn result_set_to_snapshot(
 
     let source = Arc::new(SqliteCells {
         page: result.clone(),
-        edits: pending
-            .map(PendingEditBatch::grid_lookup)
+        backend: table.and_then(|t| {
+            Some((
+                t.backend_page.clone()?,
+                t.backend_edits.as_ref()?.current.clone(),
+            ))
+        }),
+        edits: table
+            .map(|t| t.pending_edits.grid_lookup())
             .unwrap_or_default(),
     });
     let sort = sort.map(|(col, dir)| DataGridSort {

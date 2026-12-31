@@ -392,25 +392,33 @@ impl SqliteWorkbenchView {
                                     }),
                                 ),
                         )
-                        .when(table_count > 0, |row| {
-                            row.child(toolbar_sep(tokens)).child(
-                                toolbar_action(
-                                    tokens,
-                                    i18n.t("sqlite.er.export_svg"),
-                                    Some(LucideIcon::Download),
-                                    true,
-                                    false,
+                        .when(
+                            table_count > 0
+                                && self
+                                    .entity
+                                    .read(cx)
+                                    .session(tab_id)
+                                    .is_some_and(|s| s.can_transfer()),
+                            |row| {
+                                row.child(toolbar_sep(tokens)).child(
+                                    toolbar_action(
+                                        tokens,
+                                        i18n.t("sqlite.er.export_svg"),
+                                        Some(LucideIcon::Download),
+                                        true,
+                                        false,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            export_entity
+                                                .update(cx, |s, cx| s.export_er_svg(tab_id, cx));
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
                                 )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_, _, _, cx| {
-                                        export_entity
-                                            .update(cx, |s, cx| s.export_er_svg(tab_id, cx));
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                            )
-                        }),
+                            },
+                        ),
                 ),
         );
 

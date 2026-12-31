@@ -159,7 +159,7 @@ impl SqliteWorkbenchView {
         let hover_bg = surface::control_soft_hover_color(tokens);
         let is_rw = session.mode() == SqliteOpenMode::ReadWrite;
 
-        let item = |id: &'static str,
+        let item = |id: ElementId,
                     icon: LucideIcon,
                     label: String,
                     action: Box<
@@ -170,7 +170,7 @@ impl SqliteWorkbenchView {
         >| {
             let e = entity.clone();
             div()
-                .id((id, tab_id.0))
+                .id(id)
                 .h(px(30.0))
                 .px(px(10.0))
                 .rounded(px(tokens.radii.sm))
@@ -210,67 +210,100 @@ impl SqliteWorkbenchView {
             .flex()
             .flex_col()
             .gap(px(1.0))
+            .when(
+                session.capabilities().is_none_or(|c| c.er_diagram),
+                |menu| {
+                    menu.child(item(
+                        ("sqlite-tool-er", tab_id.0).into(),
+                        LucideIcon::GitFork,
+                        i18n.t("sqlite.tools.er_diagram"),
+                        Box::new(move |s, cx| s.open_er_tab(tab_id, cx)),
+                    ))
+                },
+            )
             .child(item(
-                "sqlite-tool-er",
-                LucideIcon::GitFork,
-                i18n.t("sqlite.tools.er_diagram"),
-                Box::new(move |s, cx| s.open_er_tab(tab_id, cx)),
-            ))
-            .child(item(
-                "sqlite-tool-overview",
+                ("sqlite-tool-overview", tab_id.0).into(),
                 LucideIcon::Gauge,
                 i18n.t("sqlite.tools.overview"),
                 Box::new(move |s, cx| s.open_overview_tab(tab_id, cx)),
             ))
-            .child(item(
-                "sqlite-tool-search",
-                LucideIcon::Search,
-                i18n.t("sqlite.tools.global_search"),
-                Box::new(move |s, cx| s.open_global_search(tab_id, cx)),
-            ))
-            .child(div().h(px(1.0)).my(px(3.0)).bg(hairline))
-            .child(item(
-                "sqlite-tool-schema-diff",
-                LucideIcon::GitCompareArrows,
-                i18n.t("sqlite.tools.schema_diff"),
-                Box::new(move |s, cx| {
-                    s.open_compare_modal(tab_id, CompareModalMode::SchemaDiff, cx)
-                }),
-            ))
-            .child(item(
-                "sqlite-tool-data-cmp",
-                LucideIcon::TableProperties,
-                i18n.t("sqlite.tools.data_compare"),
-                Box::new(move |s, cx| {
-                    s.open_compare_modal(tab_id, CompareModalMode::DataCompare, cx)
-                }),
-            ))
-            .child(item(
-                "sqlite-tool-transfer",
-                LucideIcon::ArrowLeftRight,
-                i18n.t("sqlite.tools.transfer"),
-                Box::new(move |s, cx| s.open_compare_modal(tab_id, CompareModalMode::Transfer, cx)),
-            ))
-            .child(div().h(px(1.0)).my(px(3.0)).bg(hairline))
-            .child(item(
-                "sqlite-tool-mock",
-                LucideIcon::Sparkles,
-                i18n.t("sqlite.tools.mock_data"),
-                Box::new(move |s, cx| s.open_mock_modal(tab_id, None, cx)),
-            ))
-            .child(item(
-                "sqlite-tool-codegen",
-                LucideIcon::Code2,
-                i18n.t("sqlite.tools.codegen"),
-                Box::new(move |s, cx| s.open_codegen_modal(tab_id, cx)),
-            ))
-            .when(is_rw, |col| {
-                col.child(item(
-                    "sqlite-tool-trigger",
-                    LucideIcon::Zap,
-                    i18n.t("sqlite.tools.create_trigger"),
-                    Box::new(move |s, cx| s.open_create_trigger_dialog(tab_id, None, cx)),
+            .when(session.is_sqlite(), |menu| {
+                menu.child(item(
+                    ("sqlite-tool-search", tab_id.0).into(),
+                    LucideIcon::Search,
+                    i18n.t("sqlite.tools.global_search"),
+                    Box::new(move |s, cx| s.open_global_search(tab_id, cx)),
                 ))
+                .child(div().h(px(1.0)).my(px(3.0)).bg(hairline))
+                .child(item(
+                    ("sqlite-tool-schema-diff", tab_id.0).into(),
+                    LucideIcon::GitCompareArrows,
+                    i18n.t("sqlite.tools.schema_diff"),
+                    Box::new(move |s, cx| {
+                        s.open_compare_modal(tab_id, CompareModalMode::SchemaDiff, cx)
+                    }),
+                ))
+                .child(item(
+                    ("sqlite-tool-data-cmp", tab_id.0).into(),
+                    LucideIcon::TableProperties,
+                    i18n.t("sqlite.tools.data_compare"),
+                    Box::new(move |s, cx| {
+                        s.open_compare_modal(tab_id, CompareModalMode::DataCompare, cx)
+                    }),
+                ))
+                .child(item(
+                    ("sqlite-tool-transfer", tab_id.0).into(),
+                    LucideIcon::ArrowLeftRight,
+                    i18n.t("sqlite.tools.transfer"),
+                    Box::new(move |s, cx| {
+                        s.open_compare_modal(tab_id, CompareModalMode::Transfer, cx)
+                    }),
+                ))
+                .child(div().h(px(1.0)).my(px(3.0)).bg(hairline))
+                .child(item(
+                    ("sqlite-tool-mock", tab_id.0).into(),
+                    LucideIcon::Sparkles,
+                    i18n.t("sqlite.tools.mock_data"),
+                    Box::new(move |s, cx| s.open_mock_modal(tab_id, None, cx)),
+                ))
+                .child(item(
+                    ("sqlite-tool-codegen", tab_id.0).into(),
+                    LucideIcon::Code2,
+                    i18n.t("sqlite.tools.codegen"),
+                    Box::new(move |s, cx| s.open_codegen_modal(tab_id, cx)),
+                ))
+                .when(is_rw, |col| {
+                    col.child(item(
+                        ("sqlite-tool-trigger", tab_id.0).into(),
+                        LucideIcon::Zap,
+                        i18n.t("sqlite.tools.create_trigger"),
+                        Box::new(move |s, cx| s.open_create_trigger_dialog(tab_id, None, cx)),
+                    ))
+                })
+            })
+            .when_some(session.capabilities(), |menu, caps| {
+                let mut list = div()
+                    .id("db-tools")
+                    .max_h(px(320.))
+                    .overflow_y_scrollbar()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.));
+                for (index, action) in caps.maintenance_actions.iter().enumerate() {
+                    if action.requires_write && caps.read_only {
+                        continue;
+                    }
+                    let id = action.id.clone();
+                    list = list.child(item(
+                        ("db-maintenance", index).into(),
+                        LucideIcon::Wrench,
+                        action.label.clone(),
+                        Box::new(move |s, cx| {
+                            s.run_maintenance_action(tab_id, id.clone(), serde_json::json!({}), cx)
+                        }),
+                    ));
+                }
+                menu.child(list)
             });
 
         motion::popover_zoom_enter(

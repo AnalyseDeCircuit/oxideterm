@@ -93,6 +93,38 @@ impl Output {
 }
 
 impl GridCopy {
+    async fn render_backend(
+        self,
+        driver: backend::Driver,
+        meta: Arc<backend::BackendPage>,
+        edits: Option<Arc<backend::Changes>>,
+        filtered: Option<Arc<Vec<usize>>>,
+    ) -> Result<String> {
+        let mut budget = COPY_LIMIT;
+        let mut resolved = HashMap::new();
+        for row in self.rows.clone() {
+            for &col in &self.columns {
+                let name = &self.page.columns[col];
+                let staged = edits.as_ref().and_then(|e| e.value(&meta, row, name));
+                let value = staged.map(Arc::as_ref).unwrap_or(&self.page.rows[row][col]);
+                budget = budget
+                    .checked_sub(value.byte_len())
+                    .context("sqlite.work.limit")?;
+                if let Some(v) = staged {
+                    resolved.insert((row, col), v.clone());
+                } else if matches!(value, SqliteValue::Deferred { .. }) {
+                    let original = filtered.as_ref().map_or(row, |rows| rows[row]);
+                    let v = meta.read(&driver, original, col, name).await?;
+                    budget = budget
+                        .checked_sub(v.byte_len().saturating_sub(value.byte_len()))
+                        .context("sqlite.work.limit")?;
+                    resolved.insert((row, col), Arc::new(v));
+                }
+            }
+        }
+        self.encode(None, Some(&resolved))
+    }
+
     fn needs_read(&self) -> bool {
         self.rows.clone().any(|r| {
             let Some(key) = self.page.identities.get(r).and_then(Option::as_deref) else {
@@ -108,12 +140,16 @@ impl GridCopy {
 
     fn render(self, db: Option<&SqliteDatabase>) -> Result<String> {
         match db {
-            Some(db) => db.with_grid_reader(|reader| self.encode(Some(reader))),
-            None => self.encode(None),
+            Some(db) => db.with_grid_reader(|reader| self.encode(Some(reader), None)),
+            None => self.encode(None, None),
         }
     }
 
-    fn encode(self, mut reader: Option<&mut oxideterm_sqlite::GridReader<'_>>) -> Result<String> {
+    fn encode(
+        self,
+        mut reader: Option<&mut oxideterm_sqlite::GridReader<'_>>,
+        resolved: Option<&HashMap<(usize, usize), Arc<SqliteValue>>>,
+    ) -> Result<String> {
         let mut out = Output::default();
         let multiple = self.rows.start() != self.rows.end() || self.columns.len() > 1;
         if matches!(self.format, Format::Insert) {
@@ -140,8 +176,9 @@ impl GridCopy {
                 .and_then(|key| self.edits.get(key))
                 .map(|(_, values)| values);
             let value_at = |col: usize| {
-                changes
-                    .and_then(|m| m.get(&self.page.columns[col]))
+                resolved
+                    .and_then(|m| m.get(&(row, col)))
+                    .or_else(|| changes.and_then(|m| m.get(&self.page.columns[col])))
                     .map(Arc::as_ref)
                     .or_else(|| values.get(col))
                     .context("sqlite.work.conflict")
@@ -384,7 +421,25 @@ impl SqliteWorkbenchEntity {
         };
         let ticket = GridCopyTicket::begin(cx);
         let hidden = hidden.cloned();
+        let backend = session.backend().and_then(|b| {
+            let (meta, edits) = match &tab.kind {
+                InnerTabKind::Table(t) => (
+                    t.backend_page.clone()?,
+                    Some(t.backend_edits.as_ref()?.current.clone()),
+                ),
+                InnerTabKind::Query(q) => (q.backend_pages.get(q.result_index)?.clone(), None),
+                _ => return None,
+            };
+            let filtered = match &tab.kind {
+                InnerTabKind::Query(q) => q.filtered_rows.clone(),
+                _ => None,
+            };
+            Some((b.driver.clone(), meta, edits, filtered))
+        });
         let task = cx.background_executor().spawn(async move {
+            if let Some((driver, meta, edits, filtered)) = backend {
+                return Ok(copy.render_backend(driver, meta, edits, filtered).await);
+            }
             if copy.needs_read() {
                 Err(copy)
             } else {
@@ -402,7 +457,7 @@ impl SqliteWorkbenchEntity {
                         }
                         Some(
                             session
-                                .worker
+                                .worker()?
                                 .grid_read(GridRead::Clipboard, move |db| copy.render(Some(db))),
                         )
                     }) else {

@@ -1,12 +1,13 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::backend::{BackendEdits, BackendPage, BackendSession, Connection};
 use gpui::{Entity, SharedString, Subscription};
 use oxideterm_gpui_datagrid::DataGridView;
 use oxideterm_gpui_editor::{TextEditorView, line_edit::LineField};
 use oxideterm_sqlite as sql;
 use oxideterm_sqlite::{
-    DatabaseWorker, FilterCombinator, FilterOp, ImportColumnMapping, ImportPreview, ImportProgress,
+    FilterCombinator, FilterOp, ImportColumnMapping, ImportPreview, ImportProgress,
     PendingEditBatch, RowIdentity, SqlCompletionResult, SqlRiskFinding, SqliteExplainRow,
     SqliteOpenMode, SqlitePragmaInfo, SqliteResultSet, SqliteSchemaOverview, SqliteSortDirection,
     SqliteTableStructure, SqliteValue,
@@ -567,12 +568,56 @@ pub struct TableTabState {
     pub structure_grid: Entity<DataGridView>,
     pub ddl_editor: Entity<TextEditorView>,
     pub pending_edits: PendingEditBatch,
+    pub(crate) backend_page: Option<Arc<BackendPage>>,
+    pub(crate) backend_edits: Option<Box<BackendEdits>>,
     pub insert_draft: Option<InsertRowDraft>,
     pub show_sql_preview: bool,
     pub last_error: Option<String>,
 }
 
+impl TableTabState {
+    // A full page from a driver without counts permits probing one more page.
+    pub(crate) fn page_bound(&self) -> usize {
+        let Some(page) = &self.result else { return 1 };
+        if let Some(total) = page.total_rows {
+            return (total as usize).div_ceil(self.page_size.max(1)).max(1);
+        }
+        self.page_index + 1 + usize::from(page.rows.len() == self.page_size)
+    }
+
+    pub(crate) fn change_count(&self) -> usize {
+        self.backend_edits
+            .as_ref()
+            .map_or_else(|| self.pending_edits.change_count(), |e| e.count())
+    }
+
+    pub(crate) fn has_changes(&self) -> bool {
+        self.backend_edits
+            .as_ref()
+            .map_or_else(|| !self.pending_edits.is_empty(), |e| !e.is_empty())
+    }
+
+    pub(crate) fn delete_target(&self, row: usize) -> Option<bool> {
+        if let (Some(page), Some(edits)) = (&self.backend_page, &self.backend_edits) {
+            return page
+                .identified(row)
+                .then(|| edits.current.deleted(page, row));
+        }
+        let key = self.result.as_ref()?.identities.get(row)?.as_ref()?;
+        Some(self.pending_edits.deleted(key))
+    }
+
+    pub(crate) fn backend_value(&self, row: usize, name: &str) -> Option<&Arc<SqliteValue>> {
+        self.backend_edits
+            .as_ref()?
+            .current
+            .value(self.backend_page.as_ref()?, row, name)
+    }
+}
+
 pub struct QueryTabState {
+    pub(crate) backend_pages: Vec<Arc<BackendPage>>,
+    pub(crate) filtered_rows: Option<Arc<Vec<usize>>>,
     pub original: Arc<str>,
     pub saved_path: Option<PathBuf>,
     pub dirty: bool,
@@ -812,7 +857,7 @@ impl InnerTab {
 
     pub fn dirty(&self) -> bool {
         match &self.kind {
-            InnerTabKind::Table(t) => !t.pending_edits.is_empty() || t.insert_draft.is_some(),
+            InnerTabKind::Table(t) => t.has_changes() || t.insert_draft.is_some(),
             InnerTabKind::Query(q) => q.dirty,
             InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => false,
         }
@@ -927,7 +972,7 @@ pub struct SqliteTabSession {
     pub path: PathBuf,
     pub display_name: String,
     pub remote_source_label: Option<String>,
-    pub worker: DatabaseWorker,
+    pub(crate) connection: Connection,
     pub mode: SqliteOpenMode,
     pub transaction: bool,
     pub busy: Option<Arc<()>>,
@@ -974,6 +1019,52 @@ pub struct SqliteTabSession {
 }
 
 impl SqliteTabSession {
+    pub(crate) fn worker(&self) -> Option<&sql::DatabaseWorker> {
+        match &self.connection {
+            Connection::Sqlite(worker) => Some(worker),
+            Connection::Backend(_) => None,
+        }
+    }
+
+    pub(crate) fn backend(&self) -> Option<&BackendSession> {
+        match &self.connection {
+            Connection::Backend(b) => Some(b),
+            Connection::Sqlite(_) => None,
+        }
+    }
+
+    pub fn is_sqlite(&self) -> bool {
+        matches!(self.connection, Connection::Sqlite(_))
+    }
+
+    pub fn capabilities(&self) -> Option<&oxideterm_db_core::DbCapabilities> {
+        Some(self.backend()?.driver.capabilities())
+    }
+
+    pub(crate) fn can_edit(&self) -> bool {
+        self.mode == SqliteOpenMode::ReadWrite && self.capabilities().is_none_or(|c| c.inline_edit)
+    }
+
+    pub(crate) fn can_insert(&self) -> bool {
+        self.mode == SqliteOpenMode::ReadWrite && self.capabilities().is_none_or(|c| c.insert_row)
+    }
+
+    pub(crate) fn can_delete(&self) -> bool {
+        self.mode == SqliteOpenMode::ReadWrite && self.capabilities().is_none_or(|c| c.delete_row)
+    }
+
+    pub(crate) fn can_query(&self) -> bool {
+        self.capabilities().is_none_or(|c| c.sql_console)
+    }
+
+    pub(crate) fn can_transfer(&self) -> bool {
+        self.capabilities().is_none_or(|c| c.import_export)
+    }
+
+    pub(crate) fn can_explain(&self) -> bool {
+        self.can_query() && self.capabilities().is_none_or(|c| c.explain)
+    }
+
     pub(crate) fn close_popovers(&mut self) {
         self.tools_menu_open = false;
         self.context_menu = None;

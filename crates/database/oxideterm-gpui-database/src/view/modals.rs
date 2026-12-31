@@ -1665,30 +1665,40 @@ impl SqliteWorkbenchView {
                                         ),
                                 )),
                             )
-                            .child(
-                                div().pb(px(5.0)).child(
-                                    oxideterm_gpui_ui::checkbox::checkbox_with(
-                                        tokens,
-                                        ("sqlite-import-create", tab_id.0),
-                                        i18n.t("sqlite.import.create_table"),
-                                        modal.create_table,
-                                        oxideterm_gpui_ui::checkbox::CheckboxOptions {
-                                            focused: false,
-                                            disabled: running,
-                                        },
+                            .when(
+                                entity
+                                    .read(cx)
+                                    .session(tab_id)
+                                    .is_some_and(|s| s.is_sqlite()),
+                                |row| {
+                                    row.child(
+                                        div().pb(px(5.0)).child(
+                                            oxideterm_gpui_ui::checkbox::checkbox_with(
+                                                tokens,
+                                                ("sqlite-import-create", tab_id.0),
+                                                i18n.t("sqlite.import.create_table"),
+                                                modal.create_table,
+                                                oxideterm_gpui_ui::checkbox::CheckboxOptions {
+                                                    focused: false,
+                                                    disabled: running,
+                                                },
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |_, _, _, cx| {
+                                                    if !running {
+                                                        create_entity.update(cx, |s, cx| {
+                                                            s.toggle_import_create_table(
+                                                                tab_id, cx,
+                                                            );
+                                                        });
+                                                    }
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                        ),
                                     )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
-                                            if !running {
-                                                create_entity.update(cx, |s, cx| {
-                                                    s.toggle_import_create_table(tab_id, cx);
-                                                });
-                                            }
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                                ),
+                                },
                             )
                     })
                     .child(form_field(

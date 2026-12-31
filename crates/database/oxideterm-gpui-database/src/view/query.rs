@@ -98,42 +98,49 @@ impl SqliteWorkbenchView {
                                     }),
                                 ),
                         )
-                        .child(toolbar_sep(tokens))
-                        .child(
-                            toolbar_action(
-                                tokens,
-                                i18n.t("sqlite.work.current"),
-                                None,
-                                true,
-                                false,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    current_entity
-                                        .update(cx, |s, cx| s.run_current(tab_id, inner_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
+                        .when(
+                            session.capabilities().is_none_or(|c| c.multi_statement),
+                            |row| {
+                                row.child(toolbar_sep(tokens)).child(
+                                    toolbar_action(
+                                        tokens,
+                                        i18n.t("sqlite.work.current"),
+                                        None,
+                                        true,
+                                        false,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |_, _, _, cx| {
+                                            current_entity.update(cx, |s, cx| {
+                                                s.run_current(tab_id, inner_id, cx)
+                                            });
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                                )
+                            },
                         )
-                        .child(toolbar_sep(tokens))
-                        .child(
-                            toolbar_action(
-                                tokens,
-                                i18n.t("sqlite.query.explain"),
-                                None,
-                                true,
-                                false,
+                        .when(session.can_explain(), |row| {
+                            row.child(toolbar_sep(tokens)).child(
+                                toolbar_action(
+                                    tokens,
+                                    i18n.t("sqlite.query.explain"),
+                                    None,
+                                    true,
+                                    false,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        explain_entity.update(cx, |s, cx| {
+                                            s.explain_query(tab_id, inner_id, cx)
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    explain_entity
-                                        .update(cx, |s, cx| s.explain_query(tab_id, inner_id, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                        )
+                        })
                         .child(toolbar_sep(tokens))
                         .child(
                             toolbar_action(
@@ -451,15 +458,17 @@ impl SqliteWorkbenchView {
                         msg_entity,
                         cx,
                     ))
-                    .child(self.render_result_subtab(
-                        inner_id,
-                        QueryResultViewMode::Explain,
-                        query.result_mode == QueryResultViewMode::Explain,
-                        i18n.t("sqlite.query.explain_plan"),
-                        tokens,
-                        plan_entity,
-                        cx,
-                    )),
+                    .when(session.can_explain(), |row| {
+                        row.child(self.render_result_subtab(
+                            inner_id,
+                            QueryResultViewMode::Explain,
+                            query.result_mode == QueryResultViewMode::Explain,
+                            i18n.t("sqlite.query.explain_plan"),
+                            tokens,
+                            plan_entity,
+                            cx,
+                        ))
+                    }),
             )
             .when_some(
                 (query.result_mode != QueryResultViewMode::Messages)
@@ -879,11 +888,12 @@ impl SqliteWorkbenchView {
             .w_full()
             .flex()
             .flex_col()
-            .child(toolbar)
-            .child(editor_pane)
+            .when(session.can_query(), |root| {
+                root.child(toolbar).child(editor_pane)
+            })
             .child(result_tabs)
             .child(result_body)
-            .child(split_handle);
+            .when(session.can_query(), |root| root.child(split_handle));
 
         if let Some(completion) = &query.completion
             && !completion.items.is_empty()

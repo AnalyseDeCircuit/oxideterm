@@ -54,7 +54,7 @@ impl SqliteWorkbenchView {
     ) -> AnyElement {
         let tab_id = self.tab_id;
         let entity = self.entity.clone();
-        let is_rw = session.mode() == SqliteOpenMode::ReadWrite;
+        let is_rw = session.is_sqlite() && session.mode() == SqliteOpenMode::ReadWrite;
         let is_busy = session.busy.is_some();
 
         let entries =
@@ -269,16 +269,18 @@ impl SqliteWorkbenchView {
                     Box::new(move |s, _, cx| s.open_table_structure(tab_id, n2.clone(), false, cx)),
                 );
                 entries.push(MenuEntry::Separator);
-                let n3 = name.clone();
-                push_item(
-                    &mut entries,
-                    LucideIcon::Terminal,
-                    i18n.t("sqlite.ctx.select_rows"),
-                    None,
-                    false,
-                    is_busy,
-                    Box::new(move |s, _, cx| s.open_select_query_for_table(tab_id, &n3, cx)),
-                );
+                if session.can_query() {
+                    let n3 = name.clone();
+                    push_item(
+                        &mut entries,
+                        LucideIcon::Terminal,
+                        i18n.t("sqlite.ctx.select_rows"),
+                        None,
+                        false,
+                        is_busy,
+                        Box::new(move |s, _, cx| s.open_select_query_for_table(tab_id, &n3, cx)),
+                    );
+                }
                 let n4 = name.clone();
                 push_item(
                     &mut entries,
@@ -301,7 +303,7 @@ impl SqliteWorkbenchView {
                     false,
                     Box::new(move |s, _, cx| s.copy_object_ddl(tab_id, &n5, cx)),
                 );
-                if is_rw {
+                if session.can_transfer() && session.can_insert() {
                     entries.push(MenuEntry::Separator);
                     let n_imp = name.clone();
                     push_item(
@@ -315,6 +317,8 @@ impl SqliteWorkbenchView {
                             s.request_import_file(tab_id, Some(n_imp.clone()), cx)
                         }),
                     );
+                }
+                if is_rw {
                     let n_mock = name.clone();
                     push_item(
                         &mut entries,
@@ -551,15 +555,19 @@ impl SqliteWorkbenchView {
             SqliteContextMenuTarget::TreeTrigger { name, ddl } => {
                 if let Some(sql) = ddl.clone() {
                     let sql_copy = sql.clone();
-                    push_item(
-                        &mut entries,
-                        LucideIcon::Terminal,
-                        i18n.t("sqlite.ctx.open_ddl"),
-                        None,
-                        false,
-                        is_busy,
-                        Box::new(move |s, _, cx| s.open_query_tab(tab_id, Some(sql.clone()), cx)),
-                    );
+                    if session.can_query() {
+                        push_item(
+                            &mut entries,
+                            LucideIcon::Terminal,
+                            i18n.t("sqlite.ctx.open_ddl"),
+                            None,
+                            false,
+                            is_busy,
+                            Box::new(move |s, _, cx| {
+                                s.open_query_tab(tab_id, Some(sql.clone()), cx)
+                            }),
+                        );
+                    }
                     push_item(
                         &mut entries,
                         LucideIcon::Copy,
@@ -687,17 +695,19 @@ impl SqliteWorkbenchView {
                         s.copy_grid_row_json(tab_id, inner_id, is_table, row, cx)
                     }),
                 );
-                push_item(
-                    &mut entries,
-                    LucideIcon::FileCode,
-                    i18n.t("sqlite.ctx.copy_row_sql"),
-                    None,
-                    false,
-                    false,
-                    Box::new(move |s, _, cx| {
-                        s.copy_grid_row_insert_sql(tab_id, inner_id, is_table, row, cx)
-                    }),
-                );
+                if session.is_sqlite() {
+                    push_item(
+                        &mut entries,
+                        LucideIcon::FileCode,
+                        i18n.t("sqlite.ctx.copy_row_sql"),
+                        None,
+                        false,
+                        false,
+                        Box::new(move |s, _, cx| {
+                            s.copy_grid_row_insert_sql(tab_id, inner_id, is_table, row, cx)
+                        }),
+                    );
+                }
 
                 if is_table {
                     let table_state = session.tabs.iter().find_map(|t| match &t.kind {
@@ -711,8 +721,9 @@ impl SqliteWorkbenchView {
                             .and_then(|r| r.identities.get(row))
                             .and_then(Option::as_deref);
                         let name = tbl.result.as_ref().and_then(|r| r.columns.get(col));
-                        let staged =
-                            identity.and_then(|key| tbl.pending_edits.update_for(key, name?));
+                        let staged = identity
+                            .and_then(|key| tbl.pending_edits.update_for(key, name?))
+                            .or_else(|| tbl.backend_value(row, name?).map(std::sync::Arc::as_ref));
                         let displayed =
                             staged.or_else(|| tbl.result.as_ref()?.rows.get(row)?.get(col));
                         let no_value =
@@ -778,18 +789,14 @@ impl SqliteWorkbenchView {
                             );
                         }
 
-                        if is_rw && !tbl.is_view {
-                            let can_edit_cell = tbl.result.as_ref().is_some_and(|res| {
-                                let col_name = res.columns.get(col).map(String::as_str);
-                                let identity = res.identities.get(row).and_then(|id| id.as_ref());
-                                match (col_name, identity) {
-                                    (Some(name), Some(id)) => {
-                                        id.editable(name) && !tbl.pending_edits.deleted(id)
-                                    }
-                                    _ => false,
-                                }
-                            });
-                            let has_identity = identity.is_some();
+                        if !tbl.is_view {
+                            let target = tbl.delete_target(row);
+                            let can_edit_cell = session.can_edit()
+                                && target == Some(false)
+                                && tbl.structure.as_ref().zip(name).is_some_and(|(st, name)| {
+                                    st.columns.iter().any(|c| c.name == *name && !c.generated)
+                                });
+                            let has_identity = session.can_delete() && target.is_some();
                             if can_edit_cell || has_identity {
                                 entries.push(MenuEntry::Separator);
                             }
@@ -827,8 +834,7 @@ impl SqliteWorkbenchView {
                                     );
                                 }
                             }
-                            if let Some(key) = identity {
-                                let deleted = tbl.pending_edits.deleted(key);
+                            if let Some(deleted) = target.filter(|_| session.can_delete()) {
                                 push_item(
                                     &mut entries,
                                     if deleted {
@@ -1004,7 +1010,7 @@ impl SqliteWorkbenchView {
                 let has_others = session.tabs.len() > 1;
                 let has_right = tab_pos.is_some_and(|p| p + 1 < session.tabs.len());
 
-                if is_query {
+                if is_query && session.can_query() {
                     push_item(
                         &mut entries,
                         LucideIcon::Save,
@@ -1121,6 +1127,9 @@ impl SqliteWorkbenchView {
                     false,
                     Box::new(move |s, _, cx| s.reset_er_view(tab_id, cx)),
                 );
+                if !session.can_transfer() {
+                    return entries;
+                }
                 entries.push(MenuEntry::Separator);
                 push_item(
                     &mut entries,

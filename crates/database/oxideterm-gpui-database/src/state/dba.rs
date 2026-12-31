@@ -49,6 +49,13 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn open_er_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self
+            .session(id)
+            .and_then(SqliteTabSession::capabilities)
+            .is_some_and(|c| !c.er_diagram)
+        {
+            return;
+        }
         let er = ErTabState {
             graph: None,
             viewport: Default::default(),
@@ -85,10 +92,8 @@ impl SqliteWorkbenchEntity {
         let inner = tab.id;
         er.loading = true;
         er.error = None;
-        self.submit_result(
-            id,
-            |db| db.build_er_graph().map(ErScene::new),
-            move |this, id, result, _| {
+        let done =
+            move |this: &mut Self, id, result: Result<ErScene, String>, _: &mut Context<Self>| {
                 let Some(InnerTab {
                     kind: InnerTabKind::ErDiagram(er),
                     ..
@@ -110,9 +115,20 @@ impl SqliteWorkbenchEntity {
                     }
                     Err(e) => er.error = Some(e),
                 }
-            },
-            cx,
-        );
+            };
+        let s = &self.sessions[&id];
+        if let Some(b) = s.backend() {
+            let driver = b.driver.clone();
+            let paths = s
+                .schema
+                .tables
+                .iter()
+                .filter_map(|t| b.paths.get(&t.name).cloned())
+                .collect();
+            self.submit_backend(id, backend::er_graph(driver, paths), done, cx);
+        } else {
+            self.submit_result(id, |db| db.build_er_graph().map(ErScene::new), done, cx);
+        }
     }
 
     pub fn move_er_node(&mut self, id: TabId, table: &str, x: f32, y: f32, cx: &mut Context<Self>) {
@@ -335,6 +351,7 @@ pub(super) fn recompute_query_chart(
         q.chart_config = None;
     }
     let config = q.chart_config.clone();
+    let backend = !q.backend_pages.is_empty();
     let filter = q.chart_filter.clone();
     let reuse = if filter == q.applied_chart_filter {
         q.result.clone()
@@ -353,6 +370,7 @@ pub(super) fn recompute_query_chart(
                     return None;
                 }
                 let config = config.or_else(|| sql::infer_chart_config_until(&full, cancelled))?;
+                let mut filtered_rows = None;
                 let page = if let Some(page) = reuse {
                     page
                 } else if let Some((column, value)) = &filter
@@ -368,6 +386,7 @@ pub(super) fn recompute_query_chart(
                         duration_ms: full.duration_ms,
                         truncated: full.truncated,
                     };
+                    let mut indices = Vec::new();
                     for (i, row) in full.rows.iter().enumerate() {
                         if cancelled() {
                             return None;
@@ -377,17 +396,23 @@ pub(super) fn recompute_query_chart(
                             other => other.display_raw() == *value,
                         });
                         if matches {
+                            if backend {
+                                indices.push(i);
+                            }
                             page.rows.push(row.clone());
                             page.identities
                                 .push(full.identities.get(i).cloned().flatten());
                         }
+                    }
+                    if backend {
+                        filtered_rows = Some(Arc::new(indices));
                     }
                     Arc::new(page)
                 } else {
                     full
                 };
                 let result = sql::compute_chart_data_until(&page, &config, None, cancelled);
-                Some((config, page, result))
+                Some((config, page, result, filtered_rows))
             })
             .await;
         let _ = owner.update(cx, |this, cx| {
@@ -409,7 +434,7 @@ pub(super) fn recompute_query_chart(
                 return;
             }
             q.chart_task = None;
-            let Some((config, page, result)) = job else {
+            let Some((config, page, result, filtered_rows)) = job else {
                 q.chart_error = Some(this.env.i18n.t("sqlite.chart.no_numeric"));
                 cx.notify();
                 return;
@@ -428,6 +453,7 @@ pub(super) fn recompute_query_chart(
             }
             if changed {
                 q.result = Some(page);
+                q.filtered_rows = filtered_rows;
                 if s.selected_cell
                     .as_ref()
                     .is_some_and(|cell| cell.inner_tab_id == inner)
@@ -650,12 +676,17 @@ impl SqliteWorkbenchEntity {
             self.env.i18n.t("sqlite.overview.title"),
             InnerTabKind::Overview(Default::default()),
             cx,
-        ) {
+        ) && self.sessions[&id].is_sqlite()
+        {
             self.refresh_overview_tab(id, cx);
         }
     }
 
     pub fn refresh_overview_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.session(id).is_some_and(|s| !s.is_sqlite()) {
+            self.refresh_backend(id, cx);
+            return;
+        }
         self.overview_job(id, false, cx);
     }
 
@@ -764,6 +795,9 @@ impl SqliteWorkbenchEntity {
 
 impl SqliteWorkbenchEntity {
     pub fn open_global_search(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if !self.session(id).is_some_and(SqliteTabSession::is_sqlite) {
+            return;
+        }
         let query_field = self.new_field("sqlite.search.placeholder", "", cx);
         let sub = cx.subscribe(&query_field, move |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Submit) {
@@ -988,7 +1022,7 @@ impl SqliteWorkbenchEntity {
         mode: CompareModalMode,
         cx: &mut Context<Self>,
     ) {
-        if let Some(s) = self.idle(id) {
+        if let Some(s) = self.idle(id).filter(|s| s.is_sqlite()) {
             s.close_popovers();
             s.compare_modal = Some(CompareModalState {
                 mode,
@@ -1209,6 +1243,9 @@ impl MockModalState {
 
 impl SqliteWorkbenchEntity {
     pub fn open_mock_modal(&mut self, id: TabId, table: Option<String>, cx: &mut Context<Self>) {
+        if !self.session(id).is_some_and(SqliteTabSession::is_sqlite) {
+            return;
+        }
         let row_count_field = self.new_field("sqlite.mock.rows", "100", cx);
         let seed_field = self.new_field("sqlite.mock.seed", "42", cx);
         let on_edit = move |this: &mut Self,
@@ -1401,7 +1438,9 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn open_codegen_modal(&mut self, id: TabId, cx: &mut Context<Self>) {
-        let Some(s) = self.idle(id) else { return };
+        let Some(s) = self.idle(id).filter(|s| s.is_sqlite()) else {
+            return;
+        };
         s.close_popovers();
         s.codegen_modal = Some(CodegenModalState {
             target: sql::CodegenTarget::Markdown,
@@ -1643,7 +1682,7 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn request_open_query_file(&mut self, id: TabId, cx: &mut Context<Self>) {
-        if self.session(id).is_some() {
+        if self.session(id).is_some_and(SqliteTabSession::can_query) {
             cx.emit(SqliteHostRequest::OpenQueryFile { tab_id: id });
         }
     }
@@ -1831,6 +1870,30 @@ impl SqliteWorkbenchEntity {
     }
 
     pub fn open_select_query_for_table(&mut self, id: TabId, table: &str, cx: &mut Context<Self>) {
+        if let Some(b) = self.session(id).and_then(SqliteTabSession::backend) {
+            let Some(path) = b.paths.get(table) else {
+                return;
+            };
+            let quote = match b.driver.capabilities().dialect.identifier_quote.as_str() {
+                "`" => '`',
+                _ => '"',
+            };
+            let quoted = path
+                .catalog
+                .iter()
+                .chain(&path.schema)
+                .chain([&path.name])
+                .map(|p| {
+                    format!(
+                        "{quote}{}{quote}",
+                        p.replace(quote, &format!("{quote}{quote}"))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(".");
+            self.open_query_tab(id, Some(format!("SELECT * FROM {quoted};")), cx);
+            return;
+        }
         let quoted = sql::quote_sqlite_ident(table);
         self.open_query_tab(id, Some(format!("SELECT * FROM {quoted} LIMIT 200;")), cx);
     }
@@ -1891,6 +1954,7 @@ impl SqliteWorkbenchEntity {
                 .get(row)
                 .and_then(Option::as_deref)
                 .and_then(|key| table.pending_edits.update_for(key, col_name))
+                .or_else(|| table.backend_value(row, col_name).map(Arc::as_ref))
                 .unwrap_or(raw_val);
             match value {
                 SqliteValue::Deferred { .. } => return,
@@ -2447,6 +2511,7 @@ impl SqliteWorkbenchEntity {
                 ("sql", "SQL INSERT (.sql)".to_owned()),
             ]
             .into_iter()
+            .filter(|(value, _)| s.can_transfer() && (s.is_sqlite() || *value != "sql"))
             .map(|(value, label)| DropdownOption {
                 value: value.to_owned(),
                 label,

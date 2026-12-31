@@ -542,9 +542,7 @@ impl SqliteWorkbenchView {
             .find(|t| t.id == inner_id)
             .and_then(|t| match &t.kind {
                 InnerTabKind::Table(tbl) => {
-                    let total =
-                        tbl.result.as_ref().and_then(|r| r.total_rows).unwrap_or(0) as usize;
-                    let total_pages = total.div_ceil(tbl.page_size.max(1)).max(1);
+                    let total_pages = tbl.page_bound();
                     Some((tbl.page_index + 1, total_pages, tbl.page_size))
                 }
                 _ => None,
@@ -1229,7 +1227,7 @@ impl SqliteWorkbenchView {
                         InnerTabKind::Table(t) => Some((
                             tab.id,
                             false,
-                            !t.pending_edits.is_empty() || t.data_grid.read(cx).is_editing(),
+                            t.has_changes() || t.data_grid.read(cx).is_editing(),
                         )),
                         _ => None,
                     }
@@ -1766,6 +1764,9 @@ impl SqliteWorkbenchView {
             }
         }
 
+        if !session.can_query() {
+            return strip.into_any_element();
+        }
         let add_entity = entity.clone();
         strip = strip.child(
             div()
@@ -1902,15 +1903,20 @@ impl SqliteWorkbenchView {
             (session.display_name.clone(), false)
         };
 
-        let can_export = session.active_tab().is_some_and(|tab| match &tab.kind {
-            InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
-            InnerTabKind::Query(q) => q.result.is_some(),
-            InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => false,
-        });
+        let can_export = session.can_transfer()
+            && session.active_tab().is_some_and(|tab| match &tab.kind {
+                InnerTabKind::Table(t) => t.mode == TableViewMode::Data && t.result.is_some(),
+                InnerTabKind::Query(q) => q.result.is_some(),
+                InnerTabKind::ErDiagram(_) | InnerTabKind::Overview(_) => false,
+            });
         let table_paging = session.active_tab().and_then(|tab| match &tab.kind {
             InnerTabKind::Table(t) if t.mode == TableViewMode::Data => {
-                let total_rows = t.result.as_ref().and_then(|r| r.total_rows).unwrap_or(0) as usize;
-                let total_pages = total_rows.div_ceil(t.page_size.max(1)).max(1);
+                let unknown = t.result.as_ref().is_some_and(|r| r.total_rows.is_none());
+                let total_rows = t.result.as_ref().map_or(0, |r| {
+                    r.total_rows
+                        .map_or(t.page_index * t.page_size + r.rows.len(), |n| n as usize)
+                });
+                let total_pages = t.page_bound();
                 let current_page = (t.page_index + 1).min(total_pages);
                 let start_row = if total_rows == 0 {
                     0
@@ -1927,7 +1933,8 @@ impl SqliteWorkbenchView {
                     total_rows,
                     t.page_size,
                     t.page_index > 0,
-                    end_row < total_rows,
+                    current_page < total_pages,
+                    unknown,
                 ))
             }
             _ => None,
@@ -1989,6 +1996,7 @@ impl SqliteWorkbenchView {
             page_size,
             can_prev,
             can_next,
+            unknown,
         )) = table_paging
         {
             let prev_entity = entity.clone();
@@ -2091,7 +2099,11 @@ impl SqliteWorkbenchView {
                                     cx.stop_propagation();
                                 }),
                             )
-                            .child(format!("{current_page} / {total_pages}")),
+                            .child(if unknown {
+                                current_page.to_string()
+                            } else {
+                                format!("{current_page} / {total_pages}")
+                            }),
                     )
                     .child(
                         div()
@@ -2122,12 +2134,11 @@ impl SqliteWorkbenchView {
                                     .text_color(rgb(theme.text_muted)),
                             ),
                     )
-                    .child(
-                        div()
-                            .pl(px(2.0))
-                            .opacity(0.75)
-                            .child(format!("{start_row}–{end_row} / {total_rows}")),
-                    ),
+                    .child(div().pl(px(2.0)).opacity(0.75).child(if unknown {
+                        format!("{start_row}–{end_row}")
+                    } else {
+                        format!("{start_row}–{end_row} / {total_rows}")
+                    })),
             );
         }
 
@@ -2313,7 +2324,7 @@ impl Render for SqliteWorkbenchView {
                 InnerTabKind::Table(table) => self.render_table_tab(
                     inner.id,
                     table,
-                    session.mode(),
+                    session,
                     &tokens,
                     &i18n,
                     &mono_font,
@@ -2394,40 +2405,45 @@ impl Render for SqliteWorkbenchView {
                         .items_center()
                         .justify_center()
                         .gap(px(8.0))
-                        .child(
-                            oxideterm_gpui_ui::button::button(
-                                &tokens,
-                                i18n.t("sqlite.query.new"),
-                                oxideterm_gpui_ui::button::ButtonTone::Primary,
+                        .when(session.can_query(), |row| {
+                            row.child(
+                                oxideterm_gpui_ui::button::button(
+                                    &tokens,
+                                    i18n.t("sqlite.query.new"),
+                                    oxideterm_gpui_ui::button::ButtonTone::Primary,
+                                )
+                                .h(px(28.0))
+                                .px(px(12.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        new_q_e
+                                            .update(cx, |s, cx| s.open_query_tab(tab_id, None, cx));
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             )
-                            .h(px(28.0))
-                            .px(px(12.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    new_q_e.update(cx, |s, cx| s.open_query_tab(tab_id, None, cx));
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                        )
-                        .child(
-                            oxideterm_gpui_ui::button::button(
-                                &tokens,
-                                i18n.t("sqlite.query.open_sql"),
-                                oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                        })
+                        .when(session.capabilities().is_none_or(|c| c.er_diagram), |row| {
+                            row.child(
+                                oxideterm_gpui_ui::button::button(
+                                    &tokens,
+                                    i18n.t("sqlite.query.open_sql"),
+                                    oxideterm_gpui_ui::button::ButtonTone::Secondary,
+                                )
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_, _, _, cx| {
+                                        open_q_e.update(cx, |s, cx| {
+                                            s.request_open_query_file(tab_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                    }),
+                                ),
                             )
-                            .h(px(28.0))
-                            .px(px(10.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_, _, _, cx| {
-                                    open_q_e.update(cx, |s, cx| {
-                                        s.request_open_query_file(tab_id, cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                        )
+                        })
                         .child(
                             oxideterm_gpui_ui::button::button(
                                 &tokens,
@@ -2745,7 +2761,8 @@ mod tests {
                     .read(app)
                     .session(id)
                     .unwrap()
-                    .worker
+                    .worker()
+                    .unwrap()
                     .submit(move |db| db.execute_sql(sql))
             });
             gpui::block_on(task).unwrap().0.unwrap();
