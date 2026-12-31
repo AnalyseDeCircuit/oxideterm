@@ -189,7 +189,7 @@ pub trait FileSystemBridge {
         Box::new(oxideterm_preview::UnsupportedAudioPreviewBackend)
     }
     fn release_preview(&self) {}
-    fn preview(&self, path: &str, cx: &App) -> FileIo<LocalPreview>;
+    fn preview(&self, path: &str, max_preview_size: u64, cx: &App) -> FileIo<LocalPreview>;
     fn preview_range(
         &self,
         path: &str,

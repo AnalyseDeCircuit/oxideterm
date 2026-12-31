@@ -195,6 +195,7 @@ pub(super) async fn load_remote_sftp_listing_inner(
 pub async fn load_remote_sftp_preview(
     backend: SftpRemoteBackend,
     path: &str,
+    max_preview_size: u64,
 ) -> Result<PreviewContent, String> {
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
         return runtime.preview(path, 0).await;
@@ -202,7 +203,13 @@ pub async fn load_remote_sftp_preview(
     if let SftpRemoteBackend::Container { runtime } = &backend {
         return runtime.preview(path, 0).await;
     }
-    oxideterm_sftp::load_sftp_preview(|| backend.acquire_transfer_sftp(), path, None).await
+    oxideterm_sftp::load_sftp_preview_with_max_size(
+        || backend.acquire_transfer_sftp(),
+        path,
+        None,
+        max_preview_size,
+    )
+    .await
 }
 
 pub async fn load_remote_sftp_preview_hex(
@@ -376,6 +383,7 @@ impl SftpWorkers<'_> {
         &self,
         backend: SftpRemoteBackend,
         path: String,
+        max_preview_size: u64,
         generation: u64,
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
     ) -> tokio::task::AbortHandle {
@@ -387,7 +395,7 @@ impl SftpWorkers<'_> {
             })
         });
         let task = runtime.spawn(async move {
-            let task = load_remote_sftp_preview(backend, &path);
+            let task = load_remote_sftp_preview(backend, &path, max_preview_size);
             let result = if let Some(context) = audit_request {
                 context.scope(task).await
             } else {

@@ -9,14 +9,21 @@ impl FileManagerView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let expanded = self.file_manager.read(cx).bookmarks_visible;
-        let (sidebar_locations, bookmarks, drives) = {
+        let (sidebar_locations, bookmarks, drives, recent_paths) = {
             let file_manager = self.file_manager.read(cx);
             (
                 file_manager.sidebar_locations.clone(),
                 file_manager.bookmarks.clone(),
                 file_manager.drives.clone(),
+                file_manager.recent_paths.clone(),
             )
         };
+        let visible_recent = Self::filtered_recent_sidebar_paths(
+            &recent_paths,
+            &sidebar_locations,
+            &bookmarks,
+            &drives,
+        );
         let modern = self.tokens.is_modern_shell();
         let mut panel = div()
             .relative()
@@ -81,16 +88,42 @@ impl FileManagerView {
             item_geometry = item_geometry.after_section_header();
         }
         for drive in &drives {
-            navigation = navigation.child(self.render_file_manager_sidebar_path_row(
-                drive.path.clone(),
-                drive.name.clone(),
-                LucideIcon::HardDrive,
-                theme.text_secondary,
+            let height = if drive.total_space > 0 {
+                FILE_MANAGER_SIDEBAR_DRIVE_ROW_HEIGHT
+            } else {
+                FILE_MANAGER_SIDEBAR_ROW_HEIGHT
+            };
+            navigation = navigation.child(self.render_file_manager_sidebar_drive_row(
+                drive,
                 has_background,
                 item_geometry,
                 cx,
             ));
-            item_geometry = item_geometry.next();
+            item_geometry = item_geometry.next_with_height(height);
+        }
+        if !visible_recent.is_empty() {
+            navigation = navigation.child(div().mt(px(10.0)).child(
+                self.render_file_manager_sidebar_section_header(
+                    self.i18n.t("fileManager.recentFolders"),
+                    false,
+                    false,
+                    cx,
+                ),
+            ));
+            item_geometry = item_geometry.after_section_header();
+            for path in visible_recent {
+                let label = Self::sidebar_folder_label(&path);
+                navigation = navigation.child(self.render_file_manager_sidebar_path_row(
+                    path,
+                    label,
+                    LucideIcon::Clock,
+                    theme.text_muted,
+                    has_background,
+                    item_geometry,
+                    cx,
+                ));
+                item_geometry = item_geometry.next();
+            }
         }
         panel = panel.child(navigation);
         if self.file_manager.read(cx).fs.device_name().is_none() {
@@ -242,6 +275,176 @@ impl FileManagerView {
                     cx.entity(),
                 ))
             })
+            .into_any_element()
+    }
+
+    fn filtered_recent_sidebar_paths(
+        recent: &[String],
+        locations: &[LocalSidebarLocation],
+        bookmarks: &[LocalBookmark],
+        drives: &[LocalDrive],
+    ) -> Vec<String> {
+        recent
+            .iter()
+            .filter(|path| {
+                !locations.iter().any(|l| &l.path == *path)
+                    && !bookmarks.iter().any(|b| &b.path == *path)
+                    && !drives.iter().any(|d| &d.path == *path)
+            })
+            .take(FILE_MANAGER_VISIBLE_RECENT_PATHS)
+            .cloned()
+            .collect()
+    }
+
+    fn sidebar_folder_label(path: &str) -> String {
+        let trimmed = path.trim_end_matches(['/', '\\']);
+        if trimmed.is_empty() {
+            return path.to_string();
+        }
+        std::path::Path::new(trimmed)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| trimmed.to_string())
+    }
+
+    fn render_file_manager_sidebar_drive_row(
+        &self,
+        drive: &LocalDrive,
+        has_background: bool,
+        item_geometry: FileManagerSidebarItemGeometry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if drive.total_space == 0 {
+            return self.render_file_manager_sidebar_path_row(
+                drive.path.clone(),
+                drive.name.clone(),
+                LucideIcon::HardDrive,
+                self.tokens.ui.text_secondary,
+                has_background,
+                item_geometry,
+                cx,
+            );
+        }
+        let modern = self.tokens.is_modern_shell();
+        let theme = self.tokens.ui;
+        let path = drive.path.clone();
+        let active = path == self.file_manager.read(cx).path;
+        let selection_surface = self.render_file_manager_sidebar_selection(active, item_geometry);
+        let row_hover = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            file_manager_hover_bg(theme.bg_hover, has_background)
+        };
+        let used_bytes = drive.total_space.saturating_sub(drive.available_space);
+        let used_ratio = (used_bytes as f32 / drive.total_space as f32).clamp(0.0, 1.0);
+        let bar_color = if used_ratio >= 0.90 {
+            theme.error
+        } else if used_ratio >= 0.75 {
+            theme.warning
+        } else {
+            theme.accent
+        };
+        let avail_text = format!(
+            "{} {}",
+            format_file_size(drive.available_space),
+            self.i18n.t("fileManager.available")
+        );
+
+        div()
+            .h(px(FILE_MANAGER_SIDEBAR_DRIVE_ROW_HEIGHT))
+            .mx(px(8.0))
+            .px(px(8.0))
+            .relative()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(if modern {
+                self.tokens.radii.md
+            } else {
+                self.tokens.radii.sm
+            }))
+            .bg(rgba(theme.bg << 8))
+            .when(!active || !modern, |row| {
+                row.hover(move |row| row.bg(row_hover))
+            })
+            .cursor_pointer()
+            .when_some(selection_surface, |row, surface| row.child(surface))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().flex_none().child(Self::render_lucide_icon(
+                        LucideIcon::HardDrive,
+                        FILE_MANAGER_ICON_MD,
+                        rgb(if active {
+                            theme.accent
+                        } else {
+                            theme.text_secondary
+                        }),
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(FILE_MANAGER_TEXT_SM))
+                            .when(modern && active, |label| {
+                                label.font_weight(gpui::FontWeight::MEDIUM)
+                            })
+                            .text_color(if active {
+                                rgb(if modern {
+                                    theme.text_heading
+                                } else {
+                                    theme.accent
+                                })
+                            } else {
+                                rgb(theme.text)
+                            })
+                            .child(drive.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                            .text_size(px(10.5))
+                            .text_color(rgb(theme.text_muted))
+                            .child(avail_text),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(3.0))
+                    .rounded_full()
+                    .bg(rgba((theme.border << 8) | 0x66))
+                    .overflow_hidden()
+                    .clip_rounded()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(used_ratio))
+                            .rounded_full()
+                            .bg(rgb(bar_color)),
+                    ),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.blur_file_manager_inline_inputs(cx);
+                    this.begin_file_manager_sidebar_transition(&path, item_geometry, cx);
+                    this.set_file_manager_path(path.clone(), cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .into_any_element()
     }
 
@@ -556,12 +759,13 @@ impl FileManagerView {
         path: &str,
         cx: &App,
     ) -> Option<FileManagerSidebarItemGeometry> {
-        let (sidebar_locations, bookmarks, drives) = {
+        let (sidebar_locations, bookmarks, drives, recent_paths) = {
             let file_manager = self.file_manager.read(cx);
             (
                 file_manager.sidebar_locations.clone(),
                 file_manager.bookmarks.clone(),
                 file_manager.drives.clone(),
+                file_manager.recent_paths.clone(),
             )
         };
         let mut item_geometry = FileManagerSidebarItemGeometry::FIRST;
@@ -582,7 +786,27 @@ impl FileManagerView {
             if drive.path == path {
                 return Some(item_geometry);
             }
-            item_geometry = item_geometry.next();
+            let height = if drive.total_space > 0 {
+                FILE_MANAGER_SIDEBAR_DRIVE_ROW_HEIGHT
+            } else {
+                FILE_MANAGER_SIDEBAR_ROW_HEIGHT
+            };
+            item_geometry = item_geometry.next_with_height(height);
+        }
+        let visible_recent = Self::filtered_recent_sidebar_paths(
+            &recent_paths,
+            &sidebar_locations,
+            &bookmarks,
+            &drives,
+        );
+        if !visible_recent.is_empty() {
+            item_geometry = item_geometry.after_section_header();
+            for recent in &visible_recent {
+                if recent == path {
+                    return Some(item_geometry);
+                }
+                item_geometry = item_geometry.next();
+            }
         }
         None
     }

@@ -2014,6 +2014,8 @@
       "concurrent": "Maks. jednoczesnych transferów",
       "concurrent_hint": "Maksymalna liczba jednoczesnych transferów plików (1–10)",
       "directory_parallelism": "Równoległość transferu katalogów",
+      "preview_max_size": "Limit rozmiaru podglądu SFTP",
+      "local_preview_max_size": "Limit rozmiaru podglądu lokalnego",
       "directory_parallelism_hint": "Liczba plików przesyłanych jednocześnie podczas rekurencyjnego przesyłania lub pobierania folderu. Równoległość pozostaje aktywna przy włączonym limicie prędkości.",
       "bandwidth": "Ograniczanie przepustowości",
       "bandwidth_hint": "Ogranicz prędkość przesyłania/pobierania na transfer. Równoległe zadania w ramach jednego transferu katalogu współdzielą skonfigurowany limit.",

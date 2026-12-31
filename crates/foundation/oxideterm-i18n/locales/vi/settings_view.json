@@ -1970,6 +1970,8 @@
       "concurrent": "Số lượng truyền đồng thời tối đa",
       "concurrent_hint": "Số lượng file truyền đồng thời tối đa (1-10)",
       "directory_parallelism": "Độ song song khi truyền thư mục",
+      "preview_max_size": "Giới hạn kích thước xem trước SFTP",
+      "local_preview_max_size": "Giới hạn kích thước xem trước cục bộ",
       "directory_parallelism_hint": "Số tệp được truyền cùng lúc khi tải lên hoặc tải xuống thư mục đệ quy. Mức song song này vẫn được duy trì khi bật giới hạn tốc độ.",
       "bandwidth": "Giới hạn băng thông",
       "bandwidth_hint": "Giới hạn tốc độ tải lên/tải xuống cho mỗi lượt truyền. Các tác vụ song song trong cùng một lượt truyền thư mục dùng chung giới hạn đã cấu hình.",

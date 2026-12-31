@@ -175,6 +175,7 @@
     "officeFailedLoadDocument": "Falha ao carregar documento",
     "officeUnsupportedType": "Tipo de documento Office não suportado",
     "videoInitializing": "Inicializando a reprodução nativa de vídeo.",
-    "fontPreviewSample": "À noite, vovô Kowalsky vê o ímã cair no pé do pinguim queixoso."
+    "fontPreviewSample": "À noite, vovô Kowalsky vê o ímã cair no pé do pinguim queixoso.",
+    "recentFolders": "Recentes"
   }
 }

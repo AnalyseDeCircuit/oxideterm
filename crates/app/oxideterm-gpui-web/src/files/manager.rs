@@ -254,9 +254,10 @@ impl FileSystemBridge for DeviceManager {
     fn release_preview(&self) {
         self.preview.borrow_mut().take();
     }
-    fn preview(&self, path: &str, _cx: &App) -> FileIo<LocalPreview> {
+    fn preview(&self, path: &str, max_preview_size: u64, _cx: &App) -> FileIo<LocalPreview> {
         self.release_preview();
         let (root, path, slot) = (self.root.clone(), path.to_owned(), self.preview.clone());
+        let max_preview_size = max_preview_size.max(1);
         FileIo::Pending(Box::pin(async move {
             let result = async {
                 let file = root.snapshot(&path).await.map_err(err)?;
@@ -283,14 +284,15 @@ impl FileSystemBridge for DeviceManager {
                         size,
                         language: preview::language(&path),
                     }
-                } else if size > MAX_PREVIEW_SIZE {
+                } else if size > max_preview_size {
                     LocalPreview::TooLarge { size }
                 } else {
                     let mut bytes = prefix;
                     if (bytes.len() as u64) < size {
                         bytes.extend(slice(&open.file, bytes.len() as u64, size).await?);
                     }
-                    let p = preview::local_preview_bytes(&path, &bytes);
+                    let p =
+                        preview::local_preview_bytes_with_max_size(&path, &bytes, max_preview_size);
                     match &p {
                         LocalPreview::Image { .. } => {
                             open.image = ImageFormat::from_mime_type(&mime)

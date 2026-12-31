@@ -372,8 +372,8 @@ impl FileSystemBridge for MemoryFs {
                 .map_err(|_| "sftp.toast.download_failed".into())
         })())
     }
-    fn preview(&self, p: &str, _cx: &App) -> FileIo<LocalPreview> {
-        FileIo::Ready(self.local_preview(p))
+    fn preview(&self, p: &str, max_preview_size: u64, _cx: &App) -> FileIo<LocalPreview> {
+        FileIo::Ready(self.local_preview(p, max_preview_size))
     }
     fn preview_range(
         &self,

@@ -5,8 +5,9 @@ use oxideterm_local_files::{
     copy_dropped_local_files, create_local_file, create_local_folder, delete_local_entries,
     duplicate_local_files, extract_local_archive_audited, home_path, load_local_bookmarks,
     local_drives, local_file_audit_context, local_file_operation, local_file_properties_until,
-    local_sidebar_locations, open_local_preview, open_path_external, paste_local_files,
-    rename_local_entry, reveal_path_external, save_local_bookmarks, unique_copy_path,
+    local_sidebar_locations, open_local_preview_with_max_size, open_path_external,
+    paste_local_files, rename_local_entry, reveal_path_external, save_local_bookmarks,
+    unique_copy_path,
 };
 
 #[derive(Default)]
@@ -199,14 +200,17 @@ impl FileSystemBridge for DesktopFileSystem {
         self.current.borrow_mut().take();
     }
 
-    fn preview(&self, path: &str, cx: &App) -> FileIo<LocalPreview> {
+    fn preview(&self, path: &str, max_preview_size: u64, cx: &App) -> FileIo<LocalPreview> {
         self.release_preview();
         let slot = self.current.clone();
         let path = path.to_owned();
         let audit = local_file_operation("file_preview", &path);
         let task = cx.background_executor().spawn(async move {
-            let (preview, metadata, mut reader) =
-                open_local_preview(&path, oxideterm_preview::inspection_mime_type);
+            let (preview, metadata, mut reader) = open_local_preview_with_max_size(
+                &path,
+                max_preview_size,
+                oxideterm_preview::inspection_mime_type,
+            );
             let font = if matches!(preview, LocalPreview::Font { .. }) {
                 reader.take().map(LocalPreviewReader::into_bytes)
             } else {

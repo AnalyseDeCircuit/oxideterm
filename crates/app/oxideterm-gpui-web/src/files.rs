@@ -176,7 +176,12 @@ impl Workspace {
     }
 }
 
-fn frame(t: ThemeTokens, i: &I18n, ui_font: &SharedString) -> FileManagerEnvironment {
+fn frame(
+    t: ThemeTokens,
+    i: &I18n,
+    ui_font: &SharedString,
+    preview_max_size_bytes: u64,
+) -> FileManagerEnvironment {
     FileManagerEnvironment {
         tokens: t,
         i18n: i.clone(),
@@ -199,6 +204,7 @@ fn frame(t: ThemeTokens, i: &I18n, ui_font: &SharedString) -> FileManagerEnviron
         caret_visible: true,
         ime: Default::default(),
         bookmarks_width: 180,
+        preview_max_size_bytes,
     }
 }
 impl FileViews {

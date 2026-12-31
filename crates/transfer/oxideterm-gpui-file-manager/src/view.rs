@@ -115,6 +115,10 @@ const FILE_MANAGER_BREADCRUMB_ACTIVE_ALPHA: u32 = 0x4d; // Tauri bg-theme-bg-hov
 const FILE_MANAGER_BREADCRUMB_HOVER_ALPHA: u32 = 0x80; // Tauri hover:bg-theme-bg-hover/50.
 const FILE_MANAGER_DIALOG_BORDER_ALPHA: u32 = 0x99;
 
+const FILE_MANAGER_SIDEBAR_DRIVE_ROW_HEIGHT: f32 = 44.0;
+const FILE_MANAGER_MAX_RECENT_PATHS: usize = 8;
+const FILE_MANAGER_VISIBLE_RECENT_PATHS: usize = 5;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FileManagerSidebarItemGeometry {
     transition_index: usize,
@@ -128,11 +132,15 @@ impl FileManagerSidebarItemGeometry {
     };
 
     fn next(self) -> Self {
-        // Sidebar rows have a fixed height, so their relative motion remains
-        // stable even when the scroll viewport itself moves.
+        self.next_with_height(FILE_MANAGER_SIDEBAR_ROW_HEIGHT)
+    }
+
+    fn next_with_height(self, height: f32) -> Self {
+        // Sidebar rows track their exact height so relative motion stays
+        // stable even when drives render an extra capacity bar.
         Self {
             transition_index: self.transition_index + 1,
-            top: self.top + FILE_MANAGER_SIDEBAR_ROW_HEIGHT,
+            top: self.top + height,
         }
     }
 
@@ -418,6 +426,7 @@ pub struct FileManagerState {
     bookmark_edits: actions::bookmarks::BookmarkEdits,
     pub(super) sidebar_locations: Vec<LocalSidebarLocation>,
     pub(super) drives: Vec<LocalDrive>,
+    pub(super) recent_paths: Vec<String>,
     pub(super) bookmarks_path: PathBuf,
     pub(super) bookmarks_visible: bool,
     bookmarks_surface_size: Option<(gpui::WindowId, gpui::Size<Pixels>)>,
@@ -513,6 +522,7 @@ impl FileManagerState {
             bookmark_edits: Default::default(),
             sidebar_locations: Vec::new(),
             drives: Vec::new(),
+            recent_paths: Vec::new(),
             bookmarks_path,
             bookmarks_visible: true,
             bookmarks_surface_size: None,
@@ -907,6 +917,12 @@ impl FileManagerState {
     ) {
         let normalized = normalize_local_path(&path);
         if self.path != normalized {
+            if !self.path.is_empty() {
+                let previous = self.path.clone();
+                self.recent_paths.retain(|p| p != &previous);
+                self.recent_paths.insert(0, previous);
+                self.recent_paths.truncate(FILE_MANAGER_MAX_RECENT_PATHS);
+            }
             self.clear_files();
             self.filter.clear();
         }
@@ -1896,6 +1912,7 @@ fn test_views(
         caret_visible: false,
         ime: Default::default(),
         bookmarks_width: FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH,
+        preview_max_size_bytes: oxideterm_local_files::MAX_PREVIEW_SIZE,
     };
     let bindings = FileManagerBindings {
         frame: Rc::new(|_| None),

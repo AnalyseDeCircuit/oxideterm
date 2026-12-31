@@ -175,6 +175,7 @@
     "officeFailedLoadDocument": "Échec du chargement du document",
     "officeUnsupportedType": "Type de document Office non pris en charge",
     "videoInitializing": "Initialisation de la lecture vidéo native.",
-    "fontPreviewSample": "Voix ambiguë d’un cœur qui, au zéphyr, préfère les jattes de kiwis."
+    "fontPreviewSample": "Voix ambiguë d’un cœur qui, au zéphyr, préfère les jattes de kiwis.",
+    "recentFolders": "Récents"
   }
 }

@@ -933,7 +933,11 @@ impl FileManagerView {
                 cx,
             );
         }
-        let work = self.file_manager.read(cx).fs.preview(&entry.path, cx);
+        let work =
+            self.file_manager
+                .read(cx)
+                .fs
+                .preview(&entry.path, self.preview_max_size_bytes, cx);
         let task = work.deliver(self, cx, move |this, preview, cx| {
             this.show_file_preview(entry, preview, cx)
         });

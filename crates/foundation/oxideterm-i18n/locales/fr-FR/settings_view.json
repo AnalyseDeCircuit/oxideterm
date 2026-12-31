@@ -1992,6 +1992,8 @@
       "concurrent": "Transferts simultanés max",
       "concurrent_hint": "Nombre maximum de transferts de fichiers simultanés (1-10)",
       "directory_parallelism": "Parallélisme des transferts de dossiers",
+      "preview_max_size": "Limite de taille d’aperçu SFTP",
+      "local_preview_max_size": "Limite de taille d’aperçu local",
       "directory_parallelism_hint": "Nombre de fichiers transférés en même temps lors de l'envoi ou du téléchargement récursif d'un dossier. Ce parallélisme reste actif lorsque la limitation de débit est activée.",
       "bandwidth": "Limitation de bande passante",
       "bandwidth_hint": "Limite la vitesse d'envoi/de téléchargement par transfert. Les tâches parallèles d'un transfert de dossier partagent cette limite.",

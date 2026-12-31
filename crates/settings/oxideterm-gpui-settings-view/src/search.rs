@@ -876,6 +876,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             &[
                 "settings_view.sftp.concurrent",
                 "settings_view.sftp.directory_parallelism",
+                "settings_view.sftp.preview_max_size",
+                "settings_view.sftp.local_preview_max_size",
                 "settings_view.sftp.bandwidth",
                 "settings_view.sftp.speed_limit",
                 "settings_view.sftp.bandwidth_hint",

@@ -60,11 +60,23 @@ pub async fn load_sftp_preview<F>(
 where
     F: Future<Output = Result<SftpSession, String>>,
 {
+    load_sftp_preview_with_max_size(acquire, path, offset, crate::constants::MAX_PREVIEW_SIZE).await
+}
+
+pub async fn load_sftp_preview_with_max_size<F>(
+    acquire: impl Fn() -> F,
+    path: &str,
+    offset: Option<u64>,
+    max_preview_size: u64,
+) -> Result<PreviewContent, String>
+where
+    F: Future<Output = Result<SftpSession, String>>,
+{
     let session = acquire().await?;
-    match read_preview(&session, path, offset).await {
+    match read_preview(&session, path, offset, max_preview_size).await {
         Err(error) if error.is_channel_recoverable() => {
             let session = acquire().await?;
-            read_preview(&session, path, offset)
+            read_preview(&session, path, offset, max_preview_size)
                 .await
                 .map_err(|error| error.to_string())
         }
@@ -76,9 +88,10 @@ async fn read_preview(
     session: &SftpSession,
     path: &str,
     offset: Option<u64>,
+    max_preview_size: u64,
 ) -> Result<PreviewContent, SftpError> {
     session
-        .browser_preview(path, offset.unwrap_or_default())
+        .browser_preview_with_max_size(path, offset.unwrap_or_default(), max_preview_size)
         .await
 }
 

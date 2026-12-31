@@ -174,6 +174,8 @@ pub enum SettingsSelect {
     SftpExternalEditConflict,
     SftpConcurrent,
     SftpDirectoryParallelism,
+    SftpPreviewMaxSize,
+    LocalPreviewMaxSize,
     SftpConflict,
     TerminalSemanticScheme,
     SemanticSchemeRuleClass(usize),

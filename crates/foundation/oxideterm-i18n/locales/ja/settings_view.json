@@ -1970,6 +1970,8 @@
       "concurrent": "最大同時転送数",
       "concurrent_hint": "同時ファイル転送の最大数（1-10）",
       "directory_parallelism": "ディレクトリ転送の並列度",
+      "preview_max_size": "SFTP プレビューサイズ上限",
+      "local_preview_max_size": "ローカルプレビューサイズ上限",
       "directory_parallelism_hint": "フォルダを再帰的にアップロードまたはダウンロードするときに同時転送するファイル数です。速度制限が有効な場合も、この並列度は維持されます。",
       "bandwidth": "帯域幅制限",
       "bandwidth_hint": "転送ごとのアップロード/ダウンロード速度を制限します。1つのフォルダ転送内の並列処理は、設定された速度制限を共有します。",

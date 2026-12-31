@@ -171,6 +171,7 @@
     "officeFailedLoadDocument": "Tải tài liệu thất bại",
     "officeUnsupportedType": "Loại tài liệu Office không được hỗ trợ",
     "videoInitializing": "Đang khởi tạo trình phát video gốc.",
-    "fontPreviewSample": "Tôi có thể ăn thủy tinh mà không hại gì. 0123456789"
+    "fontPreviewSample": "Tôi có thể ăn thủy tinh mà không hại gì. 0123456789",
+    "recentFolders": "Gần đây"
   }
 }

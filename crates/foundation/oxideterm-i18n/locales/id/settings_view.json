@@ -1970,6 +1970,8 @@
       "concurrent": "Transfer Serentak Maksimum",
       "concurrent_hint": "Jumlah maksimum transfer file secara bersamaan (1-10)",
       "directory_parallelism": "Paralelisme Transfer Direktori",
+      "preview_max_size": "Batas ukuran pratinjau SFTP",
+      "local_preview_max_size": "Batas ukuran pratinjau lokal",
       "directory_parallelism_hint": "Jumlah file yang ditransfer secara bersamaan saat unggah atau unduh folder rekursif. Paralelisme tetap aktif saat pembatasan kecepatan diaktifkan.",
       "bandwidth": "Pembatasan Bandwidth",
       "bandwidth_hint": "Batasi kecepatan unggah/unduh per transfer. Worker paralel dalam satu transfer direktori berbagi batas yang dikonfigurasi.",

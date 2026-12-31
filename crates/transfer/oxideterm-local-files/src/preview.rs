@@ -18,13 +18,14 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
 pub struct LocalPreviewReader {
     file: std::io::BufReader<std::fs::File>,
     size: u64,
+    max_preview_size: u64,
     position: u64,
     modified: Option<std::time::SystemTime>,
 }
 
 impl LocalPreviewReader {
     pub fn into_bytes(mut self) -> Result<Vec<u8>, String> {
-        if self.size > MAX_PREVIEW_SIZE {
+        if self.size > self.max_preview_size {
             return Err("File exceeds preview size".into());
         }
         self.read_range(0, self.size)
@@ -76,7 +77,20 @@ pub fn open_local_preview(
     Option<LocalPreviewMetadata>,
     Option<LocalPreviewReader>,
 ) {
+    open_local_preview_with_max_size(path, MAX_PREVIEW_SIZE, detect)
+}
+
+pub fn open_local_preview_with_max_size(
+    path: &str,
+    max_preview_size: u64,
+    detect: impl FnOnce(&str, &[u8]) -> Option<&'static str>,
+) -> (
+    LocalPreview,
+    Option<LocalPreviewMetadata>,
+    Option<LocalPreviewReader>,
+) {
     use std::io::BufRead;
+    let max_preview_size = max_preview_size.max(1);
     let result = (|| -> std::io::Result<_> {
         let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
         let metadata = file.get_ref().metadata()?;
@@ -88,7 +102,7 @@ pub fn open_local_preview(
             .unwrap_or("")
             .to_ascii_lowercase();
         let preview = if let Some(mime) = detect(&ext, &sample[..sample.len().min(64)]) {
-            if size > MAX_PREVIEW_SIZE {
+            if size > max_preview_size {
                 LocalPreview::TooLarge { size }
             } else {
                 LocalPreview::Document {
@@ -97,7 +111,7 @@ pub fn open_local_preview(
                 }
             }
         } else {
-            classify_local_preview(path, &metadata, &mut file)
+            classify_local_preview(path, &metadata, &mut file, max_preview_size)
         };
         let reader = matches!(
             preview,
@@ -106,6 +120,7 @@ pub fn open_local_preview(
         .then(|| LocalPreviewReader {
             file,
             size,
+            max_preview_size,
             position: 0,
             modified: metadata.modified().ok(),
         });
@@ -118,6 +133,7 @@ fn classify_local_preview(
     path: &str,
     metadata: &std::fs::Metadata,
     file: &mut std::io::BufReader<std::fs::File>,
+    max_preview_size: u64,
 ) -> LocalPreview {
     use std::io::BufRead;
     let path_ref = Path::new(path);
@@ -129,7 +145,7 @@ fn classify_local_preview(
     let file_size = metadata.len();
 
     if image_extensions().contains(&ext.as_str()) {
-        if file_size > MAX_PREVIEW_SIZE {
+        if file_size > max_preview_size {
             return LocalPreview::TooLarge { size: file_size };
         }
         return LocalPreview::Image {
@@ -150,7 +166,7 @@ fn classify_local_preview(
         };
     }
     if font_extensions().contains(&ext.as_str()) {
-        if file_size > MAX_PREVIEW_SIZE {
+        if file_size > max_preview_size {
             return LocalPreview::TooLarge { size: file_size };
         }
         return LocalPreview::Font {
@@ -165,9 +181,9 @@ fn classify_local_preview(
                 .is_ok_and(|b| b.starts_with(b"SQLite format 3\0")));
     if ext == "pdf" || sqlite {
         let max_size = if sqlite {
-            MAX_PREVIEW_SIZE
+            max_preview_size
         } else {
-            MAX_PDF_PREVIEW_SIZE
+            max_preview_size.max(MAX_PDF_PREVIEW_SIZE)
         };
         if file_size > max_size {
             return LocalPreview::TooLarge { size: file_size };
@@ -208,16 +224,16 @@ fn classify_local_preview(
             Err(error) => LocalPreview::Error(error.to_string()),
         };
     }
-    if file_size > MAX_PREVIEW_SIZE {
+    if file_size > max_preview_size {
         return LocalPreview::TooLarge { size: file_size };
     }
     let mut bytes = Vec::with_capacity(file_size as usize);
     match file
-        .take(MAX_PREVIEW_SIZE + 1)
+        .take(max_preview_size + 1)
         .read_to_end(&mut bytes)
         .map(|_| bytes)
     {
-        Ok(bytes) if bytes.len() as u64 > MAX_PREVIEW_SIZE => LocalPreview::TooLarge {
+        Ok(bytes) if bytes.len() as u64 > max_preview_size => LocalPreview::TooLarge {
             size: bytes.len() as u64,
         },
         Ok(bytes) if bytes.is_empty() => LocalPreview::Text {

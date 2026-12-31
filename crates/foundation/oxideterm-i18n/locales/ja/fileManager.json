@@ -171,6 +171,7 @@
     "officeFailedLoadDocument": "文書の読み込みに失敗しました",
     "officeUnsupportedType": "サポートされていない Office 文書タイプ",
     "videoInitializing": "ネイティブ動画再生を初期化しています。",
-    "fontPreviewSample": "いろはにほへと ちりぬるを わかよたれそ つねならむ 0123456789"
+    "fontPreviewSample": "いろはにほへと ちりぬるを わかよたれそ つねならむ 0123456789",
+    "recentFolders": "最近アクセス"
   }
 }

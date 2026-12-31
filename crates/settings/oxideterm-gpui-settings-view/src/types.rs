@@ -159,6 +159,8 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::SftpExternalEditConflict => SelectAnchorId::SettingsSftpExternalEditConflict,
             Self::SftpConcurrent => SelectAnchorId::SettingsSftpConcurrent,
             Self::SftpDirectoryParallelism => SelectAnchorId::SettingsSftpDirectoryParallelism,
+            Self::SftpPreviewMaxSize => SelectAnchorId::SettingsSftpPreviewMaxSize,
+            Self::LocalPreviewMaxSize => SelectAnchorId::SettingsLocalPreviewMaxSize,
             Self::SftpConflict => SelectAnchorId::SettingsSftpConflict,
             Self::TerminalSemanticScheme => SelectAnchorId::SettingsTerminalSemanticScheme,
             Self::SemanticSchemeRuleClass(index) => {

@@ -5,23 +5,24 @@ impl SftpSession {
         extension: &str,
         mime_type: &str,
         file_size: u64,
+        max_preview_size: u64,
     ) -> Result<PreviewContent, SftpError> {
-        if file_size > constants::MAX_TEXT_PREVIEW_SIZE {
+        if file_size > max_preview_size {
             return Ok(PreviewContent::TooLarge {
                 size: file_size,
-                max_size: constants::MAX_TEXT_PREVIEW_SIZE,
+                max_size: max_preview_size,
                 recommend_download: true,
             });
         }
         let mut content = Zeroizing::new(Vec::with_capacity(file_size as usize));
         reader
-            .take(constants::MAX_TEXT_PREVIEW_SIZE + 1)
+            .take(max_preview_size + 1)
             .read_to_end(&mut content)
             .await?;
-        if content.len() as u64 > constants::MAX_TEXT_PREVIEW_SIZE {
+        if content.len() as u64 > max_preview_size {
             return Ok(PreviewContent::TooLarge {
                 size: content.len() as u64,
-                max_size: constants::MAX_TEXT_PREVIEW_SIZE,
+                max_size: max_preview_size,
                 recommend_download: true,
             });
         }
@@ -43,11 +44,12 @@ impl SftpSession {
         path: &str,
         size: u64,
         mime_type: &str,
+        max_preview_size: u64,
     ) -> Result<PreviewContent, SftpError> {
-        if size > constants::MAX_PREVIEW_SIZE {
+        if size > max_preview_size {
             return Ok(PreviewContent::TooLarge {
                 size,
-                max_size: constants::MAX_PREVIEW_SIZE,
+                max_size: max_preview_size,
                 recommend_download: true,
             });
         }
@@ -60,8 +62,15 @@ impl SftpSession {
                 mime_type: mime_type.to_string(),
             });
         }
-        self.preview_asset(reader, path, size, mime_type, AssetFileKind::Image)
-            .await
+        self.preview_asset(
+            reader,
+            path,
+            size,
+            mime_type,
+            AssetFileKind::Image,
+            max_preview_size,
+        )
+        .await
     }
 
     async fn preview_asset(
@@ -71,14 +80,9 @@ impl SftpSession {
         size: u64,
         mime_type: &str,
         kind: AssetFileKind,
+        max_preview_size: u64,
     ) -> Result<PreviewContent, SftpError> {
-        let max_size = match kind {
-            AssetFileKind::Audio | AssetFileKind::Video => constants::MAX_MEDIA_PREVIEW_SIZE,
-            AssetFileKind::Office => constants::MAX_OFFICE_CONVERT_SIZE,
-            AssetFileKind::Image | AssetFileKind::Font | AssetFileKind::Document => {
-                constants::MAX_PREVIEW_SIZE
-            }
-        };
+        let max_size = max_preview_size;
         if size > max_size {
             return Ok(PreviewContent::TooLarge {
                 size,

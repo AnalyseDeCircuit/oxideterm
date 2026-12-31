@@ -8,34 +8,61 @@ impl SftpSession {
         path: &str,
         offset: u64,
     ) -> Result<PreviewContent, SftpError> {
-        use base64::Engine;
-        Ok(match self.browser_preview(path, offset).await? {
-            PreviewContent::ImageBytes { data, mime_type } => PreviewContent::Image {
-                data: base64::engine::general_purpose::STANDARD.encode(data),
-                mime_type,
-            },
-            PreviewContent::BinaryPage {
-                bytes,
-                total_size,
-                offset,
-                chunk_size,
-                ..
-            } => PreviewContent::Hex {
-                data: generate_hex_dump(&bytes, offset),
-                total_size,
-                offset,
-                chunk_size,
-                has_more: offset + chunk_size < total_size,
-            },
-            other => other,
-        })
+        self.preview_with_offset_and_max_size(path, offset, constants::MAX_PREVIEW_SIZE)
+            .await
     }
 
+    pub async fn preview_with_offset_and_max_size(
+        &self,
+        path: &str,
+        offset: u64,
+        max_preview_size: u64,
+    ) -> Result<PreviewContent, SftpError> {
+        use base64::Engine;
+        Ok(
+            match self
+                .browser_preview_with_max_size(path, offset, max_preview_size)
+                .await?
+            {
+                PreviewContent::ImageBytes { data, mime_type } => PreviewContent::Image {
+                    data: base64::engine::general_purpose::STANDARD.encode(data),
+                    mime_type,
+                },
+                PreviewContent::BinaryPage {
+                    bytes,
+                    total_size,
+                    offset,
+                    chunk_size,
+                    ..
+                } => PreviewContent::Hex {
+                    data: generate_hex_dump(&bytes, offset),
+                    total_size,
+                    offset,
+                    chunk_size,
+                    has_more: offset + chunk_size < total_size,
+                },
+                other => other,
+            },
+        )
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn browser_preview(
         &self,
         path: &str,
         offset: u64,
     ) -> Result<PreviewContent, SftpError> {
+        self.browser_preview_with_max_size(path, offset, constants::MAX_PREVIEW_SIZE)
+            .await
+    }
+
+    pub(crate) async fn browser_preview_with_max_size(
+        &self,
+        path: &str,
+        offset: u64,
+        max_preview_size: u64,
+    ) -> Result<PreviewContent, SftpError> {
+        let max_preview_size = max_preview_size.max(1);
         let audit = self.audit_operation("file_preview", path);
         let audit_result = async {
             let canonical_path = self.resolve_path(path).await?;
@@ -77,6 +104,7 @@ impl SftpSession {
                         file_size,
                         mime,
                         AssetFileKind::Document,
+                        max_preview_size,
                     )
                     .await;
             }
@@ -85,10 +113,10 @@ impl SftpSession {
                 || (matches!(extension.as_str(), "db" | "db3")
                     && header.starts_with(b"SQLite format 3\0"));
             if sqlite {
-                if file_size > constants::MAX_PREVIEW_SIZE {
+                if file_size > max_preview_size {
                     return Ok(PreviewContent::TooLarge {
                         size: file_size,
-                        max_size: constants::MAX_PREVIEW_SIZE,
+                        max_size: max_preview_size,
                         recommend_download: true,
                     });
                 }
@@ -96,7 +124,7 @@ impl SftpSession {
                     return Ok(sqlite_snapshot_unavailable());
                 }
                 let downloaded = self
-                    .download_to_temp(reader, &canonical_path, constants::MAX_PREVIEW_SIZE)
+                    .download_to_temp(reader, &canonical_path, max_preview_size)
                     .await?;
                 // Restore RAII ownership during the post-download checks and cancellation boundary.
                 let temp =
@@ -124,12 +152,12 @@ impl SftpSession {
 
             if is_text_extension(&extension) {
                 return self
-                    .preview_text(reader, &extension, &mime_type, file_size)
+                    .preview_text(reader, &extension, &mime_type, file_size, max_preview_size)
                     .await;
             }
             if file_name.starts_with('.') && extension.is_empty() {
                 return self
-                    .preview_text(reader, "conf", &mime_type, file_size)
+                    .preview_text(reader, "conf", &mime_type, file_size, max_preview_size)
                     .await;
             }
             if extension == "pdf" || mime_type == "application/pdf" {
@@ -140,6 +168,7 @@ impl SftpSession {
                         file_size,
                         &mime_type,
                         AssetFileKind::Document,
+                        max_preview_size,
                     )
                     .await;
             }
@@ -151,6 +180,7 @@ impl SftpSession {
                         file_size,
                         &mime_type,
                         AssetFileKind::Office,
+                        max_preview_size,
                     )
                     .await;
             }
@@ -163,12 +193,19 @@ impl SftpSession {
                         file_size,
                         &font_mime_type,
                         AssetFileKind::Font,
+                        max_preview_size,
                     )
                     .await;
             }
             if mime_type.starts_with("image/") {
                 return self
-                    .preview_image(reader, &canonical_path, file_size, &mime_type)
+                    .preview_image(
+                        reader,
+                        &canonical_path,
+                        file_size,
+                        &mime_type,
+                        max_preview_size,
+                    )
                     .await;
             }
             if mime_type.starts_with("video/")
@@ -184,6 +221,7 @@ impl SftpSession {
                         file_size,
                         &mime_type,
                         AssetFileKind::Video,
+                        max_preview_size,
                     )
                     .await;
             }
@@ -200,6 +238,7 @@ impl SftpSession {
                         file_size,
                         &mime_type,
                         AssetFileKind::Audio,
+                        max_preview_size,
                     )
                     .await;
             }
@@ -215,15 +254,15 @@ impl SftpSession {
                 );
             if is_text_mime {
                 return self
-                    .preview_text(reader, &extension, &mime_type, file_size)
+                    .preview_text(reader, &extension, &mime_type, file_size, max_preview_size)
                     .await;
             }
             if (extension.is_empty() || mime_type == "application/octet-stream")
-                && file_size <= constants::MAX_TEXT_PREVIEW_SIZE
+                && file_size <= max_preview_size
             {
                 if is_likely_text_content(&header) {
                     return self
-                        .preview_text(reader, "txt", "text/plain", file_size)
+                        .preview_text(reader, "txt", "text/plain", file_size, max_preview_size)
                         .await;
                 }
             }

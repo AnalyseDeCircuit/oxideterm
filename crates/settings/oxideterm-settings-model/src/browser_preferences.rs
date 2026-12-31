@@ -256,6 +256,14 @@ struct FileBrowser {
     #[serde(default)]
     sort_case_sensitive: bool,
     session_fraction: f32,
+    #[serde(default = "default_preview_max_size_mb")]
+    preview_max_size_mb: i64,
+    #[serde(default = "default_preview_max_size_mb")]
+    local_preview_max_size_mb: i64,
+}
+
+fn default_preview_max_size_mb() -> i64 {
+    DEFAULT_SFTP_PREVIEW_MAX_SIZE_MB
 }
 
 impl Default for FileBrowser {
@@ -273,6 +281,8 @@ impl From<&SftpSettings> for FileBrowser {
             sort_direction: s.sort_direction,
             sort_case_sensitive: s.sort_case_sensitive,
             session_fraction: s.sidebar_session_fraction,
+            preview_max_size_mb: s.preview_max_size_mb,
+            local_preview_max_size_mb: s.local_preview_max_size_mb,
         }
     }
 }
@@ -476,6 +486,14 @@ impl BrowserPreferences {
         settings.sftp.sort_direction = self.sftp.sort_direction;
         settings.sftp.sort_case_sensitive = self.sftp.sort_case_sensitive;
         settings.sftp.sidebar_session_fraction = self.sftp.session_fraction.clamp(0.2, 0.75);
+        settings.sftp.preview_max_size_mb = self
+            .sftp
+            .preview_max_size_mb
+            .clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB);
+        settings.sftp.local_preview_max_size_mb = self
+            .sftp
+            .local_preview_max_size_mb
+            .clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB);
     }
 
     pub fn complete_onboarding(&mut self, enable_ai: bool) {

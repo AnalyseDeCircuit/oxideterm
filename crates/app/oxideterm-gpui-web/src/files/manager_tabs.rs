@@ -23,8 +23,16 @@ pub(super) fn build(
         Default::default(),
         FileManagerBindings {
             frame: Rc::new(move |cx| {
-                read.read_with(cx, |h, _| frame(h.tokens, &h.i18n, &h.ui_font))
-                    .ok()
+                read.read_with(cx, |h, cx| {
+                    let max_bytes = h
+                        .settings
+                        .read(cx)
+                        .settings(cx)
+                        .sftp
+                        .local_preview_max_bytes();
+                    frame(h.tokens, &h.i18n, &h.ui_font, max_bytes)
+                })
+                .ok()
             }),
             dispatch: Rc::new(move |req, cx| {
                 let _ = dispatch.update(cx, |h, cx| match req {
@@ -90,7 +98,7 @@ pub(super) fn build(
             document: Rc::new(|_, _, _, _, _| None),
             mermaid_zoom: None,
         },
-        frame(t, i, ui_font),
+        frame(t, i, ui_font, oxideterm_local_files::MAX_PREVIEW_SIZE),
         cx,
     )
 }

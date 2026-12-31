@@ -1992,6 +1992,8 @@
       "concurrent": "Trasferimenti Simultanei Massimi",
       "concurrent_hint": "Trasferimenti file simultanei massimi (1-10)",
       "directory_parallelism": "Parallelismo Trasferimento Cartelle",
+      "preview_max_size": "Limite dimensione anteprima SFTP",
+      "local_preview_max_size": "Limite dimensione anteprima locale",
       "directory_parallelism_hint": "Numero di file trasferiti contemporaneamente durante upload o download ricorsivi di cartelle. Il parallelismo resta attivo quando è abilitato il limite di velocità.",
       "bandwidth": "Limite Banda",
       "bandwidth_hint": "Limita la velocità di upload/download per trasferimento. Le attività parallele di un trasferimento di cartella condividono il limite configurato.",

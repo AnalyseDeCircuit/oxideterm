@@ -1970,6 +1970,8 @@
       "concurrent": "En Fazla Eşzamanlı Aktarım",
       "concurrent_hint": "Aynı anda yapılabilecek en fazla dosya aktarımı (1-10)",
       "directory_parallelism": "Dizin Aktarım Paralelliği",
+      "preview_max_size": "SFTP önizleme boyut sınırı",
+      "local_preview_max_size": "Yerel önizleme boyut sınırı",
       "directory_parallelism_hint": "Özyinelemeli klasör yükleme veya indirme sırasında aynı anda aktarılan dosya sayısı. Hız sınırı etkinleştirildiğinde paralellik etkin kalır.",
       "bandwidth": "Bant Genişliği Sınırlama",
       "bandwidth_hint": "Aktarım başına yükleme/indirme hızını sınırlayın. Tek bir dizin aktarımındaki paralel işçiler yapılandırılan sınırı paylaşır.",

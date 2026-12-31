@@ -116,6 +116,19 @@ fn default_true() -> bool {
     true
 }
 
+pub const DEFAULT_SFTP_PREVIEW_MAX_SIZE_MB: i64 = 10;
+pub const DEFAULT_LOCAL_PREVIEW_MAX_SIZE_MB: i64 = 10;
+pub const MIN_PREVIEW_MAX_SIZE_MB: i64 = 1;
+pub const MAX_PREVIEW_MAX_SIZE_MB: i64 = 512;
+
+fn default_sftp_preview_max_size_mb() -> i64 {
+    DEFAULT_SFTP_PREVIEW_MAX_SIZE_MB
+}
+
+fn default_local_preview_max_size_mb() -> i64 {
+    DEFAULT_LOCAL_PREVIEW_MAX_SIZE_MB
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpSettings {
@@ -154,6 +167,10 @@ pub struct SftpSettings {
     pub transfer_protocol: FileTransferProtocolPreference,
     pub max_concurrent_transfers: i64,
     pub directory_parallelism: i64,
+    #[serde(default = "default_sftp_preview_max_size_mb")]
+    pub preview_max_size_mb: i64,
+    #[serde(default = "default_local_preview_max_size_mb")]
+    pub local_preview_max_size_mb: i64,
     pub speed_limit_enabled: bool,
     #[serde(rename = "speedLimitKBps", alias = "speedLimitKbps")]
     pub speed_limit_kbps: i64,
@@ -181,6 +198,8 @@ impl Default for SftpSettings {
             transfer_protocol: FileTransferProtocolPreference::Auto,
             max_concurrent_transfers: 3,
             directory_parallelism: 4,
+            preview_max_size_mb: DEFAULT_SFTP_PREVIEW_MAX_SIZE_MB,
+            local_preview_max_size_mb: DEFAULT_LOCAL_PREVIEW_MAX_SIZE_MB,
             speed_limit_enabled: false,
             speed_limit_kbps: 0,
             conflict_action: ConflictAction::Ask,
@@ -190,6 +209,22 @@ impl Default for SftpSettings {
 }
 
 impl SftpSettings {
+    pub fn sftp_preview_max_bytes(&self) -> u64 {
+        (self
+            .preview_max_size_mb
+            .clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB) as u64)
+            * 1024
+            * 1024
+    }
+
+    pub fn local_preview_max_bytes(&self) -> u64 {
+        (self
+            .local_preview_max_size_mb
+            .clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB) as u64)
+            * 1024
+            * 1024
+    }
+
     pub fn find_external_editor(&self, id: &str) -> Option<&SftpExternalEditor> {
         self.external_editors.iter().find(|editor| editor.id == id)
     }

@@ -84,7 +84,7 @@ pub use paths::{
 #[cfg(not(target_family = "wasm"))]
 pub use preview::{
     LocalPreviewReader, local_inspection_preview, local_preview_metadata, open_local_preview,
-    read_local_preview, read_local_preview_range,
+    open_local_preview_with_max_size, read_local_preview, read_local_preview_range,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use properties::{local_file_properties, local_file_properties_until};

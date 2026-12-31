@@ -17,7 +17,8 @@ fn render_file_manager_archive_row(
         .count()
         .saturating_sub(usize::from(entry.is_dir));
     div()
-        .min_h(px(28.0))
+        .w_full()
+        .h(px(FILE_MANAGER_ARCHIVE_ROW_HEIGHT))
         .px(px(12.0))
         .flex()
         .gap(px(8.0))
@@ -57,8 +58,9 @@ fn render_file_manager_archive_row(
         )
         .child(
             div()
-                .w(px(104.0))
+                .w(px(88.0))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_align(gpui::TextAlign::Right)
                 .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
@@ -70,8 +72,9 @@ fn render_file_manager_archive_row(
         )
         .child(
             div()
-                .w(px(104.0))
+                .w(px(88.0))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_align(gpui::TextAlign::Right)
                 .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
@@ -83,8 +86,9 @@ fn render_file_manager_archive_row(
         )
         .child(
             div()
-                .w(px(120.0))
+                .w(px(148.0))
                 .flex_none()
+                .whitespace_nowrap()
                 .text_align(gpui::TextAlign::Right)
                 .font_features(oxideterm_gpui_ui::tabular_nums_features())
                 .text_color(rgb(muted_text_color))
@@ -626,12 +630,14 @@ impl FileManagerView {
             0
         };
         let mut body = div()
+            .w_full()
             .p(px(16.0))
             .flex()
             .flex_col()
             .gap(px(8.0))
             .child(
                 div()
+                    .w_full()
                     .p(px(12.0))
                     .rounded(px(self.tokens.radii.md))
                     .bg(file_manager_panel_bg(
@@ -640,6 +646,7 @@ impl FileManagerView {
                         FILE_MANAGER_PANEL_80_ALPHA,
                     ))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(16.0))
                     .text_size(px(FILE_MANAGER_TEXT_XS))
@@ -754,6 +761,7 @@ impl FileManagerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
+            .w_full()
             .h(px(32.0))
             .px(px(12.0))
             .flex()
@@ -781,33 +789,54 @@ impl FileManagerView {
                         cx,
                     )),
             )
-            .child(div().w(px(104.0)).text_align(gpui::TextAlign::Right).child(
-                self.render_selectable_display_text(
-                    "file-manager-archive-header",
-                    "size",
-                    self.i18n.t("fileManager.size"),
-                    self.tokens.ui.text_muted,
-                    cx,
-                ),
-            ))
-            .child(div().w(px(104.0)).text_align(gpui::TextAlign::Right).child(
-                self.render_selectable_display_text(
-                    "file-manager-archive-header",
-                    "compressed",
-                    self.i18n.t("fileManager.compressed"),
-                    self.tokens.ui.text_muted,
-                    cx,
-                ),
-            ))
-            .child(div().w(px(120.0)).text_align(gpui::TextAlign::Right).child(
-                self.render_selectable_display_text(
-                    "file-manager-archive-header",
-                    "modified",
-                    self.i18n.t("fileManager.modified"),
-                    self.tokens.ui.text_muted,
-                    cx,
-                ),
-            ))
+            .child(
+                div()
+                    .w(px(88.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .child(self.render_selectable_display_text(
+                        "file-manager-archive-header",
+                        "size",
+                        self.i18n.t("fileManager.size"),
+                        self.tokens.ui.text_muted,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(88.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .child(self.render_selectable_display_text(
+                        "file-manager-archive-header",
+                        "compressed",
+                        self.i18n.t("fileManager.compressed"),
+                        self.tokens.ui.text_muted,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(148.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .child(self.render_selectable_display_text(
+                        "file-manager-archive-header",
+                        "modified",
+                        self.i18n.t("fileManager.modified"),
+                        self.tokens.ui.text_muted,
+                        cx,
+                    )),
+            )
             .into_any_element()
     }
 

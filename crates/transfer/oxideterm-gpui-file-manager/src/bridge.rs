@@ -56,6 +56,7 @@ pub struct FileManagerEnvironment {
     pub caret_visible: bool,
     pub ime: [FileManagerImeFrame; 3],
     pub bookmarks_width: i64,
+    pub preview_max_size_bytes: u64,
 }
 
 #[derive(Clone)]

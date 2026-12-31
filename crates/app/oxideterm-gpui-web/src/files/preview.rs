@@ -10,9 +10,14 @@ mod inline;
 pub(super) use inline::language;
 pub(super) use inline::{format, sftp_content};
 
-pub(super) fn local_preview_bytes(path: &str, bytes: &[u8]) -> LocalPreview {
+pub(super) fn local_preview_bytes_with_max_size(
+    path: &str,
+    bytes: &[u8],
+    max_preview_size: u64,
+) -> LocalPreview {
     let (kind, mime) = format(path, bytes);
     let size = bytes.len() as u64;
+    let max_preview_size = max_preview_size.max(1);
     if kind == PreviewKind::Text
         && size > STREAM_PREVIEW_THRESHOLD
         && !mime.eq("text/markdown")
@@ -25,7 +30,7 @@ pub(super) fn local_preview_bytes(path: &str, bytes: &[u8]) -> LocalPreview {
             language: language(path),
         };
     }
-    if size > MAX_PREVIEW_SIZE {
+    if size > max_preview_size {
         return LocalPreview::TooLarge { size };
     }
     if mime == "application/zip" {
@@ -101,12 +106,12 @@ impl MemoryFs {
         source.unwrap_or_else(|| "lucide/file.svg".into())
     }
 
-    pub(super) fn local_preview(&self, path: &str) -> LocalPreview {
+    pub(super) fn local_preview(&self, path: &str, max_preview_size: u64) -> LocalPreview {
         let fs = self.files.borrow();
         let Some(bytes) = fs.entries.get(path).and_then(|e| e.data.as_deref()) else {
             return LocalPreview::Error("ENOENT".into());
         };
-        local_preview_bytes(path, bytes)
+        local_preview_bytes_with_max_size(path, bytes, max_preview_size)
     }
 
     pub(super) fn sftp_preview(

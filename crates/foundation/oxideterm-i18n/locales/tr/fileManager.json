@@ -171,6 +171,7 @@
     "officeFailedLoadDocument": "Belge yüklenemedi",
     "officeUnsupportedType": "Desteklenmeyen Office belge türü",
     "videoInitializing": "Yerleşik video oynatma başlatılıyor.",
-    "fontPreviewSample": "Pijamalı hasta yağız şoföre çabucak güvendi. 0123456789"
+    "fontPreviewSample": "Pijamalı hasta yağız şoföre çabucak güvendi. 0123456789",
+    "recentFolders": "Son kullanılanlar"
   }
 }

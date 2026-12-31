@@ -260,7 +260,10 @@ impl WorkspaceApp {
             return;
         };
         let tx = self.sftp_view().read(cx).worker_sender();
-        let task = self.sftp_workers(cx).preview(backend, path, generation, tx);
+        let max_preview_size = self.settings_store.settings().sftp.sftp_preview_max_bytes();
+        let task = self
+            .sftp_workers(cx)
+            .preview(backend, path, max_preview_size, generation, tx);
         self.sftp_view()
             .update(cx, |sftp, _| sftp.preview_load_task = Some(task));
     }

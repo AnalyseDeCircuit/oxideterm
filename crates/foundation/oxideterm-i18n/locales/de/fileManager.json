@@ -175,6 +175,7 @@
     "officeFailedLoadDocument": "Dokument konnte nicht geladen werden",
     "officeUnsupportedType": "Nicht unterstützter Office-Dokumenttyp",
     "videoInitializing": "Native Videowiedergabe wird initialisiert.",
-    "fontPreviewSample": "Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich."
+    "fontPreviewSample": "Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich.",
+    "recentFolders": "Zuletzt verwendet"
   }
 }
