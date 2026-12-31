@@ -1157,6 +1157,7 @@
       "frosted_glass_native_hint": "可用时使用系统原生毛玻璃",
       "frosted_glass_effective_mode": "实际生效：",
       "frosted_glass_status_active": "原生毛玻璃已启用。",
+      "frosted_glass_status_transparent": "背景已设为透明，模糊效果取决于系统支持和当前设置。",
       "frosted_glass_status_fallback": "原生毛玻璃不可用，正在使用应用内降级效果。",
       "frosted_glass_status_unsupported": "原生毛玻璃不可用，正在使用纯色降级。",
       "frosted_glass_status_profile_disabled": "当前渲染配置已禁用毛玻璃效果。",

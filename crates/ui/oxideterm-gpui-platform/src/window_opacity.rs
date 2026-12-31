@@ -83,6 +83,17 @@ mod imp {
             // Layered window alpha is the supported Win32 path for fading the
             // entire native window, including custom GPUI chrome.
             let extended_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            // At full opacity leave alpha to DirectComposition, not a layered HWND.
+            if alpha == u8::MAX {
+                if extended_style & WS_EX_LAYERED.0 as i32 != 0 {
+                    SetWindowLongW(
+                        hwnd,
+                        GWL_EXSTYLE,
+                        extended_style & !(WS_EX_LAYERED.0 as i32),
+                    );
+                }
+                return WindowOpacitySupport::Supported;
+            }
             if extended_style & WS_EX_LAYERED.0 as i32 == 0 {
                 SetWindowLongW(hwnd, GWL_EXSTYLE, extended_style | WS_EX_LAYERED.0 as i32);
             }

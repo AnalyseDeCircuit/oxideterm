@@ -266,7 +266,8 @@ impl SettingsWorkspaceEntity {
     ) {
         use crate::background_page::BackgroundGalleryEdit::*;
         let path = settings_path.to_owned();
-        let current = self.background_settings_for_controls(settings).image;
+        let style = self.background_settings_for_controls(settings);
+        let current = style.image;
         let scheme = self.editing_scheme();
         match operation {
             Pick => {
@@ -279,7 +280,10 @@ impl SettingsWorkspaceEntity {
                 self.start_background_image_import(
                     selection,
                     path,
-                    current.map(PathBuf::from),
+                    super::BackgroundImportSelection {
+                        image: current,
+                        enabled: style.enabled,
+                    },
                     scheme,
                     runtime,
                     cx,

@@ -99,6 +99,7 @@ impl WorkspaceApp {
         focused: AnyElement,
         show_tabs: bool,
         env: &ShellEnvironment,
+        window_background: &Entity<window_shell::WorkspaceWindowBackgroundEntity>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, AnyElement) {
@@ -125,23 +126,21 @@ impl WorkspaceApp {
         let settings = self.settings_store.settings();
         let blur_inactive_groups = self.privacy_mode && settings.privacy.blur_inactive_panes;
         let dim_inactive_groups = !blur_inactive_groups && settings.appearance.dim_inactive_panes;
-        let glass_tint = (self.workbench_glass(window)
-            && self.window_background_preferences().is_none())
-        .then(|| oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&self.tokens));
+        let glass_tint = self.workbench_glass(window).then(|| {
+            oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&self.tokens)
+        });
         let other_body = if let Some(tab) = other {
             let id = tab.id;
             let body =
                 self.render_tab_content_for_id(id, &tab.kind, tab.root_pane.as_ref(), window, cx);
             let body = self.wrap_split_drop_region(id, None, body, window);
-            let body = if glass_tint.is_some()
-                && !matches!(
-                    content_background_key(&tab.kind, tab.root_pane.is_some()),
-                    Some("terminal" | "local_terminal")
-                ) {
-                self.glass_page(body)
-            } else {
-                body
-            };
+            let body = self.wrap_content_background(
+                window_background,
+                body,
+                content_background_key(&tab.kind, tab.root_pane.is_some()),
+                window,
+                cx,
+            );
             div()
                 .size_full()
                 .relative()
@@ -164,6 +163,11 @@ impl WorkspaceApp {
         } else {
             div()
                 .size_full()
+                .when(self.window_background_active(), |group| {
+                    group.bg(oxideterm_gpui_ui::surface::tab_base_background(
+                        &self.tokens,
+                    ))
+                })
                 .when_some(glass_tint, |group, tint| group.bg(tint))
                 .flex()
                 .items_center()

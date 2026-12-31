@@ -1157,6 +1157,7 @@
       "frosted_glass_native_hint": "가능하면 시스템 기본 유리 효과 사용",
       "frosted_glass_effective_mode": "실제 적용:",
       "frosted_glass_status_active": "네이티브 유리 효과가 활성화되어 있습니다.",
+      "frosted_glass_status_transparent": "배경이 투명합니다. 흐림 효과는 시스템 지원 여부와 설정에 따라 달라집니다.",
       "frosted_glass_status_fallback": "네이티브 유리 효과를 사용할 수 없어 앱 내 대체 효과를 사용 중입니다.",
       "frosted_glass_status_unsupported": "네이티브 유리 효과를 사용할 수 없어 단색 대체 모드를 사용 중입니다.",
       "frosted_glass_status_profile_disabled": "현재 렌더링 구성에서 반투명 유리 효과가 비활성화되었습니다.",

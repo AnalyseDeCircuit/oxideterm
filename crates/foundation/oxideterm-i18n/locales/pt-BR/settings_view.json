@@ -1159,6 +1159,7 @@
       "frosted_glass_native_hint": "Usa o efeito de vidro nativo do sistema quando disponível",
       "frosted_glass_effective_mode": "Efetivo:",
       "frosted_glass_status_active": "O vidro nativo está ativo.",
+      "frosted_glass_status_transparent": "O fundo é transparente. O desfoque depende do suporte do sistema e das suas configurações.",
       "frosted_glass_status_fallback": "O vidro nativo não está disponível; usando o efeito de fallback do app.",
       "frosted_glass_status_unsupported": "O vidro nativo não está disponível; usando fallback de cor sólida.",
       "frosted_glass_status_profile_disabled": "O efeito de vidro fosco está desativado pelo perfil de renderização ativo.",

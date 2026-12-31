@@ -1159,6 +1159,7 @@
       "frosted_glass_native_hint": "Utilise l’effet de verre natif du système quand il est disponible",
       "frosted_glass_effective_mode": "Effectif :",
       "frosted_glass_status_active": "Le verre natif est actif.",
+      "frosted_glass_status_transparent": "Le fond est transparent. Le flou dépend des capacités du système et de vos réglages.",
       "frosted_glass_status_fallback": "Le verre natif est indisponible ; l’effet de secours intégré est utilisé.",
       "frosted_glass_status_unsupported": "Le verre natif est indisponible ; un fond uni de secours est utilisé.",
       "frosted_glass_status_profile_disabled": "L’effet verre dépoli est désactivé par le profil de rendu actif.",

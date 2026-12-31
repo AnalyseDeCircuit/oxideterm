@@ -107,11 +107,11 @@ impl WorkspaceApp {
             self.workspace_chrome_divider(),
             self.rail_surface_background(RailSide::Right, base_color),
         );
-        if cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+        if self.window_background_active() {
+            oxideterm_gpui_ui::surface::wallpaper_surface(&self.tokens, region)
+        } else if self.workbench_glass_enabled() {
             oxideterm_gpui_ui::surface::frosted_glass_context_budget(&self.tokens, region)
-        } else if self.window_background_preferences().is_some()
-            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
-        {
+        } else if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
             oxideterm_gpui_ui::surface::tab_surface(&self.tokens, region)
         } else {
             region
@@ -172,11 +172,12 @@ impl WorkspaceApp {
             }
             _ => None,
         };
+        let wallpaper = self.window_background_active();
         let sidebar = session_view::panel(
             &self.tokens,
             transition_gen,
             self.rail_surface_background(RailSide::Left, theme.shell_bg()),
-            (!self.rails.left.floating())
+            (!wallpaper && !self.rails.left.floating())
                 .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
                 .flatten(),
             header,
@@ -184,9 +185,9 @@ impl WorkspaceApp {
             sidebar_content,
             footer,
         );
-        if self.window_background_preferences().is_some()
-            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
-        {
+        if wallpaper {
+            oxideterm_gpui_ui::surface::wallpaper_surface(&self.tokens, sidebar)
+        } else if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
             oxideterm_gpui_ui::surface::tab_surface(&self.tokens, sidebar)
         } else {
             sidebar

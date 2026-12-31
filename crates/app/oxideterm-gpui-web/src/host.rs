@@ -1536,6 +1536,7 @@ impl Workspace {
             ));
         ShellContent::Frame(ShellFrameSlots {
             root,
+            workbench_tint: None,
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),

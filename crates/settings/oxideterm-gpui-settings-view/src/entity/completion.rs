@@ -62,13 +62,31 @@ impl SettingsWorkspaceEntity {
                 results
                     .into_iter()
                     .map(|result| match result {
-                        BackgroundGalleryOperationResult::Updated(dark, active_path) => {
+                        BackgroundGalleryOperationResult::Updated {
+                            scheme,
+                            active_path,
+                            import_selection: Some(previous),
+                        } => Edit(Box::new(move |settings| {
+                            let Some(path) = active_path else { return };
+                            let mut style = settings.terminal.background_for_scheme(scheme);
+                            // The picker and decoder may finish after a newer user edit.
+                            if style.enabled == previous.enabled && style.image == previous.image {
+                                style.enabled = true;
+                                style.image = Some(path);
+                                settings.terminal.set_background_for_scheme(scheme, style);
+                            }
+                        })),
+                        BackgroundGalleryOperationResult::Updated {
+                            scheme,
+                            active_path,
+                            import_selection: None,
+                        } => {
                             let gallery = self.background_images_snapshot();
                             let settings_path = settings_path.to_owned();
                             Edit(Box::new(move |settings| {
-                                let mut style = settings.terminal.background_for_scheme(dark);
+                                let mut style = settings.terminal.background_for_scheme(scheme);
                                 style.image = active_path;
-                                settings.terminal.set_background_for_scheme(dark, style);
+                                settings.terminal.set_background_for_scheme(scheme, style);
                                 // Gallery deletion must remove references in both system modes.
                                 let keep = |path: &str| {
                                     !oxideterm_settings::is_managed_background_image(

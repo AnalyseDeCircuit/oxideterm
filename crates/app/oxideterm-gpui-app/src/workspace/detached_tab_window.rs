@@ -143,7 +143,7 @@ impl Render for DetachedTabWindow {
         let content = if self.ready {
             // Native style reads and updates the shared session, so it must
             // remain behind the same next-frame gate as detached content.
-            self.native_style.apply(&self.session, window, cx);
+            self.native_style.apply(&self.session, false, window, cx);
             let content = self.session.update(cx, |session, cx| {
                 session.render_detached_tab_window(
                     tab_id,

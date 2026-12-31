@@ -40,6 +40,7 @@ fn modern_sheet_clips_the_canvas_at_the_navigation_edge(cx: &mut TestAppContext)
                     },
                     root: div().id("sheet").bg(rgb(0x394166)),
                     background: None,
+                    workbench_tint: None,
                     title_row: Some(div().h(px(32.)).flex_none().bg(chrome).into_any_element()),
                     left_rail: (!right).then(rail),
                     left_panel: Default::default(),

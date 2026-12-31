@@ -1159,6 +1159,7 @@
       "frosted_glass_native_hint": "Usa el efecto de vidrio nativo del sistema cuando esté disponible",
       "frosted_glass_effective_mode": "Efectivo:",
       "frosted_glass_status_active": "El vidrio nativo está activo.",
+      "frosted_glass_status_transparent": "El fondo es transparente. El desenfoque depende de la compatibilidad del sistema y de tus ajustes.",
       "frosted_glass_status_fallback": "El vidrio nativo no está disponible; se usa el efecto de respaldo de la aplicación.",
       "frosted_glass_status_unsupported": "El vidrio nativo no está disponible; se usa un respaldo de color sólido.",
       "frosted_glass_status_profile_disabled": "El efecto de vidrio esmerilado está desactivado por el perfil de renderizado activo.",

@@ -1157,6 +1157,7 @@
       "frosted_glass_native_hint": "利用可能な場合はシステム標準のガラス効果を使用",
       "frosted_glass_effective_mode": "実際の状態:",
       "frosted_glass_status_active": "ネイティブガラスが有効です。",
+      "frosted_glass_status_transparent": "背景は透明です。ぼかしはシステムの対応状況と設定によって異なります。",
       "frosted_glass_status_fallback": "ネイティブガラスを利用できないため、アプリ内フォールバック効果を使用しています。",
       "frosted_glass_status_unsupported": "ネイティブガラスを利用できないため、単色フォールバックを使用しています。",
       "frosted_glass_status_profile_disabled": "現在のレンダリング構成により、すりガラス効果は無効です。",

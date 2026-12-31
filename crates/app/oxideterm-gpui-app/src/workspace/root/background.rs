@@ -338,8 +338,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn workbench_glass(&self, window: &Window) -> bool {
         // Detached windows have an opaque root and no native workbench backdrop.
-        cfg!(target_os = "macos")
-            && oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        self.workbench_glass_enabled()
             && self
                 .window_registry
                 .handle_for_role(window_registry::WindowRole::Main)
@@ -370,7 +369,7 @@ impl WorkspaceApp {
             return content;
         }
         let background = background_key.and_then(|key| self.terminal_background_preferences(key));
-        let content = if background.is_some() || self.window_background_preferences().is_some() {
+        let content = if background.is_some() || self.window_background_active() {
             oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
         } else if self.workbench_glass(window) {
             self.glass_page(content)
@@ -384,6 +383,8 @@ impl WorkspaceApp {
             .size_full()
             .relative()
             .overflow_hidden()
+            // A content-only wallpaper must not blend with the window's native glass.
+            .bg(rgb(self.tokens.ui.bg))
             .child(self.render_workspace_background_layer(
                 window_background,
                 background,

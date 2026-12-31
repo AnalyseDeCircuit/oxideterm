@@ -1159,6 +1159,7 @@
       "frosted_glass_native_hint": "Usa l’effetto vetro nativo del sistema quando disponibile",
       "frosted_glass_effective_mode": "Effettivo:",
       "frosted_glass_status_active": "Il vetro nativo è attivo.",
+      "frosted_glass_status_transparent": "Lo sfondo è trasparente. La sfocatura dipende dal supporto del sistema e dalle impostazioni.",
       "frosted_glass_status_fallback": "Il vetro nativo non è disponibile; viene usato l’effetto di fallback interno.",
       "frosted_glass_status_unsupported": "Il vetro nativo non è disponibile; viene usato un fallback a colore pieno.",
       "frosted_glass_status_profile_disabled": "L’effetto vetro smerigliato è disattivato dal profilo di rendering attivo.",

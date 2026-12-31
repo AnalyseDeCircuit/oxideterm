@@ -1161,6 +1161,7 @@
       "frosted_glass_native_hint": "Использовать родной эффект стекла ОС, если он поддерживается",
       "frosted_glass_effective_mode": "Активно:",
       "frosted_glass_status_active": "Системное стекло активно.",
+      "frosted_glass_status_transparent": "Фон прозрачный. Размытие зависит от возможностей системы и ваших настроек.",
       "frosted_glass_status_fallback": "Системное стекло недоступно; используется встроенный запасной эффект.",
       "frosted_glass_status_unsupported": "Системное стекло недоступно; используется сплошной фон.",
       "frosted_glass_status_profile_disabled": "Матовое стекло отключено активным профилем рендеринга.",

@@ -1157,6 +1157,7 @@
       "frosted_glass_native_hint": "Mümkün olduğunda sistemin yerel cam efektini kullanın",
       "frosted_glass_effective_mode": "Etkin:",
       "frosted_glass_status_active": "Yerel cam etkin.",
+      "frosted_glass_status_transparent": "Arka plan saydam. Bulanıklık, sistem desteğine ve ayarlarınıza bağlıdır.",
       "frosted_glass_status_fallback": "Yerel cam kullanılamıyor; uygulama içi yedek efekt kullanılıyor.",
       "frosted_glass_status_unsupported": "Yerel cam kullanılamıyor; düz arka plan yedeği kullanılıyor.",
       "frosted_glass_status_profile_disabled": "Buzlu cam, etkin çizim profili tarafından devre dışı bırakıldı.",

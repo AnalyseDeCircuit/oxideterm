@@ -1159,6 +1159,7 @@
       "frosted_glass_native_hint": "Verwendet nach Möglichkeit den nativen Glaseffekt des Systems",
       "frosted_glass_effective_mode": "Aktiv:",
       "frosted_glass_status_active": "Nativer Glaseffekt ist aktiv.",
+      "frosted_glass_status_transparent": "Der Hintergrund ist transparent. Die Unschärfe hängt von der Systemunterstützung und Ihren Einstellungen ab.",
       "frosted_glass_status_fallback": "Nativer Glaseffekt ist nicht verfügbar; der App-Fallback wird verwendet.",
       "frosted_glass_status_unsupported": "Nativer Glaseffekt ist nicht verfügbar; ein Vollfarben-Fallback wird verwendet.",
       "frosted_glass_status_profile_disabled": "Der Milchglas-Effekt ist durch das aktive Renderprofil deaktiviert.",

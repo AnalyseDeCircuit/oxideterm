@@ -1157,6 +1157,7 @@
       "frosted_glass_native_hint": "Gunakan efek kaca asli sistem jika tersedia",
       "frosted_glass_effective_mode": "Aktif:",
       "frosted_glass_status_active": "Kaca asli aktif.",
+      "frosted_glass_status_transparent": "Latar belakang transparan. Efek buram bergantung pada dukungan sistem dan pengaturan Anda.",
       "frosted_glass_status_fallback": "Kaca asli tidak tersedia; menggunakan efek cadangan dalam aplikasi.",
       "frosted_glass_status_unsupported": "Kaca asli tidak tersedia; menggunakan latar solid cadangan.",
       "frosted_glass_status_profile_disabled": "Kaca buram dinonaktifkan oleh profil render yang aktif.",

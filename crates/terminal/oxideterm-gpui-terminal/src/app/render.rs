@@ -1248,7 +1248,10 @@ impl Render for TerminalPane {
             background: if transparent_pane_base {
                 rgba(0x00000000)
             } else if glass_base {
-                oxideterm_gpui_ui::surface::glass_canvas_tint(self.theme.background)
+                oxideterm_gpui_ui::surface::glass_canvas_tint(
+                    &self.theme.tokens,
+                    self.theme.background,
+                )
             } else {
                 rgb(self.theme.background)
             },

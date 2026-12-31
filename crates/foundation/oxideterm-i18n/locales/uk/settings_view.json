@@ -1161,6 +1161,7 @@
       "frosted_glass_native_hint": "Використовувати системний ефект матового скла, коли він доступний",
       "frosted_glass_effective_mode": "Активно:",
       "frosted_glass_status_active": "Системне матове скло активне.",
+      "frosted_glass_status_transparent": "Тло прозоре. Розмиття залежить від можливостей системи й ваших налаштувань.",
       "frosted_glass_status_fallback": "Системне матове скло недоступне; використовується резервний ефект застосунку.",
       "frosted_glass_status_unsupported": "Системне матове скло недоступне; використовується суцільне тло.",
       "frosted_glass_status_profile_disabled": "Матове скло вимкнено активним профілем рендерингу.",

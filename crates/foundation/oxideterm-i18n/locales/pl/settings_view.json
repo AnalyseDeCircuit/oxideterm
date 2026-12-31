@@ -1161,6 +1161,7 @@
       "frosted_glass_native_hint": "Używaj natywnego efektu szkła systemu, gdy jest dostępny",
       "frosted_glass_effective_mode": "Aktywny tryb:",
       "frosted_glass_status_active": "Natywne szkło jest aktywne.",
+      "frosted_glass_status_transparent": "Tło jest przezroczyste. Rozmycie zależy od możliwości systemu i ustawień.",
       "frosted_glass_status_fallback": "Natywne szkło jest niedostępne; używany jest zastępczy efekt w aplikacji.",
       "frosted_glass_status_unsupported": "Natywne szkło jest niedostępne; używane jest jednolite tło zastępcze.",
       "frosted_glass_status_profile_disabled": "Efekt matowego szkła jest wyłączony przez aktywny profil renderowania.",

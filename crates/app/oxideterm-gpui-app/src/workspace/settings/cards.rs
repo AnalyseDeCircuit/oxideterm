@@ -28,9 +28,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn settings_background_active(&self) -> bool {
-        self.background_surface_active("settings")
-            || self.native_vibrancy_active()
-            || (cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled())
+        self.background_surface_active("settings") || self.native_vibrancy_active()
     }
 
     pub(in crate::workspace) fn settings_panel_background(&self, color: u32) -> Rgba {
