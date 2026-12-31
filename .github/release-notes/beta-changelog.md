@@ -4,6 +4,110 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.5
+
+### 中文
+
+2.7.0 的第五个 Beta 在 `v2.7.0-beta.4` 的基础上，将完整原生数据库工作台开放给插件并内置本地与 SFTP 的 SQLite 只读预览，在终端内联建议弹层和底部命令栏接入快捷命令，重塑 macOS 原生窗口模糊与跨页面毛玻璃透明度预算，新增 35 款内置配色主题并重调 `Spring Rice` 等主题，同时补齐右侧主机工具自由分组与隐藏、行号/时间戳视口自适应、端口转发界面打磨与多项 SFTP/列表性能优化。
+
+#### ✨ 本版必看亮点
+
+- **数据库工作台全面开放给插件**：抽离通用数据库引擎抽象与插件 `db.*` 工作台协议（含宿主 SSH 隧道桥接），本地与 SFTP 的 SQLite 预览直接走内置只读工作台。
+- **终端建议栏接入快捷命令与视口自适应边栏**：终端光标下建议弹层与底部命令栏均可检索快捷命令且统一只填入不执行，开启行号/时间戳自动在视口内扣减列宽不再溢出。
+- **macOS 原生毛玻璃重塑**：改用透明窗口与系统级窗口模糊半径，并将模糊强度与不透明度预算统一覆盖终端、设置、文件管理、首页、云同步与知识库等主界面（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)、PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+- **主题库大幅扩充与界面精修**：新增 35 款内置配色主题（内置总数增至 68 款）与图库分类筛选，支持右侧主机工具完全隐藏与自由分组，全面美化端口转发与远程监听端口表格。
+
+#### 🗄️ 数据库工作台与插件协议
+
+- **通用数据库工作台架构与插件协议**：提取无引擎依赖的 `oxideterm-db-core` 并演进出通用的 `oxideterm-gpui-database` 工作台，支持声明 `workbench: "database"` 的原生插件通过标准 `db.*` 协议直接复用对象树、虚拟化 DataGrid、SQL 编辑器、单元格检查器与图表等原生界面，并由宿主接管 SSH 跳板隧道生命周期。
+- **内置 SQLite 只读文件预览**：本地文件管理器与 SFTP 预览 `.sqlite` / `.db` 文件时直接打开内置只读数据库工作台，SFTP 路径保留安全临时快照与 WAL 一致性校验，不再提示单独安装 SQLite Preview 插件。
+
+#### 🖥️ 终端、快捷命令与会话
+
+- **快捷命令接入双建议栏**：终端光标下的内联建议弹层与底部命令栏自动建议菜单均支持按名称和正文匹配当前窗格可用的快捷命令；单行快捷命令无论点击或回车均仅填入不自动执行（防止误触），带参数/模板占位符或多行快捷命令分别拉起参数填写弹窗或填入底部命令栏编辑。
+- **行号/时间戳视口自适应与编辑器风格高亮**：开启终端行号或时间戳时自动在当前视口内扣减边栏宽度并重排终端列数，横向滚动严格保留给长行视图；选中终端文本或移动光标时行号高亮与文本编辑器保持一致。
+- **全屏 TUI 焦点交接与清屏修复**：全屏 TUI 的终端焦点交接改为基于 DEC 私有备用屏模式（`?1049h` / `?47h` / `?1047h`）自动判断，不再依赖硬编码命令列表；修复清空缓冲区后复用提示符行遗留幽灵命令标记的问题，并在重排后保留完整历史命令恢复（PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)）。
+- **本地终端与快捷命令增强**：本地终端配置支持自定义可执行文件路径与启动参数；快捷命令面板搜索支持跨全部分类匹配并优先展示当前分类结果；所有类型活跃会话的右键菜单统一新增「断开并移除会话」。
+
+#### 🎨 主题、macOS 毛玻璃与动效
+
+- **macOS 原生窗口模糊与跨页透明度预算**：macOS 窗口模糊背景改为透明 `NSWindow` 配合 `CGSSetWindowBackgroundBlurRadius`，使模糊强度滑块实时映射到真实模糊半径并修正中文字段「不透明度」文案（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)）；主界面各页面与终端共享统一的毛玻璃透明度预算，避免多层叠底发黑或额外全屏模糊开销（PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+- **35 款新内置主题与图库升级**：新增 8 套配套浅色主题、5 套矿物/瓷器浅色主题、21 套氛围明暗主题以及 `Baka`（琪露诺），内置主题总数达到 68 款；主题图库新增「经典 / 矿物 / 意境」分类筛选并优化深浅色双方案切换体验；重新设计 `Spring Rice`（明日方舟·黍）与 `Lunar Sea` 配色，提升亮底对比度与光标辨识度。
+- **Markdown 排版、锁屏与动效精调**：Markdown 渲染改用系统 UI 字体并保留回退字体字重样式，解决 Windows 下局部字符粘连问题；Modern UI 锁屏新增光学玻璃徽章锁具外观；动效系统拆分透明度与空间物理弹簧轨迹、优化分段胶囊滑行并收紧默认时长以兼顾利落手感。
+
+#### 🧭 工作区、主机工具与端口转发
+
+- **主机工具自由分组与完全隐藏**：设置中支持完全隐藏右侧任意主机工具并自由创建、编排自定义分组（解决 [#1074](https://github.com/AnalyseDeCircuit/oxideterm/issues/1074)）。
+- **端口转发与界面细节打磨**：重构「端口转发」与「远程监听端口」表格排版，修复类型徽章拉满整列、卡片底部多余空白与圆角裁切问题，优化列宽、等宽数字、状态流量胶囊与窄画布折行；命令面板展示已保存连接的类型徽章与协议图标，连接弹窗协议分页切换器移至右上角标题栏；知识库设置并入 AI 设置页，移除旧版 2.0 迁移提示弹窗；同步优化高亮弹窗、法律说明弹窗、非活动窗格暗化、括号匹配与 SQLite 视图滚动裁切。
+
+#### 📁 文件管理、SFTP、修复与性能
+
+- **可配置预览大小上限与本地文件栏增强**：SFTP 与本地文件管理器的预览体积上限均改为用户可配置（1–512 MB，默认 10 MB），同步增强本地文件管理器内部侧边栏并修复压缩包预览排版错位。
+- **后台化与渲染性能优化**：SFTP 文件操作与差异计算移至后台线程并精简选择与传输队列；复用快捷命令、命令面板与主机工具的列表检索数据，优化 i18n 词条借用与插值性能。
+- **连接与系统监控修复**：修复 SSH 验证凭据在绑定对应传输前未能持久化的问题；修复 Linux 软件包监控遗漏已安装包并强制 `LC_ALL=C` 以规避 `apt` 本地化输出解析异常。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @BilityLeu：修复终端清空缓冲区后复用的提示符行遗留幽灵命令标记的问题，并补齐历史命令恢复与回归测试（PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)）。
+- @rarnu：实现 macOS 原生窗口模糊半径与模糊强度控制，并将统一的毛玻璃不透明度预算覆盖至终端及各主功能页面（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)、PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)）。
+
+#### 稳定版前的验证重点
+
+请重点验证 macOS 窗口模糊与各页面毛玻璃质感、终端快捷命令建议填入与行号/时间戳视口重排、主机工具自定义分组与隐藏、本地/SFTP SQLite 内置预览与自定义预览上限，以及端口转发新表格与新内置主题在不同主题/缩放下的表现。
+
+### English
+
+The fifth 2.7.0 beta builds on `v2.7.0-beta.4` by opening the full native database workbench to plugins and routing local/SFTP SQLite previews through the built-in read-only workbench, surfacing quick commands in both terminal autosuggest and command-bar menus, reworking macOS native window vibrancy and cross-page frosted glass budgets, expanding built-in themes by 35 palettes including a redesigned `Spring Rice`, and adding customizable Host Tool groups, viewport-fit terminal gutters, polished Port Forwarding tables, and SFTP/UI performance improvements.
+
+#### ✨ Key Highlights
+
+- **Open Database Workbench for Plugins**: Extracted the engine-agnostic database core and `db.*` plugin workbench protocol (with host-managed SSH tunneling), and routed local and SFTP SQLite previews straight to the built-in read-only workbench.
+- **Quick Commands in Suggestions & Viewport-Fit Gutters**: Surfaced quick commands in both the inline terminal autosuggest popup and bottom command bar (always filling without auto-running), and fitted line-number and timestamp gutters inside the viewport width without horizontal overflow.
+- **Native macOS Vibrancy & Frosted Glass**: Switched macOS window blur to a transparent `NSWindow` with native blur radius control and unified the frosted-glass opacity budget across terminal, settings, file manager, welcome, cloud sync, and knowledge pages (PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076), PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)).
+- **35 New Built-In Themes & Workspace Polish**: Expanded the theme library to 68 built-in palettes with new collection filters, added free Host Tool grouping and full hiding, and redesigned the Port Forwarding and Remote Listening Ports tables.
+
+#### 🗄️ Database Workbench & Plugin Protocol
+
+- **Generic database workbench & `db.*` plugin protocol**: Extracted `oxideterm-db-core` and evolved `oxideterm-gpui-sqlite` into `oxideterm-gpui-database`, allowing native plugins declaring `workbench: "database"` to reuse the native object tree, virtualized DataGrid, SQL editor, cell inspector, and charts while the host manages SSH jump-host tunnels.
+- **Built-in read-only SQLite previews**: Local file manager and SFTP `.sqlite` / `.db` previews now open directly in the built-in read-only database workbench (preserving SFTP safe snapshots and WAL consistency checks) without prompting to install the SQLite Preview plugin.
+
+#### 🖥️ Terminal, Quick Commands & Sessions
+
+- **Quick commands in both suggestion menus**: Inline terminal autosuggest and bottom command-bar automatic suggestions now match available quick commands by name and body; plain single-line items fill without executing on click or Enter to avoid accidental runs, while parameterized/templated or multi-line items open the parameter dialog or expanded command sender.
+- **Viewport-fit gutters & editor-style line numbers**: Enabling terminal line numbers or timestamps deducts gutter width from the viewport and reflows columns so horizontal scrolling stays reserved for Long-Line View; active-row and selection line-number highlights now match the text editor.
+- **DEC alternate-screen focus handoff & clear-buffer fix**: Full-screen TUI focus handoff now follows DEC private alternate-screen modes instead of a hardcoded command list; fixed ghost command marks left behind when a shell reuses a retained prompt after clearing the buffer (PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)).
+- **Local terminal profiles, quick-command search & session actions**: Local terminal profiles now accept custom executables and startup arguments; quick-command search spans all categories while prioritizing the active category; added Disconnect & Remove across all live session types.
+
+#### 🎨 Themes, macOS Frosted Glass & Motion
+
+- **macOS native blur & cross-page glass budget**: Replaced fixed `NSVisualEffectView` materials on macOS with a transparent `NSWindow` and `CGSSetWindowBackgroundBlurRadius` scaled by the blur strength slider while fixing Chinese opacity labels (PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)), and extended a single shared frosted-glass opacity budget across terminal panes and main workspace pages (PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)).
+- **35 new built-in themes & gallery upgrades**: Added 8 paired light themes, 5 mineral/ceramic light themes, 21 atmospheric themes, and `Baka` (68 built-in themes total) with Classic, Mineral, and Poetic gallery filters and improved dual light/dark slot cards; redesigned `Spring Rice` (Shu / Arknights) and `Lunar Sea` for stronger contrast and cursor legibility.
+- **Markdown typography, lock screen & motion tuning**: Switched Markdown prose to the system UI font while preserving fallback weight styles to fix Windows glyph spacing issues; added an optical glass medallion padlock style for Modern UI lock screens; split opacity and spatial spring tracks with snappier default durations.
+
+#### 🧭 Workspace, Host Tools & Port Forwarding
+
+- **Custom Host Tool groups & full hiding**: Users can now hide any right-rail Host Tool completely and organize tools into custom groups (resolves [#1074](https://github.com/AnalyseDeCircuit/oxideterm/issues/1074)).
+- **Port Forwarding table & workspace polish**: Redesigned the Port Forwarding and Remote Listening Ports tables to fix stretched type badges, bottom card gaps, and rounded clipping while improving column balance, tabular metrics, status pills, and narrow-width wrapping; added connection type badges and protocol icons to Command Palette; moved the connection studio protocol pager to the top-right header; merged Knowledge settings into AI and removed the legacy 2.0 migration dialog; polished highlight and legal modals, inactive pane dimming, bracket matching, and SQLite scroll clipping.
+
+#### 📁 File Manager, SFTP, Fixes & Performance
+
+- **Configurable preview limits & local sidebar**: Made SFTP and local file preview size limits user-configurable (1–512 MB, default 10 MB), enhanced the local file manager sidebar, and fixed archive preview layout alignment.
+- **Background offloading & UI list reuse**: Offloaded SFTP file and diff work while streamlining selection and transfer queues; reused list and search state across Quick Commands, Command Palette, and Host Tools, and reduced i18n lookup and interpolation overhead.
+- **Connection & monitor fixes**: Persisted verified SSH credentials after binding the matching transport attempt; included installed Linux packages in package monitoring and forced `LC_ALL=C` for `apt` parsing.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @BilityLeu: Prevented ghost command marks after clearing the terminal buffer and preserved wrapped-command history recovery with regression tests (PR [#1075](https://github.com/AnalyseDeCircuit/oxideterm/pull/1075)).
+- @rarnu: Implemented native macOS window vibrancy and blur strength scaling, and extended the shared frosted-glass opacity budget across terminal and main workspace pages (PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076), PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)).
+
+#### What to test before stable
+
+Please verify macOS window blur and cross-page frosted glass rendering, quick-command suggestions and viewport-fit line-number/timestamp gutters in the terminal, custom Host Tool grouping and hiding, built-in local/SFTP SQLite previews with configurable size limits, and the refreshed Port Forwarding tables and new built-in themes across display scales.
+
 ## 2.7.0-beta.4
 
 ### 中文
