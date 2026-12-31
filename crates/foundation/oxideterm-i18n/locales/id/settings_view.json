@@ -1524,7 +1524,18 @@
         "filesystems_interval": "Sistem Berkas",
         "filesystems_interval_hint": "Interval penyegaran otomatis opsional saat panel Sistem Berkas terlihat.",
         "manual": "Manual",
-        "seconds": "Setiap {{seconds}} dtk"
+        "seconds": "Setiap {{seconds}} dtk",
+        "layout_title": "Visibilitas & Pengelompokan",
+        "group_n": "Grup {{index}}",
+        "add_group": "Grup Baru",
+        "reset_layout": "Reset Default",
+        "empty_group": "Grup kosong — pindahkan alat ke sini",
+        "hidden_tools": "Alat tersembunyi (klik untuk tampilkan lagi)",
+        "hide_tool": "Sembunyikan alat",
+        "move_up": "Pindah ke atas",
+        "move_down": "Pindah ke bawah",
+        "move_prev_group": "Pindah ke grup sebelumnya",
+        "move_next_group": "Pindah ke grup berikutnya"
       },
       "idle_timeout": {
         "title": "Koneksi SSH Latar Belakang",

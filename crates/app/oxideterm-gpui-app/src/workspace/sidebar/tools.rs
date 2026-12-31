@@ -68,8 +68,11 @@ impl WorkspaceApp {
         let active_tool = self.host_tools.read(cx).active_tool();
         match entry {
             RailEntry::Tool(tool) => active_tool == tool,
-            RailEntry::Group(group) => {
-                active_tool.group() == group && !rail.order.has_pinned_tool(active_tool)
+            RailEntry::Group(group_index) => {
+                rail.order
+                    .group_info(group_index)
+                    .is_some_and(|group| group.tools.contains(&active_tool))
+                    && !rail.order.has_pinned_tool(active_tool)
             }
         }
     }
@@ -98,8 +101,12 @@ impl WorkspaceApp {
     fn activate_context_entry(&mut self, entry: RailEntry, cx: &mut Context<Self>) {
         match entry {
             RailEntry::Tool(tool) => self.activate_context_tool(tool, cx),
-            RailEntry::Group(group) => {
-                let target = self.host_tools.read(cx).last_tool_in_group(group);
+            RailEntry::Group(group_index) => {
+                let order = ToolOrder::from_sidebar(&self.settings_store.settings().sidebar_ui);
+                let Some(group) = order.group_info(group_index) else {
+                    return;
+                };
+                let target = self.host_tools.read(cx).last_tool_in_tools(&group.tools);
                 self.activate_context_tool(target, cx);
             }
         }
@@ -148,17 +155,21 @@ impl WorkspaceApp {
                     |e| self.context_entry_active(e, &rail, cx),
                 );
                 let (icon, tooltip, id) = match entry {
-                    Some(RailEntry::Group(group)) => {
-                        let last = self.host_tools.read(cx).last_tool_in_group(group);
-                        (
-                            group.icon(),
+                    Some(RailEntry::Group(group_index)) => {
+                        let Some(group) = rail.order.group_info(group_index) else {
+                            return div().into_any_element();
+                        };
+                        let last = self.host_tools.read(cx).last_tool_in_tools(&group.tools);
+                        let tooltip = if group.tools.len() == 1 {
+                            self.i18n.t(last.label_key())
+                        } else {
                             format!(
                                 "{} · {}",
-                                self.i18n.t(group.label_key()),
+                                group.label(&self.i18n),
                                 self.i18n.t(last.label_key())
-                            ),
-                            "context-tool-group",
-                        )
+                            )
+                        };
+                        (group.icon(), tooltip, "context-tool-group")
                     }
                     Some(RailEntry::Tool(tool)) => {
                         (tool.icon(), self.i18n.t(tool.label_key()), "context-tool")
@@ -201,7 +212,10 @@ impl WorkspaceApp {
                                 .iter()
                                 .position(|entry| match entry {
                                     RailEntry::Tool(tool) => *tool == active_tool,
-                                    RailEntry::Group(group) => active_tool.group() == *group,
+                                    RailEntry::Group(group_index) => rail
+                                        .order
+                                        .group_info(*group_index)
+                                        .is_some_and(|group| group.tools.contains(&active_tool)),
                                 })
                                 .unwrap_or(0);
                             this.context_tools_menu = Some(overflow[index]);

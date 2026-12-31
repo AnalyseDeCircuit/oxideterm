@@ -96,30 +96,88 @@ impl ContextSidebarTool {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum RailEntry {
-    Group(HostToolGroup),
-    Tool(ContextSidebarTool),
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolvedHostToolGroup {
+    pub index: usize,
+    pub id: String,
+    pub builtin: Option<HostToolGroup>,
+    pub tools: Vec<ContextSidebarTool>,
 }
 
-impl RailEntry {
-    pub fn icon(self) -> LucideIcon {
-        match self {
-            Self::Group(group) => group.icon(),
-            Self::Tool(tool) => tool.icon(),
+impl ResolvedHostToolGroup {
+    pub fn icon(&self) -> LucideIcon {
+        if let Some(builtin) = self.builtin {
+            builtin.icon()
+        } else {
+            self.tools
+                .first()
+                .map(|tool| tool.icon())
+                .unwrap_or(LucideIcon::Layers)
         }
     }
 
-    pub fn label_key(self) -> &'static str {
-        match self {
-            Self::Group(group) => group.label_key(),
-            Self::Tool(tool) => tool.label_key(),
+    pub fn label(&self, i18n: &oxideterm_i18n::I18n) -> String {
+        if let Some(builtin) = self.builtin {
+            i18n.t(builtin.label_key())
+        } else if self.tools.len() == 1 {
+            i18n.t(self.tools[0].label_key())
+        } else {
+            i18n.t_with(
+                "settings_view.connections.host_tools.group_n",
+                &[("index", (self.index + 1).to_string())],
+            )
         }
     }
+}
+
+pub fn resolved_host_tool_groups(
+    layout: &oxideterm_settings::HostToolsLayoutState,
+) -> Vec<ResolvedHostToolGroup> {
+    let uses_default_groups = layout.groups.is_empty();
+    layout
+        .effective_visible_groups()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, keys)| {
+            let tools: Vec<ContextSidebarTool> = keys
+                .iter()
+                .filter_map(|key| ContextSidebarTool::from_settings_key(key))
+                .collect();
+            if tools.is_empty() {
+                return None;
+            }
+            let builtin = if uses_default_groups {
+                // Match the original built-in group when all tools in this slice belong to it.
+                let first_group = tools[0].group();
+                tools
+                    .iter()
+                    .all(|tool| tool.group() == first_group)
+                    .then_some(first_group)
+            } else {
+                None
+            };
+            let id = builtin
+                .map(|g| g.id().to_string())
+                .unwrap_or_else(|| format!("group:{index}"));
+            Some(ResolvedHostToolGroup {
+                index,
+                id,
+                builtin,
+                tools,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RailEntry {
+    Group(usize),
+    Tool(ContextSidebarTool),
 }
 
 /// The visible prefix and More overflow always share a single ordering, including keyboard navigation.
 pub struct ToolOrder {
+    groups: Vec<ResolvedHostToolGroup>,
     entries: Vec<RailEntry>,
     visible_prefix: usize,
     separators: Vec<usize>,
@@ -130,27 +188,43 @@ pub struct ToolOrder {
 impl ToolOrder {
     pub fn from_sidebar(sidebar: &SidebarUiState) -> Self {
         if sidebar.group_host_tools {
-            Self::grouped(
+            Self::grouped_with_layout(
                 &sidebar.hidden_toolbar_items.tools,
                 &sidebar.pinned_host_tools,
+                &sidebar.host_tools_layout,
             )
         } else {
-            Self::new(&sidebar.hidden_toolbar_items.tools)
+            Self::with_layout(
+                &sidebar.hidden_toolbar_items.tools,
+                &sidebar.host_tools_layout,
+            )
         }
     }
 
     pub fn grouped(hidden: &std::collections::BTreeSet<String>, pinned_ids: &[String]) -> Self {
-        let mut visible_groups = Vec::with_capacity(HostToolGroup::ALL.len());
+        Self::grouped_with_layout(hidden, pinned_ids, &Default::default())
+    }
+
+    pub fn grouped_with_layout(
+        hidden_from_rail: &std::collections::BTreeSet<String>,
+        pinned_ids: &[String],
+        layout: &oxideterm_settings::HostToolsLayoutState,
+    ) -> Self {
+        let groups = resolved_host_tool_groups(layout);
+        let mut visible_groups = Vec::with_capacity(groups.len());
         let mut hidden_groups = Vec::new();
-        for group in HostToolGroup::ALL {
-            if hidden.contains(group.id()) {
-                hidden_groups.push(RailEntry::Group(group));
+        for group in &groups {
+            if hidden_from_rail.contains(&group.id) {
+                hidden_groups.push(RailEntry::Group(group.index));
             } else {
-                visible_groups.push(RailEntry::Group(group));
+                visible_groups.push(RailEntry::Group(group.index));
             }
         }
         let mut pinned_tools = Vec::new();
         for id in pinned_ids {
+            if layout.is_hidden(id) {
+                continue;
+            }
             if let Some(tool) = ContextSidebarTool::from_settings_key(id) {
                 let entry = RailEntry::Tool(tool);
                 if !pinned_tools.contains(&entry) {
@@ -168,48 +242,82 @@ impl ToolOrder {
         let visible_prefix = entries.len();
         entries.extend(hidden_groups);
         Self {
+            groups,
             entries,
             visible_prefix,
             separators,
-            assistant: !hidden.contains("ai"),
+            assistant: !hidden_from_rail.contains("ai"),
             grouped: true,
         }
     }
 
     pub fn new(hidden: &std::collections::BTreeSet<String>) -> Self {
-        let mut visible = Vec::with_capacity(TOOLS.len());
+        Self::with_layout(hidden, &Default::default())
+    }
+
+    pub fn with_layout(
+        hidden_from_rail: &std::collections::BTreeSet<String>,
+        layout: &oxideterm_settings::HostToolsLayoutState,
+    ) -> Self {
+        let groups = resolved_host_tool_groups(layout);
+        let mut visible = Vec::new();
         let mut hidden_entries = Vec::new();
-        let mut monitoring = 0usize;
-        let mut operations = 0usize;
-        for (index, tool) in TOOLS.into_iter().enumerate() {
-            let entry = RailEntry::Tool(tool);
-            if hidden.contains(oxideterm_settings::HostToolId::from(tool).as_str()) {
-                hidden_entries.push(entry);
-            } else {
-                visible.push(entry);
-                if index < MONITORING_TOOL_COUNT {
-                    monitoring += 1;
-                } else if index < OPERATIONS_TOOL_END {
-                    operations += 1;
+        let mut separators = Vec::new();
+        for group in &groups {
+            let group_start = visible.len();
+            for &tool in &group.tools {
+                let entry = RailEntry::Tool(tool);
+                let key = oxideterm_settings::HostToolId::from(tool).as_str();
+                if hidden_from_rail.contains(key) {
+                    hidden_entries.push(entry);
+                } else {
+                    visible.push(entry);
                 }
+            }
+            if visible.len() > group_start && group_start > 0 {
+                separators.push(group_start);
             }
         }
         let visible_prefix = visible.len();
-        let mut separators = Vec::new();
-        if monitoring > 0 && monitoring < visible_prefix {
-            separators.push(monitoring);
-        }
-        let ops_boundary = monitoring + operations;
-        if operations > 0 && ops_boundary > 0 && ops_boundary < visible_prefix {
-            separators.push(ops_boundary);
-        }
         visible.extend(hidden_entries);
         Self {
+            groups,
             entries: visible,
             visible_prefix,
             separators,
-            assistant: !hidden.contains("ai"),
+            assistant: !hidden_from_rail.contains("ai"),
             grouped: false,
+        }
+    }
+
+    pub fn group_info(&self, index: usize) -> Option<&ResolvedHostToolGroup> {
+        self.groups.get(index)
+    }
+
+    pub fn group_index_for_tool(&self, tool: ContextSidebarTool) -> Option<usize> {
+        self.groups
+            .iter()
+            .find(|group| group.tools.contains(&tool))
+            .map(|group| group.index)
+    }
+
+    pub fn entry_label(&self, entry: RailEntry, i18n: &oxideterm_i18n::I18n) -> String {
+        match entry {
+            RailEntry::Group(index) => self
+                .group_info(index)
+                .map(|group| group.label(i18n))
+                .unwrap_or_default(),
+            RailEntry::Tool(tool) => i18n.t(tool.label_key()),
+        }
+    }
+
+    pub fn entry_icon(&self, entry: RailEntry) -> LucideIcon {
+        match entry {
+            RailEntry::Group(index) => self
+                .group_info(index)
+                .map(|group| group.icon())
+                .unwrap_or(LucideIcon::Layers),
+            RailEntry::Tool(tool) => tool.icon(),
         }
     }
 
@@ -257,42 +365,49 @@ impl ToolOrder {
 }
 
 pub fn menu_items(
-    mut emit: impl FnMut(Option<(&'static str, String)>),
+    mut emit: impl FnMut(Option<(String, String)>),
     i18n: &oxideterm_i18n::I18n,
     available: bool,
     lock: bool,
     grouped: bool,
+    layout: &oxideterm_settings::HostToolsLayoutState,
 ) {
-    if available {
+    let groups = resolved_host_tool_groups(layout);
+    let has_tools = !groups.is_empty();
+    if available && has_tools {
         emit(Some((
-            GROUP_HOST_TOOLS_MENU_ID,
+            GROUP_HOST_TOOLS_MENU_ID.to_string(),
             i18n.t("sidebar.actions.group_host_tools"),
         )));
         emit(None);
     }
-    emit(Some(("ai", i18n.t("sidebar.panels.ai"))));
-    if available {
+    emit(Some(("ai".to_string(), i18n.t("sidebar.panels.ai"))));
+    if available && has_tools {
         if grouped {
-            for group in HostToolGroup::ALL {
-                emit(Some((group.id(), i18n.t(group.label_key()))));
+            for group in &groups {
+                emit(Some((group.id.clone(), group.label(i18n))));
             }
         } else {
             emit(None);
-            for (index, tool) in TOOLS.into_iter().enumerate() {
-                if index == MONITORING_TOOL_COUNT || index == OPERATIONS_TOOL_END {
+            for (group_index, group) in groups.iter().enumerate() {
+                if group_index > 0 {
                     emit(None);
                 }
-                emit(Some((
-                    oxideterm_settings::HostToolId::from(tool).as_str(),
-                    i18n.t(tool.label_key()),
-                )));
+                for &tool in &group.tools {
+                    emit(Some((
+                        oxideterm_settings::HostToolId::from(tool)
+                            .as_str()
+                            .to_string(),
+                        i18n.t(tool.label_key()),
+                    )));
+                }
             }
         }
     }
     if lock {
         emit(None);
         emit(Some((
-            "app_lock",
+            "app_lock".to_string(),
             i18n.t("settings_view.general.app_lock_title"),
         )));
     }
@@ -420,9 +535,9 @@ mod tests {
         assert_eq!(
             grouped.entries,
             vec![
-                RailEntry::Group(HostToolGroup::Monitoring),
-                RailEntry::Group(HostToolGroup::Operations),
-                RailEntry::Group(HostToolGroup::Tools),
+                RailEntry::Group(0),
+                RailEntry::Group(1),
+                RailEntry::Group(2),
                 RailEntry::Tool(ContextSidebarTool::Container),
                 RailEntry::Tool(ContextSidebarTool::Redis),
             ]
@@ -440,7 +555,7 @@ mod tests {
         assert_eq!(count, 3);
         assert_eq!(
             with_hidden_group.overflow_entries(count),
-            &[RailEntry::Group(HostToolGroup::Tools)]
+            &[RailEntry::Group(2)]
         );
     }
 }

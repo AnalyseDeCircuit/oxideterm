@@ -595,6 +595,7 @@ impl ShellHost for WorkspaceApp {
                         true,
                         true,
                         self.settings_store.settings().sidebar_ui.group_host_tools,
+                        &self.settings_store.settings().sidebar_ui.host_tools_layout,
                     ),
                     Area::Terminal => {
                         for (group_index, group) in

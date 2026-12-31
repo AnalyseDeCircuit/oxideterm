@@ -1539,7 +1539,18 @@
         "filesystems_interval": "Filesystem",
         "filesystems_interval_hint": "Intervallo opzionale di aggiornamento automatico mentre il pannello Filesystem è visibile.",
         "manual": "Manuale",
-        "seconds": "Ogni {{seconds}} s"
+        "seconds": "Ogni {{seconds}} s",
+        "layout_title": "Visibilità e raggruppamento",
+        "group_n": "Gruppo {{index}}",
+        "add_group": "Nuovo gruppo",
+        "reset_layout": "Ripristina predefiniti",
+        "empty_group": "Gruppo vuoto — sposta qui gli strumenti",
+        "hidden_tools": "Strumenti nascosti (clicca per ripristinare)",
+        "hide_tool": "Nascondi strumento",
+        "move_up": "Sposta su",
+        "move_down": "Sposta giù",
+        "move_prev_group": "Sposta nel gruppo precedente",
+        "move_next_group": "Sposta nel gruppo successivo"
       },
       "idle_timeout": {
         "title": "Connessioni SSH in background",

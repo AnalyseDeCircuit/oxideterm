@@ -9,6 +9,7 @@ pub struct HostToolsPanelFrame {
     pub background: Rgba,
     pub group_host_tools: bool,
     pub pinned_host_tools: Vec<String>,
+    pub host_tools_layout: oxideterm_settings::HostToolsLayoutState,
 }
 
 /// The window owns IME geometry and knows which existing nodes can open a terminal.
@@ -292,6 +293,7 @@ pub fn render_host_panel(
             &frame.render.i18n,
             frame.group_host_tools,
             &frame.pinned_host_tools,
+            &frame.host_tools_layout,
             cx,
         )
     });

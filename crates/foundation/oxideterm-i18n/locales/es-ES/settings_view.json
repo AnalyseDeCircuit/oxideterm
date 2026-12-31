@@ -1539,7 +1539,18 @@
         "filesystems_interval": "Sistemas de archivos",
         "filesystems_interval_hint": "Intervalo opcional de actualización automática mientras el panel Sistemas de archivos esté visible.",
         "manual": "Manual",
-        "seconds": "Cada {{seconds}} s"
+        "seconds": "Cada {{seconds}} s",
+        "layout_title": "Visibilidad y agrupación",
+        "group_n": "Grupo {{index}}",
+        "add_group": "Nuevo grupo",
+        "reset_layout": "Restablecer",
+        "empty_group": "Grupo vacío — mueve herramientas aquí",
+        "hidden_tools": "Herramientas ocultas (clic para restaurar)",
+        "hide_tool": "Ocultar herramienta",
+        "move_up": "Subir",
+        "move_down": "Bajar",
+        "move_prev_group": "Mover al grupo anterior",
+        "move_next_group": "Mover al grupo siguiente"
       },
       "idle_timeout": {
         "title": "Conexiones SSH en segundo plano",

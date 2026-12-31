@@ -1524,7 +1524,18 @@
         "filesystems_interval": "Dosya Sistemleri",
         "filesystems_interval_hint": "Dosya Sistemleri paneli görünürken isteğe bağlı otomatik yenileme aralığı.",
         "manual": "Elle",
-        "seconds": "Her {{seconds}} sn"
+        "seconds": "Her {{seconds}} sn",
+        "layout_title": "Görünürlük ve Gruplama",
+        "group_n": "Grup {{index}}",
+        "add_group": "Yeni Grup",
+        "reset_layout": "Varsayılana Sıfırla",
+        "empty_group": "Boş grup — araçları buraya taşıyın",
+        "hidden_tools": "Gizli araçlar (geri yüklemek için tıklayın)",
+        "hide_tool": "Aracı gizle",
+        "move_up": "Yukarı taşı",
+        "move_down": "Aşağı taşı",
+        "move_prev_group": "Önceki gruba taşı",
+        "move_next_group": "Sonraki gruba taşı"
       },
       "idle_timeout": {
         "title": "Arka Plan SSH Bağlantıları",

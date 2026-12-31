@@ -130,7 +130,7 @@ impl ToolRail<'_> {
             let option = select_option_action(
                 select_option_highlighted(
                     self.tokens,
-                    i18n.t(entry.label_key()),
+                    self.order.entry_label(entry, i18n),
                     active(entry),
                     highlighted == entry,
                 ),

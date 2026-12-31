@@ -205,6 +205,7 @@ pub struct HostToolsEntity {
     // Tool state survives sidebar navigation and visibility changes.
     active_tool: ContextSidebarTool,
     last_tool_by_group: [ContextSidebarTool; 3],
+    recent_tools: Vec<ContextSidebarTool>,
     // Visibility is an Entity lifecycle input. It controls only page-scoped
     // sampling and never owns or releases shared SSH transports.
     pub visibility: HostToolsVisibility,
@@ -570,6 +571,7 @@ impl HostToolsEntity {
                 ContextSidebarTool::Services,
                 ContextSidebarTool::Filesystems,
             ],
+            recent_tools: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             ai_reads: Default::default(),
             visibility: HostToolsVisibility::Hidden,
@@ -1063,8 +1065,21 @@ impl HostToolsEntity {
         self.last_tool_by_group[group.index()]
     }
 
+    /// Returns the most recently used tool from an arbitrary custom group's tool slice.
+    pub fn last_tool_in_tools(&self, tools: &[ContextSidebarTool]) -> ContextSidebarTool {
+        self.recent_tools
+            .iter()
+            .rev()
+            .copied()
+            .find(|tool| tools.contains(tool))
+            .or_else(|| tools.first().copied())
+            .unwrap_or(self.active_tool)
+    }
+
     pub fn select_tool(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) -> bool {
         self.last_tool_by_group[tool.group().index()] = tool;
+        self.recent_tools.retain(|&existing| existing != tool);
+        self.recent_tools.push(tool);
         if self.active_tool == tool {
             return false;
         }

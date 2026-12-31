@@ -2139,20 +2139,20 @@ impl ShellHost for Workspace {
                         self.navigation_label(section, cx)
                             .map(|key| self.i18n.t(key))
                     }),
-                    Area::Tools => oxideterm_gpui_host_tools::rail::menu_items(
-                        |entry| match entry {
-                            Some((id, label)) => menu.add(id, label),
-                            None => menu.separator(),
-                        },
-                        &self.i18n,
-                        self.tools.monitor.is_some(),
-                        false,
-                        self.settings
-                            .read(cx)
-                            .settings(cx)
-                            .sidebar_ui
-                            .group_host_tools,
-                    ),
+                    Area::Tools => {
+                        let sidebar = &self.settings.read(cx).settings(cx).sidebar_ui;
+                        oxideterm_gpui_host_tools::rail::menu_items(
+                            |entry| match entry {
+                                Some((id, label)) => menu.add(id, label),
+                                None => menu.separator(),
+                            },
+                            &self.i18n,
+                            self.tools.monitor.is_some(),
+                            false,
+                            sidebar.group_host_tools,
+                            &sidebar.host_tools_layout,
+                        );
+                    }
                     Area::Terminal => {
                         use oxideterm_gpui_command_sender::toolbar::BarButton::*;
                         for (group_index, group) in [

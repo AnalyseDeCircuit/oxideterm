@@ -1554,7 +1554,18 @@
         "filesystems_interval": "Файловые системы",
         "filesystems_interval_hint": "Автообновление панели файловых систем, пока она открыта.",
         "manual": "Вручную",
-        "seconds": "Каждые {{seconds}} с"
+        "seconds": "Каждые {{seconds}} с",
+        "layout_title": "Видимость и группировка",
+        "group_n": "Группа {{index}}",
+        "add_group": "Новая группа",
+        "reset_layout": "Сбросить по умолчанию",
+        "empty_group": "Пустая группа — переместите инструменты сюда",
+        "hidden_tools": "Скрытые инструменты (нажмите, чтобы вернуть)",
+        "hide_tool": "Скрыть инструмент",
+        "move_up": "Вверх",
+        "move_down": "Вниз",
+        "move_prev_group": "В предыдущую группу",
+        "move_next_group": "В следующую группу"
       },
       "idle_timeout": {
         "title": "Фоновые SSH-подключения",

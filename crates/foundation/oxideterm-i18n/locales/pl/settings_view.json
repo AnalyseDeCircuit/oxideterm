@@ -1554,7 +1554,18 @@
         "filesystems_interval": "Systemy plików",
         "filesystems_interval_hint": "Opcjonalny interwał automatycznego odświeżania, gdy panel Systemy plików jest widoczny.",
         "manual": "Ręcznie",
-        "seconds": "Co {{seconds}} s"
+        "seconds": "Co {{seconds}} s",
+        "layout_title": "Widoczność i grupowanie",
+        "group_n": "Grupa {{index}}",
+        "add_group": "Nowa grupa",
+        "reset_layout": "Przywróć domyślne",
+        "empty_group": "Pusta grupa — przenieś tu narzędzia",
+        "hidden_tools": "Ukryte narzędzia (kliknij, aby przywrócić)",
+        "hide_tool": "Ukryj narzędzie",
+        "move_up": "Przenieś w górę",
+        "move_down": "Przenieś w dół",
+        "move_prev_group": "Przenieś do poprzedniej grupy",
+        "move_next_group": "Przenieś do następnej grupy"
       },
       "idle_timeout": {
         "title": "Połączenia SSH w tle",

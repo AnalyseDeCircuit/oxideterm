@@ -1539,7 +1539,18 @@
         "filesystems_interval": "Dateisysteme",
         "filesystems_interval_hint": "Optionales Auto-Aktualisierungsintervall, solange der Bereich Dateisysteme sichtbar ist.",
         "manual": "Manuell",
-        "seconds": "Alle {{seconds}} s"
+        "seconds": "Alle {{seconds}} s",
+        "layout_title": "Sichtbarkeit & Gruppierung",
+        "group_n": "Gruppe {{index}}",
+        "add_group": "Neue Gruppe",
+        "reset_layout": "Standard wiederherstellen",
+        "empty_group": "Leere Gruppe — Werkzeuge hierher verschieben",
+        "hidden_tools": "Ausgeblendete Werkzeuge (zum Einblenden klicken)",
+        "hide_tool": "Werkzeug ausblenden",
+        "move_up": "Nach oben",
+        "move_down": "Nach unten",
+        "move_prev_group": "In vorherige Gruppe verschieben",
+        "move_next_group": "In nächste Gruppe verschieben"
       },
       "idle_timeout": {
         "title": "SSH-Hintergrundverbindungen",

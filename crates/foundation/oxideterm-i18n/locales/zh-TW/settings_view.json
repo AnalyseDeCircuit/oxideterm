@@ -1524,7 +1524,18 @@
         "filesystems_interval": "檔案系統",
         "filesystems_interval_hint": "檔案系統面板可見時的可選自動輪詢間隔。",
         "manual": "手動",
-        "seconds": "每 {{seconds}} 秒"
+        "seconds": "每 {{seconds}} 秒",
+        "layout_title": "顯示與分組",
+        "group_n": "第 {{index}} 組",
+        "add_group": "新增分組",
+        "reset_layout": "恢復預設",
+        "empty_group": "空分組，可將工具移至此處",
+        "hidden_tools": "已隱藏工具（點擊恢復顯示）",
+        "hide_tool": "隱藏工具",
+        "move_up": "上移",
+        "move_down": "下移",
+        "move_prev_group": "移至上一組",
+        "move_next_group": "移至下一組"
       },
       "idle_timeout": {
         "title": "背景 SSH 連線",

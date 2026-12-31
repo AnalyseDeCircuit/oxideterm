@@ -381,6 +381,228 @@ pub struct HiddenToolbarItems {
     pub terminal: std::collections::BTreeSet<String>,
 }
 
+/// Built-in default grouping of the 12 Host Tools (Monitoring / Operations / Tools).
+pub const DEFAULT_HOST_TOOL_GROUPS: [&[&str]; 3] = [
+    &["monitor", "processes", "gpu", "container"],
+    &["services", "logs", "ports", "tmux"],
+    &["filesystems", "schedules", "packages", "redis"],
+];
+
+/// User-defined grouping and visibility for Host Tools in the right rail and panel switcher.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HostToolsLayoutState {
+    /// Custom ordered groups of `HostToolId` keys. Empty uses `DEFAULT_HOST_TOOL_GROUPS`.
+    #[serde(default)]
+    pub groups: Vec<Vec<String>>,
+    /// Tools completely hidden from the right rail, overflow menu, and panel switcher.
+    #[serde(default)]
+    pub hidden: std::collections::BTreeSet<String>,
+}
+
+impl HostToolsLayoutState {
+    pub fn is_default(&self) -> bool {
+        self.groups.is_empty() && self.hidden.is_empty()
+    }
+
+    pub fn is_hidden(&self, tool_key: &str) -> bool {
+        self.hidden.contains(tool_key)
+    }
+
+    /// Returns normalized visible groups (excluding hidden tools and empty groups),
+    /// appending any known non-hidden tool not yet present so future tools appear automatically.
+    pub fn effective_visible_groups(&self) -> Vec<Vec<String>> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut result: Vec<Vec<String>> = Vec::new();
+        let source: Vec<Vec<String>> = if self.groups.is_empty() {
+            DEFAULT_HOST_TOOL_GROUPS
+                .iter()
+                .map(|g| g.iter().map(|s| (*s).to_string()).collect())
+                .collect()
+        } else {
+            self.groups.clone()
+        };
+        for group in source {
+            let mut items = Vec::new();
+            for key in group {
+                if !self.hidden.contains(&key)
+                    && Self::is_known_tool(&key)
+                    && seen.insert(key.clone())
+                {
+                    items.push(key);
+                }
+            }
+            if !items.is_empty() {
+                result.push(items);
+            }
+        }
+        // Append any newly added built-in tool that is neither hidden nor yet placed.
+        let mut missing = Vec::new();
+        for group in DEFAULT_HOST_TOOL_GROUPS {
+            for &key in group {
+                if !self.hidden.contains(key) && seen.insert(key.to_string()) {
+                    missing.push(key.to_string());
+                }
+            }
+        }
+        if !missing.is_empty() {
+            if let Some(last) = result.last_mut() {
+                last.extend(missing);
+            } else {
+                result.push(missing);
+            }
+        }
+        result
+    }
+
+    /// Materializes `self.groups` from defaults before mutating so edits preserve current order.
+    fn materialize_groups(&mut self) {
+        if self.groups.is_empty() {
+            self.groups = self.effective_visible_groups();
+        } else {
+            // Keep explicit empty groups during editing, but normalize tool membership.
+            let mut seen = std::collections::BTreeSet::new();
+            for group in &mut self.groups {
+                group.retain(|key| {
+                    !self.hidden.contains(key)
+                        && Self::is_known_tool(key)
+                        && seen.insert(key.clone())
+                });
+            }
+            let mut missing = Vec::new();
+            for group in DEFAULT_HOST_TOOL_GROUPS {
+                for &key in group {
+                    if !self.hidden.contains(key) && seen.insert(key.to_string()) {
+                        missing.push(key.to_string());
+                    }
+                }
+            }
+            if !missing.is_empty() {
+                if let Some(last) = self.groups.last_mut() {
+                    last.extend(missing);
+                } else {
+                    self.groups.push(missing);
+                }
+            }
+        }
+    }
+
+    /// Returns groups for the settings editor (may include a freshly added empty group).
+    pub fn editable_groups(&self) -> Vec<Vec<String>> {
+        if self.groups.is_empty() {
+            self.effective_visible_groups()
+        } else {
+            let mut copy = self.clone();
+            copy.materialize_groups();
+            copy.groups
+        }
+    }
+
+    pub fn hide_tool(&mut self, tool_key: &str) {
+        if !Self::is_known_tool(tool_key) {
+            return;
+        }
+        self.hidden.insert(tool_key.to_string());
+        for group in &mut self.groups {
+            group.retain(|key| key != tool_key);
+        }
+        self.groups.retain(|group| !group.is_empty());
+    }
+
+    pub fn show_tool(&mut self, tool_key: &str) {
+        if !self.hidden.remove(tool_key) {
+            return;
+        }
+        if !self.groups.is_empty() {
+            let already = self
+                .groups
+                .iter()
+                .any(|group| group.iter().any(|key| key == tool_key));
+            if !already {
+                if let Some(last) = self.groups.last_mut() {
+                    last.push(tool_key.to_string());
+                } else {
+                    self.groups.push(vec![tool_key.to_string()]);
+                }
+            }
+        }
+    }
+
+    pub fn move_tool_in_group(&mut self, group_index: usize, tool_key: &str, delta: isize) {
+        self.materialize_groups();
+        let Some(group) = self.groups.get_mut(group_index) else {
+            return;
+        };
+        let Some(pos) = group.iter().position(|key| key == tool_key) else {
+            return;
+        };
+        let target = (pos as isize + delta).clamp(0, group.len().saturating_sub(1) as isize) as usize;
+        if target != pos {
+            let item = group.remove(pos);
+            group.insert(target, item);
+        }
+    }
+
+    pub fn move_tool_to_group(&mut self, tool_key: &str, target_group: usize) {
+        self.materialize_groups();
+        if target_group >= self.groups.len() {
+            return;
+        }
+        let mut removed = false;
+        for group in &mut self.groups {
+            if let Some(pos) = group.iter().position(|key| key == tool_key) {
+                group.remove(pos);
+                removed = true;
+                break;
+            }
+        }
+        if removed {
+            self.groups[target_group].push(tool_key.to_string());
+        }
+    }
+
+    pub fn add_group(&mut self) {
+        self.materialize_groups();
+        self.groups.push(Vec::new());
+    }
+
+    pub fn remove_group(&mut self, group_index: usize) {
+        self.materialize_groups();
+        if group_index >= self.groups.len() || self.groups.len() <= 1 {
+            return;
+        }
+        let displaced = self.groups.remove(group_index);
+        if !displaced.is_empty() {
+            let fallback = group_index.saturating_sub(1).min(self.groups.len() - 1);
+            self.groups[fallback].extend(displaced);
+        }
+    }
+
+    pub fn move_group(&mut self, group_index: usize, delta: isize) {
+        self.materialize_groups();
+        if group_index >= self.groups.len() {
+            return;
+        }
+        let target = (group_index as isize + delta)
+            .clamp(0, self.groups.len().saturating_sub(1) as isize) as usize;
+        if target != group_index {
+            let group = self.groups.remove(group_index);
+            self.groups.insert(target, group);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.groups.clear();
+        self.hidden.clear();
+    }
+
+    fn is_known_tool(key: &str) -> bool {
+        DEFAULT_HOST_TOOL_GROUPS
+            .iter()
+            .any(|group| group.contains(&key))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarUiState {
@@ -390,6 +612,8 @@ pub struct SidebarUiState {
     pub group_host_tools: bool,
     #[serde(default)]
     pub pinned_host_tools: Vec<String>,
+    #[serde(default)]
+    pub host_tools_layout: HostToolsLayoutState,
     #[serde(default)]
     pub swap_sidebars: bool,
     #[serde(default)]
@@ -444,6 +668,7 @@ impl Default for SidebarUiState {
             hidden_toolbar_items: Default::default(),
             group_host_tools: default_group_host_tools(),
             pinned_host_tools: Vec::new(),
+            host_tools_layout: HostToolsLayoutState::default(),
             swap_sidebars: false,
             navigation_hidden: Default::default(),
             tools_hidden: Default::default(),

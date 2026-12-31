@@ -130,6 +130,7 @@ impl HostToolsToolbar {
         i18n: &I18n,
         grouped: bool,
         pinned: &[String],
+        layout: &oxideterm_settings::HostToolsLayoutState,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.tool_switcher_open {
@@ -138,7 +139,15 @@ impl HostToolsToolbar {
         let theme = tokens.ui;
         let modern = tokens.is_modern_shell();
         let active_tool = self.host.read(cx).active_tool();
-        let group = active_tool.group();
+        let resolved_groups = crate::rail::resolved_host_tool_groups(layout);
+        let current_group = resolved_groups
+            .iter()
+            .find(|group| group.tools.contains(&active_tool))
+            .or_else(|| resolved_groups.first());
+        let (group_label, group_tools): (String, Vec<ContextSidebarTool>) = match current_group {
+            Some(group) => (group.label(i18n), group.tools.clone()),
+            None => (i18n.t(active_tool.group().label_key()), vec![active_tool]),
+        };
         let menu_padding = tokens.metrics.ui_menu_padding;
         let row_radius = if modern {
             tokens.radii.modern_row()
@@ -162,10 +171,10 @@ impl HostToolsToolbar {
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(theme.text_muted))
-                    .child(i18n.t(group.label_key())),
+                    .child(group_label),
             );
 
-        for (index, &tool) in group.tools().iter().enumerate() {
+        for (index, &tool) in group_tools.iter().enumerate() {
             let selected = tool == active_tool;
             let key = oxideterm_settings::HostToolId::from(tool).as_str();
             let is_pinned = pinned.iter().any(|entry| entry == key);

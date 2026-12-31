@@ -1524,7 +1524,18 @@
         "filesystems_interval": "Hệ thống tệp",
         "filesystems_interval_hint": "Chu kỳ tự động làm mới tùy chọn khi bảng Hệ thống tệp đang hiển thị.",
         "manual": "Thủ công",
-        "seconds": "Mỗi {{seconds}} giây"
+        "seconds": "Mỗi {{seconds}} giây",
+        "layout_title": "Hiển thị & Nhóm",
+        "group_n": "Nhóm {{index}}",
+        "add_group": "Nhóm mới",
+        "reset_layout": "Khôi phục mặc định",
+        "empty_group": "Nhóm trống — chuyển công cụ vào đây",
+        "hidden_tools": "Công cụ đã ẩn (nhấn để hiện lại)",
+        "hide_tool": "Ẩn công cụ",
+        "move_up": "Lên trên",
+        "move_down": "Xuống dưới",
+        "move_prev_group": "Chuyển sang nhóm trước",
+        "move_next_group": "Chuyển sang nhóm sau"
       },
       "idle_timeout": {
         "title": "Kết nối SSH nền",

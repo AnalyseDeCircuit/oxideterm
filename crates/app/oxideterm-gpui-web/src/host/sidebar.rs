@@ -421,8 +421,11 @@ impl Workspace {
         };
         match entry {
             RailEntry::Tool(tool) => active_tool == tool,
-            RailEntry::Group(group) => {
-                active_tool.group() == group && !rail.order.has_pinned_tool(active_tool)
+            RailEntry::Group(group_index) => {
+                rail.order
+                    .group_info(group_index)
+                    .is_some_and(|group| group.tools.contains(&active_tool))
+                    && !rail.order.has_pinned_tool(active_tool)
             }
         }
     }
@@ -430,12 +433,17 @@ impl Workspace {
     fn activate_context_entry(&mut self, entry: RailEntry, w: &mut Window, cx: &mut Context<Self>) {
         let tool = match entry {
             RailEntry::Tool(tool) => tool,
-            RailEntry::Group(group) => self
-                .tools
-                .monitor
-                .as_ref()
-                .map(|m| m.read(cx).last_tool_in_group(group, cx))
-                .unwrap_or_else(|| group.tools()[0]),
+            RailEntry::Group(group_index) => {
+                let order = ToolOrder::from_sidebar(&self.settings.read(cx).settings(cx).sidebar_ui);
+                let Some(group) = order.group_info(group_index) else {
+                    return;
+                };
+                self.tools
+                    .monitor
+                    .as_ref()
+                    .map(|m| m.read(cx).last_tool_in_tools(&group.tools, cx))
+                    .unwrap_or_else(|| group.tools[0])
+            }
         };
         self.action(Action::HostTool(tool), w, cx);
     }
@@ -477,22 +485,26 @@ impl Workspace {
                     |e| self.context_entry_active(e, &rail, cx),
                 );
                 let (icon, id, tooltip) = match entry {
-                    Some(RailEntry::Group(group)) => {
+                    Some(RailEntry::Group(group_index)) => {
+                        let Some(group) = rail.order.group_info(group_index) else {
+                            return div().into_any_element();
+                        };
                         let last = self
                             .tools
                             .monitor
                             .as_ref()
-                            .map(|m| m.read(cx).last_tool_in_group(group, cx))
-                            .unwrap_or_else(|| group.tools()[0]);
-                        (
-                            group.icon(),
-                            group.label_key(),
+                            .map(|m| m.read(cx).last_tool_in_tools(&group.tools, cx))
+                            .unwrap_or_else(|| group.tools[0]);
+                        let tooltip = if group.tools.len() == 1 {
+                            self.i18n.t(last.label_key())
+                        } else {
                             format!(
                                 "{} · {}",
-                                self.i18n.t(group.label_key()),
+                                group.label(&self.i18n),
                                 self.i18n.t(last.label_key())
-                            ),
-                        )
+                            )
+                        };
+                        (group.icon(), "context-tool-group", tooltip)
                     }
                     Some(RailEntry::Tool(tool)) => {
                         (tool.icon(), tool.label_key(), self.i18n.t(tool.label_key()))
@@ -537,9 +549,11 @@ impl Workspace {
                                 .iter()
                                 .position(|entry| match entry {
                                     RailEntry::Tool(tool) => Some(*tool) == current,
-                                    RailEntry::Group(group) => {
-                                        current.is_some_and(|t| t.group() == *group)
-                                    }
+                                    RailEntry::Group(group_index) => current.is_some_and(|t| {
+                                        rail.order
+                                            .group_info(*group_index)
+                                            .is_some_and(|group| group.tools.contains(&t))
+                                    }),
                                 })
                                 .unwrap_or(0);
                             let highlighted = overflow[index];
@@ -681,12 +695,14 @@ impl Workspace {
                     m.width != width
                         || m.group_host_tools != sidebar.group_host_tools
                         || m.pinned_host_tools != sidebar.pinned_host_tools
+                        || m.host_tools_layout != sidebar.host_tools_layout
                 };
                 if needs_sync {
                     monitor.update(cx, |m, cx| {
                         m.width = width;
                         m.group_host_tools = sidebar.group_host_tools;
                         m.pinned_host_tools = sidebar.pinned_host_tools.clone();
+                        m.host_tools_layout = sidebar.host_tools_layout.clone();
                         cx.notify();
                     });
                 }

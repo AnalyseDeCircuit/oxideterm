@@ -217,6 +217,8 @@ struct Rails {
     #[serde(default)]
     pinned_host_tools: Vec<String>,
     #[serde(default)]
+    host_tools_layout: oxideterm_settings::HostToolsLayoutState,
+    #[serde(default)]
     navigation_hidden: bool,
     #[serde(default)]
     tools_hidden: bool,
@@ -336,6 +338,7 @@ impl BrowserPreferences {
                 hidden_toolbar_items: settings.sidebar_ui.hidden_toolbar_items.clone(),
                 group_host_tools: Some(settings.sidebar_ui.group_host_tools),
                 pinned_host_tools: settings.sidebar_ui.pinned_host_tools.clone(),
+                host_tools_layout: settings.sidebar_ui.host_tools_layout.clone(),
                 navigation_hidden: settings.sidebar_ui.navigation_hidden,
                 tools_hidden: settings.sidebar_ui.tools_hidden,
                 navigation_floating: settings.sidebar_ui.navigation_floating,
@@ -445,6 +448,7 @@ impl BrowserPreferences {
             settings.sidebar_ui.group_host_tools = grouped;
         }
         settings.sidebar_ui.pinned_host_tools = self.sidebar_ui.pinned_host_tools;
+        settings.sidebar_ui.host_tools_layout = self.sidebar_ui.host_tools_layout;
         settings.sidebar_ui.navigation_hidden = self.sidebar_ui.navigation_hidden;
         settings.sidebar_ui.tools_hidden = self.sidebar_ui.tools_hidden;
         settings.sidebar_ui.navigation_floating = self.sidebar_ui.navigation_floating;

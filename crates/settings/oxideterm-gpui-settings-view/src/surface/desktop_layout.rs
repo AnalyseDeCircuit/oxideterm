@@ -315,6 +315,13 @@ fn hash_settings_section_layout(
                     .hash(hasher);
             }
         }
+        SettingsTab::Connections => {
+            if section == Some(SettingsSectionId::ConnectionsHostTools) {
+                settings.sidebar_ui.group_host_tools.hash(hasher);
+                settings.sidebar_ui.host_tools_layout.groups.hash(hasher);
+                settings.sidebar_ui.host_tools_layout.hidden.hash(hasher);
+            }
+        }
         SettingsTab::Help => {
             settings.general.update_channel.hash(hasher);
             settings.general.update_source.hash(hasher);

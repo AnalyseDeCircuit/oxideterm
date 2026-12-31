@@ -1539,7 +1539,18 @@
         "filesystems_interval": "Filesystems",
         "filesystems_interval_hint": "Optional auto-refresh interval while the Filesystems panel is visible.",
         "manual": "Manual",
-        "seconds": "Every {{seconds}}s"
+        "seconds": "Every {{seconds}}s",
+        "layout_title": "Visibility & Grouping",
+        "group_n": "Group {{index}}",
+        "add_group": "New Group",
+        "reset_layout": "Reset Default",
+        "empty_group": "Empty group — move tools here",
+        "hidden_tools": "Hidden tools (click to restore)",
+        "hide_tool": "Hide tool",
+        "move_up": "Move up",
+        "move_down": "Move down",
+        "move_prev_group": "Move to previous group",
+        "move_next_group": "Move to next group"
       },
       "idle_timeout": {
         "title": "Background SSH Connections",

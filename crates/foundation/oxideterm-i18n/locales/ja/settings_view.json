@@ -1524,7 +1524,18 @@
         "filesystems_interval": "ファイルシステム",
         "filesystems_interval_hint": "ファイルシステムパネル表示時の任意自動更新間隔。",
         "manual": "手動",
-        "seconds": "{{seconds}} 秒ごと"
+        "seconds": "{{seconds}} 秒ごと",
+        "layout_title": "表示とグループ設定",
+        "group_n": "グループ {{index}}",
+        "add_group": "グループを追加",
+        "reset_layout": "デフォルトに戻す",
+        "empty_group": "空のグループ（ツールを移動できます）",
+        "hidden_tools": "非表示のツール（クリックで再表示）",
+        "hide_tool": "ツールを非表示",
+        "move_up": "上へ移動",
+        "move_down": "下へ移動",
+        "move_prev_group": "前のグループへ移動",
+        "move_next_group": "次のグループへ移動"
       },
       "idle_timeout": {
         "title": "バックグラウンド SSH 接続",

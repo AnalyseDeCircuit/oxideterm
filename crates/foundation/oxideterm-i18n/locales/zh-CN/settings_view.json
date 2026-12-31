@@ -1524,7 +1524,18 @@
         "filesystems_interval": "文件系统",
         "filesystems_interval_hint": "文件系统面板可见时的可选自动轮询间隔。",
         "manual": "手动",
-        "seconds": "每 {{seconds}} 秒"
+        "seconds": "每 {{seconds}} 秒",
+        "layout_title": "显示与分组",
+        "group_n": "第 {{index}} 组",
+        "add_group": "新建分组",
+        "reset_layout": "恢复默认",
+        "empty_group": "空分组，可将工具移入此处",
+        "hidden_tools": "已隐藏工具（点击恢复显示）",
+        "hide_tool": "隐藏工具",
+        "move_up": "上移",
+        "move_down": "下移",
+        "move_prev_group": "移至上一组",
+        "move_next_group": "移至下一组"
       },
       "idle_timeout": {
         "title": "后台 SSH 连接",

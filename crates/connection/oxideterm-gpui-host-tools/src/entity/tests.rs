@@ -3118,6 +3118,7 @@ fn connection_selector_stays_in_the_title_bar_and_overlays_the_page(cx: &mut Tes
                 background: rgba(0),
                 group_host_tools: true,
                 pinned_host_tools: Vec::new(),
+                host_tools_layout: Default::default(),
             })
         }
         fn plain_text_ime(&self, _: HostToolsTextInput, _: &App) -> HostToolsPlainTextImeFrame {

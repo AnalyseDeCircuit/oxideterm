@@ -1524,7 +1524,18 @@
         "filesystems_interval": "파일 시스템",
         "filesystems_interval_hint": "파일 시스템 패널이 표시될 때 사용할 선택적 자동 새로고침 간격입니다.",
         "manual": "수동",
-        "seconds": "{{seconds}}초마다"
+        "seconds": "{{seconds}}초마다",
+        "layout_title": "표시 및 그룹 설정",
+        "group_n": "그룹 {{index}}",
+        "add_group": "새 그룹",
+        "reset_layout": "기본값으로 재설정",
+        "empty_group": "빈 그룹 — 도구를 여기로 이동하세요",
+        "hidden_tools": "숨겨진 도구(클릭하여 복원)",
+        "hide_tool": "도구 숨기기",
+        "move_up": "위로 이동",
+        "move_down": "아래로 이동",
+        "move_prev_group": "이전 그룹으로 이동",
+        "move_next_group": "다음 그룹으로 이동"
       },
       "idle_timeout": {
         "title": "백그라운드 SSH 연결",
