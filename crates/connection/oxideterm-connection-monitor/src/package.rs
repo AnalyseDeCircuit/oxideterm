@@ -1180,9 +1180,16 @@ mod tests {
         assert!(linux.command.contains("pacman -Qu"));
         assert!(linux.command.contains("pacman -Q "));
         assert!(!linux.command.contains("OWNER\\t"));
-        assert!(!linux.command.contains(" upgrade"));
-        assert!(!linux.command.contains(" install"));
-        assert!(!linux.command.contains(" remove"));
+        // Match whole verbs, not the awk variable `installed` or package status labels.
+        for word in linux
+            .command
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        {
+            assert!(
+                !matches!(word, "upgrade" | "install" | "remove"),
+                "unexpected package mutation: {word}"
+            );
+        }
         assert!(mac.command.contains("HOMEBREW_NO_AUTO_UPDATE=1"));
         assert!(mac.command.contains("brew outdated"));
         assert!(!mac.command.contains("brew list --versions"));

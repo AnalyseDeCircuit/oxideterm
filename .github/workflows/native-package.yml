@@ -738,7 +738,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust
-          key: native-package-crimson-loongarch64-unknown-linux-gnu-gcc12-large
+          key: native-package-crimson-loongarch64-unknown-linux-gnu-gcc12-large-noplt
           cache-on-failure: true
 
       - name: Package native app (loongarch64)
@@ -751,10 +751,10 @@ jobs:
           CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=bfd
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
-          # GCC 12's normal model emits B26 calls that cannot reach the PLT
-          # from native objects more than 128 MiB into the executable.
-          CFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large
-          CXXFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large
+          # Deepin GCC 12 can still emit B26 calls to external functions with
+          # large alone. Use the GOT instead of branching back to the distant PLT.
+          CFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large -fno-plt
+          CXXFLAGS_loongarch64_unknown_linux_gnu: -mcmodel=large -fno-plt
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
           LIBGSSAPI_IMPL: mit
           PKG_CONFIG_ALLOW_CROSS: '1'
@@ -764,7 +764,30 @@ jobs:
             -I/usr/include/loongarch64-linux-gnu
             -I/usr/include/mit-krb5
             -I/usr/include
-        run: python3 scripts/release/package_native.py loongarch64-unknown-linux-gnu
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Check a non-tail realloc call like tree-sitter-md's before building the workspace.
+          probe="$(mktemp -d)"
+          trap 'rm -rf "$probe"' EXIT
+          cat > "$probe/grow.c" <<'EOF'
+          #include <stdlib.h>
+          int grow(void **p, size_t size) {
+              void *next = realloc(*p, size);
+              if (!next) return 0;
+              *p = next;
+              return 1;
+          }
+          EOF
+          read -r -a flags <<< "$CFLAGS_loongarch64_unknown_linux_gnu"
+          "$CC_loongarch64_unknown_linux_gnu" -O3 -fPIC "${flags[@]}" -c "$probe/grow.c" -o "$probe/grow.o"
+          loongarch64-linux-gnu-readelf -Wr "$probe/grow.o" > "$probe/relocs"
+          grep -w realloc "$probe/relocs"
+          if grep -Eq 'R_LARCH_B26[[:space:]].*realloc' "$probe/relocs"; then
+            echo "::error::LoongArch compiler still emits a short branch to realloc"
+            exit 1
+          fi
+          python3 scripts/release/package_native.py loongarch64-unknown-linux-gnu
 
       - name: Verify native package contents (loongarch64)
         run: >-
