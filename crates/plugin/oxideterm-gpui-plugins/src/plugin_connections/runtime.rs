@@ -92,6 +92,70 @@ pub struct PendingOpen {
     credentials: BTreeMap<String, SecretString>,
 }
 
+impl PendingOpen {
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    pub fn database_tunnel_target(
+        &self,
+        default_port: Option<u16>,
+    ) -> Option<(NodeId, String, u16)> {
+        // Only non-secret form fields may influence host-side tunnel routing.
+        let (mut ssh_node, mut parent, mut host, mut port) = (None, None, None, None);
+        for (key, value) in &self.profile.config {
+            match database_field_name(key) {
+                "sshNodeId" => ssh_node = Some(value),
+                "parentNodeId" => parent = Some(value),
+                "host" => host = Some(value),
+                "port" => port = Some(value),
+                _ => {}
+            }
+        }
+        let node = ssh_node.or(parent)?.as_str().filter(|s| !s.is_empty())?;
+        let host = host?.as_str().filter(|s| !s.is_empty())?;
+        let port = port
+            .and_then(|p| {
+                p.as_u64()
+                    .and_then(|p| u16::try_from(p).ok())
+                    .or_else(|| p.as_str()?.parse::<u16>().ok())
+            })
+            .or(default_port)?;
+        Some((NodeId::new(node.to_owned()), host.to_owned(), port))
+    }
+
+    pub fn into_database_params(
+        self,
+        command_prefix: Option<String>,
+        tunnel: Option<(String, u16)>,
+    ) -> crate::database_backend::PluginDbConnectParams {
+        let mut args = serde_json::json!({
+            "connectionTypeId": self.profile.type_id,
+            "readOnly": false,
+        });
+        if let Some((host, port)) = tunnel {
+            args["tunnel"] = serde_json::json!({ "localHost": host, "localPort": port });
+        }
+        // Move the approved fields into the driver's wiping owner without cloning secrets.
+        let mut fields = serde_json::Map::new();
+        for (key, value) in self.profile.config {
+            fields.insert(database_field_name(&key).to_owned(), value);
+        }
+        for (key, secret) in self.credentials {
+            let value = serde_json::Value::String(std::mem::take(&mut *secret.into_zeroizing()));
+            if let Some(mut replaced) = fields.insert(database_field_name(&key).to_owned(), value) {
+                oxideterm_plugin_protocol::zeroize_json_value(&mut replaced);
+            }
+        }
+        args["fields"] = serde_json::Value::Object(fields);
+        crate::database_backend::PluginDbConnectParams::new(args, command_prefix)
+    }
+}
+
+fn database_field_name(key: &str) -> &str {
+    key.rsplit_once('/').map_or(key, |(_, name)| name)
+}
+
 impl PluginConnections {
     pub fn insert_session(
         &mut self,

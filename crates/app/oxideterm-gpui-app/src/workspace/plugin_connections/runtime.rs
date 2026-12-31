@@ -65,123 +65,62 @@ impl WorkspaceApp {
             }) else {
                 continue;
             };
-            let db_definition = self
-                .plugin_entity
-                .read(cx)
-                .connections
-                .session(&open.instance)
-                .and_then(|session| {
-                    session
-                        .definition
-                        .as_ref()
-                        .filter(|def| {
-                            def.workbench
-                            == oxideterm_plugin_manifest::NativePluginConnectionWorkbench::Database
-                        })
-                        .cloned()
-                });
-            if let Some(definition) = db_definition {
-                self.start_plugin_database_connection(open, definition, cx);
-                continue;
-            }
+            self.start_prepared_plugin_connection(open, cx);
+        }
+    }
+
+    fn start_prepared_plugin_connection(
+        &mut self,
+        open: oxideterm_gpui_plugins::plugin_connections::PendingOpen,
+        cx: &mut Context<Self>,
+    ) {
+        let plugins = self.plugin_entity.read(cx);
+        let Some(session) = plugins.connections.session(open.instance()) else {
+            return;
+        };
+        let Some(definition) = session
+            .definition
+            .as_ref()
+            .filter(|def| def.workbench == plugin_host::NativePluginConnectionWorkbench::Database)
+        else {
             let resolver = self.native_plugin_host_api_resolver(cx);
             self.plugin_entity.update(cx, |plugins, _| {
                 plugins.open_prepared_connection(open, resolver)
             });
-        }
-    }
-
-    fn start_plugin_database_connection(
-        &mut self,
-        open: oxideterm_gpui_plugins::plugin_connections::PendingOpen,
-        definition: oxideterm_plugin_manifest::NativePluginConnectionDef,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(transport) = self
-            .plugin_entity
-            .read(cx)
-            .database_transport(&open.profile.plugin_id)
-        else {
             return;
         };
-        let started = self.plugin_entity.update(cx, |plugins, _| {
-            plugins.connections.mark_started(&open.instance)
-        });
-        if !started {
+        let Some(transport) = plugins.database_transport(&session.plugin_id) else {
             return;
-        }
-        let instance_id = open.instance.clone();
-        let plugin_id = open.profile.plugin_id.clone();
-        let title = if open.profile.name.is_empty() {
+        };
+        let plugin_id = session.plugin_id.clone();
+        let title = if session.title.is_empty() {
             definition.title.clone()
         } else {
-            open.profile.name.clone()
+            session.title.clone()
         };
         let badge = definition
             .badge
             .clone()
             .or_else(|| Some(definition.title.clone()));
-        let command_prefix = definition
-            .database
-            .as_ref()
-            .and_then(|cfg| cfg.command_prefix.clone());
-        let default_port = definition
-            .database
-            .as_ref()
-            .and_then(|cfg| cfg.default_port);
-
-        // Flatten section-qualified form keys so database drivers receive clean field names.
-        let mut fields = serde_json::Map::new();
-        for (key, value) in &open.profile.config {
-            let short = key.rsplit_once('/').map_or(key.as_str(), |(_, name)| name);
-            fields.insert(short.to_owned(), value.clone());
-        }
-        for (key, secret) in &open.credentials {
-            let short = key.rsplit_once('/').map_or(key.as_str(), |(_, name)| name);
-            fields.insert(
-                short.to_owned(),
-                serde_json::Value::String(secret.to_string()),
-            );
-        }
-
-        // Optional host-managed SSH tunnel: keeps SSH private keys inside the host.
-        let tunnel_request = definition
-            .supports_ssh_tunnel
-            .then(|| {
-                let jump_node = fields
-                    .get("sshNodeId")
-                    .or_else(|| fields.get("parentNodeId"))
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| oxideterm_ssh::NodeId::new(s.to_owned()));
-                let target_host = fields
-                    .get("host")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let target_port = fields
-                    .get("port")
-                    .and_then(|v| {
-                        v.as_u64()
-                            .and_then(|p| u16::try_from(p).ok())
-                            .or_else(|| v.as_str()?.parse::<u16>().ok())
-                    })
-                    .or(default_port);
-                match (jump_node, target_host, target_port) {
-                    (Some(node_id), Some(host), Some(port)) => self
-                        .node_router
-                        .connection_id_for_node(&node_id)
-                        .map(|owner_id| (node_id, owner_id, host, port)),
-                    _ => None,
-                }
-            })
-            .flatten();
-
-        let connect_payload = serde_json::json!({
-            "connectionTypeId": open.profile.type_id,
-            "fields": serde_json::Value::Object(fields),
-            "readOnly": false,
+        let database = definition.database.as_ref();
+        let command_prefix = database.and_then(|cfg| cfg.command_prefix.clone());
+        let default_port = database.and_then(|cfg| cfg.default_port);
+        let supports_ssh_tunnel = definition.supports_ssh_tunnel;
+        let started = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.connections.mark_started(open.instance())
         });
+        if !started {
+            return;
+        }
+        let instance_id = open.instance().to_owned();
+        let tunnel_request = supports_ssh_tunnel
+            .then(|| open.database_tunnel_target(default_port))
+            .flatten()
+            .and_then(|(node_id, host, port)| {
+                self.node_router
+                    .connection_id_for_node(&node_id)
+                    .map(|owner_id| (node_id, owner_id, host, port))
+            });
         let forwarding_service = self.forwarding_service.clone();
         let runtime = self.forwarding_runtime.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<
@@ -189,7 +128,7 @@ impl WorkspaceApp {
         >();
 
         runtime.spawn(async move {
-            let mut payload = connect_payload;
+            let mut tunnel = None;
             let mut tunnel_lease: Option<String> = None;
             if let Some((node_id, owner_id, target_host, target_port)) = tunnel_request {
                 let lease_id = uuid::Uuid::new_v4().to_string();
@@ -206,10 +145,7 @@ impl WorkspaceApp {
                     .await
                 {
                     Ok((local_host, local_port)) => {
-                        payload["tunnel"] = serde_json::json!({
-                            "localHost": local_host,
-                            "localPort": local_port,
-                        });
+                        tunnel = Some((local_host, local_port));
                         tunnel_lease = Some(lease_id);
                     }
                     Err(err) => {
@@ -219,10 +155,7 @@ impl WorkspaceApp {
                 }
             }
 
-            let params = oxideterm_gpui_plugins::database_backend::PluginDbConnectParams::new(
-                payload,
-                command_prefix,
-            );
+            let params = open.into_database_params(command_prefix, tunnel);
             let result = oxideterm_gpui_plugins::database_backend::PluginDatabaseBackend::connect(
                 transport, params,
             )

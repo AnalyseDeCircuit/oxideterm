@@ -7771,6 +7771,7 @@ dependencies = [
  "oxideterm-cloud-sync",
  "oxideterm-connection-monitor",
  "oxideterm-connections",
+ "oxideterm-db-core",
  "oxideterm-desktop-presence",
  "oxideterm-discovery",
  "oxideterm-docker",
@@ -7786,6 +7787,7 @@ dependencies = [
  "oxideterm-gpui-cloud-sync",
  "oxideterm-gpui-command-sender",
  "oxideterm-gpui-connections",
+ "oxideterm-gpui-database",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-file-manager",
  "oxideterm-gpui-forwards",
@@ -7802,7 +7804,6 @@ dependencies = [
  "oxideterm-gpui-settings-view",
  "oxideterm-gpui-sftp",
  "oxideterm-gpui-shell",
- "oxideterm-gpui-sqlite",
  "oxideterm-gpui-ssh-runtime",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-terminal-tools",
@@ -7993,6 +7994,27 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "oxideterm-gpui-database"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "hex-simd",
+ "memchr",
+ "oxideterm-db-core",
+ "oxideterm-editor-syntax",
+ "oxideterm-gpui-datagrid",
+ "oxideterm-gpui-editor",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-sqlite",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -8220,6 +8242,7 @@ dependencies = [
  "oxideterm-ai",
  "oxideterm-audit",
  "oxideterm-connections",
+ "oxideterm-db-core",
  "oxideterm-discovery",
  "oxideterm-editor-syntax",
  "oxideterm-environment",
@@ -8437,25 +8460,6 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
-]
-
-[[package]]
-name = "oxideterm-gpui-sqlite"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "hex-simd",
- "memchr",
- "oxideterm-editor-syntax",
- "oxideterm-gpui-datagrid",
- "oxideterm-gpui-editor",
- "oxideterm-gpui-ui",
- "oxideterm-i18n",
- "oxideterm-sqlite",
- "oxideterm-theme",
- "oxideterm-workspace",
- "serde_json",
 ]
 
 [[package]]
