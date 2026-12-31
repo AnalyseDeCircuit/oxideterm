@@ -122,9 +122,10 @@ impl ResolvedHostToolGroup {
         } else if self.tools.len() == 1 {
             i18n.t(self.tools[0].label_key())
         } else {
+            let index = (self.index + 1).to_string();
             i18n.t_with(
                 "settings_view.connections.host_tools.group_n",
-                &[("index", (self.index + 1).to_string())],
+                &[("index", index.as_str())],
             )
         }
     }

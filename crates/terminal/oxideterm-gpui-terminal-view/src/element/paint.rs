@@ -1364,8 +1364,8 @@ pub(crate) fn paint_highlighted_line_numbers(
             continue;
         }
         let is_current = current_cursor_row == Some(run.row);
-        let is_selected = !selections.is_empty()
-            && selections.binary_search_by_key(&run.row, |r| r.row).is_ok();
+        let is_selected =
+            !selections.is_empty() && selections.binary_search_by_key(&run.row, |r| r.row).is_ok();
         if !is_current && !is_selected {
             continue;
         }
@@ -1391,10 +1391,7 @@ pub(crate) fn paint_highlighted_line_numbers(
         let y = origin.y + px(run.row as f32 * line_height);
         let bounds = Bounds::new(
             point(origin.x, y),
-            size(
-                px(run.cells as f32 * cell_width + pad_x),
-                px(line_height),
-            ),
+            size(px(run.cells as f32 * cell_width + pad_x), px(line_height)),
         );
         window.paint_quad(fill(bounds, bg_color).corner_radii(Corners::all(px(3.0))));
 

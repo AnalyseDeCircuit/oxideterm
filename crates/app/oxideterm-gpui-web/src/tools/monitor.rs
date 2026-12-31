@@ -554,11 +554,7 @@ impl Monitor {
         self.entity.read(cx).active_tool()
     }
 
-    pub fn last_tool_in_tools(
-        &self,
-        tools: &[ContextSidebarTool],
-        cx: &App,
-    ) -> ContextSidebarTool {
+    pub fn last_tool_in_tools(&self, tools: &[ContextSidebarTool], cx: &App) -> ContextSidebarTool {
         self.entity.read(cx).last_tool_in_tools(tools)
     }
 

@@ -434,7 +434,8 @@ impl Workspace {
         let tool = match entry {
             RailEntry::Tool(tool) => tool,
             RailEntry::Group(group_index) => {
-                let order = ToolOrder::from_sidebar(&self.settings.read(cx).settings(cx).sidebar_ui);
+                let order =
+                    ToolOrder::from_sidebar(&self.settings.read(cx).settings(cx).sidebar_ui);
                 let Some(group) = order.group_info(group_index) else {
                     return;
                 };

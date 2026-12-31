@@ -288,35 +288,36 @@ impl SettingsControls<'_> {
             }
         };
 
-        let small_icon_btn = |id: gpui::SharedString,
-                              icon: &'static str,
-                              tooltip: String,
-                              disabled: bool,
-                              danger: bool,
-                              on_press: std::rc::Rc<dyn Fn(&mut PersistedSettings)>| {
-            let color = if disabled {
-                theme.text_muted
-            } else if danger {
-                theme.error
-            } else {
-                theme.text_secondary
+        let small_icon_btn =
+            |id: gpui::SharedString,
+             icon: &'static str,
+             tooltip: String,
+             disabled: bool,
+             danger: bool,
+             on_press: std::rc::Rc<dyn Fn(&mut PersistedSettings)>| {
+                let color = if disabled {
+                    theme.text_muted
+                } else if danger {
+                    theme.error
+                } else {
+                    theme.text_secondary
+                };
+                icon_button(
+                    &self.tokens,
+                    render_icon(icon, 13.0, rgb(color)),
+                    IconButtonOptions {
+                        radius: ButtonRadius::Sm,
+                        hover_background: Some(rgb(theme.bg_hover)),
+                        disabled,
+                        ..IconButtonOptions::compact(24.0)
+                    },
+                )
+                .id(id)
+                .aria_label(tooltip)
+                .when(!disabled, |btn| {
+                    btn.on_mouse_down(MouseButton::Left, make_edit(on_press))
+                })
             };
-            icon_button(
-                &self.tokens,
-                render_icon(icon, 13.0, rgb(color)),
-                IconButtonOptions {
-                    radius: ButtonRadius::Sm,
-                    hover_background: Some(rgb(theme.bg_hover)),
-                    disabled,
-                    ..IconButtonOptions::compact(24.0)
-                },
-            )
-            .id(id)
-            .aria_label(tooltip)
-            .when(!disabled, |btn| {
-                btn.on_mouse_down(MouseButton::Left, make_edit(on_press))
-            })
-        };
 
         let group_toggle = self.setting_row(
             "sidebar.actions.group_host_tools",
@@ -341,7 +342,8 @@ impl SettingsControls<'_> {
             .child(
                 toolbar_button(
                     &self.tokens,
-                    self.i18n.t("settings_view.connections.host_tools.add_group"),
+                    self.i18n
+                        .t("settings_view.connections.host_tools.add_group"),
                     Some(render_icon("lucide/plus.svg", 13.0, rgb(theme.text))),
                     ToolbarButtonOptions {
                         button: ButtonOptions {
@@ -456,7 +458,8 @@ impl SettingsControls<'_> {
                                         "host-tools-group-down-{group_index}"
                                     )),
                                     "lucide/chevron-down.svg",
-                                    self.i18n.t("settings_view.connections.host_tools.move_down"),
+                                    self.i18n
+                                        .t("settings_view.connections.host_tools.move_down"),
                                     group_index + 1 >= group_count,
                                     false,
                                     std::rc::Rc::new(move |settings| {
@@ -493,7 +496,10 @@ impl SettingsControls<'_> {
                         .py(px(6.0))
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(rgb(theme.text_muted))
-                        .child(self.i18n.t("settings_view.connections.host_tools.empty_group")),
+                        .child(
+                            self.i18n
+                                .t("settings_view.connections.host_tools.empty_group"),
+                        ),
                 );
             } else {
                 let tool_count = tools.len();
@@ -645,11 +651,7 @@ impl SettingsControls<'_> {
         ];
 
         if !layout.hidden.is_empty() {
-            let mut hidden_chips = div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.0));
+            let mut hidden_chips = div().w_full().flex().flex_wrap().gap(px(6.0));
             for tool_key in &layout.hidden {
                 let (icon, label_key) = Self::host_tool_meta(tool_key);
                 let key_show = tool_key.clone();
@@ -680,10 +682,7 @@ impl SettingsControls<'_> {
                         .on_mouse_down(
                             MouseButton::Left,
                             make_edit(std::rc::Rc::new(move |settings| {
-                                settings
-                                    .sidebar_ui
-                                    .host_tools_layout
-                                    .show_tool(&key_show);
+                                settings.sidebar_ui.host_tools_layout.show_tool(&key_show);
                             })),
                         ),
                 );
