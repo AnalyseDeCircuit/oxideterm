@@ -663,9 +663,9 @@ impl UiMotion {
         Self {
             enabled: true,
             spatial_enabled: true,
-            short_duration_ms: 90,
-            normal_duration_ms: 150,
-            long_duration_ms: 220,
+            short_duration_ms: 110,
+            normal_duration_ms: 185,
+            long_duration_ms: 270,
         }
     }
 
@@ -681,9 +681,9 @@ impl UiMotion {
             UiMotionProfile::Reduced => Self {
                 enabled: true,
                 spatial_enabled: false,
-                short_duration_ms: 80,
-                normal_duration_ms: 120,
-                long_duration_ms: 150,
+                short_duration_ms: 85,
+                normal_duration_ms: 135,
+                long_duration_ms: 185,
             },
             UiMotionProfile::Normal => Self::normal(),
             UiMotionProfile::Fast => Self {

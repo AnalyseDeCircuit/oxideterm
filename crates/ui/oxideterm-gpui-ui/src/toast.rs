@@ -299,12 +299,10 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
                 }),
         )
         .when_some(view.close, |toast, close| toast.child(close));
-    crate::motion::slide_fade_x(
+    crate::motion::toast_transition(
         tokens,
         animation_id,
         div().w_full().child(toast),
-        14.0,
-        crate::motion::MotionDuration::Control,
         view.phase == crate::motion::ExitPhase::Visible,
     )
 }

@@ -40,14 +40,17 @@ pub enum ExitPhase {
 }
 
 const FORM_ENTER_OFFSET_Y: f32 = 12.0;
-// Six time constants distribute acceleration and deceleration cleanly over the tier window.
-const SETTLE_RESPONSE: f32 = 6.0;
-// Spatial pill/thumb glides need a slightly longer response (~190ms) and gentle
-// underdamping (zeta = 0.92) so the motion reads as a smooth physical glide
-// rather than a 5-frame snap.
-const GLIDE_BASELINE_MS: u64 = 190;
-const GLIDE_SETTLE_RESPONSE: f32 = 5.2;
-const GLIDE_DAMPING_RATIO: f32 = 0.92;
+// Opacity and clipped fades settle briskly without overshoot.
+const SETTLE_RESPONSE: f32 = 5.4;
+// Spatial springs use a lower response factor so deceleration remains visibly
+// silky across the second half of the curve instead of snapping in 2-3 frames.
+const SPATIAL_SETTLE_RESPONSE: f32 = 4.6;
+// Physical spring tuned for sliding thumbs and active selection pills (switches,
+// segmented controls, and rail indicators). Retains velocity across rapid
+// clicks with subtle underdamping (zeta = 0.86) for a magnetic glide feel.
+const GLIDE_BASELINE_MS: u64 = 225;
+const GLIDE_SETTLE_RESPONSE: f32 = 4.6;
+const GLIDE_DAMPING_RATIO: f32 = 0.86;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExitPresence {
@@ -106,11 +109,28 @@ pub fn settle_duration(tokens: &ThemeTokens, tier: MotionDuration) -> Duration {
     Duration::from_millis((millis.saturating_mul(3)).div_ceil(2))
 }
 
-/// Exits should finish noticeably brisker than entrances (~65%) so dismissing
+/// Exits should finish noticeably brisker than entrances (~62%) so dismissing
 /// overlays or drawers feels crisp instead of lingering.
 pub fn exit_duration(tokens: &ThemeTokens, tier: MotionDuration) -> Duration {
     let millis = duration(tokens, tier).as_millis() as u64;
-    Duration::from_millis((millis.saturating_mul(13)).div_ceil(20))
+    Duration::from_millis((millis.saturating_mul(62)).div_ceil(100))
+}
+
+/// Opacity transitions outpace spatial motion (~62%) so entering surfaces become
+/// legible before their glide finishes, avoiding muddy early frames or subpixel blur.
+/// In reduced-motion mode (`!spatial_enabled`) opacity is the sole transition, so
+/// keep the full tier duration for a gentle crossfade instead of a flash.
+fn opacity_phase_duration(
+    tokens: &ThemeTokens,
+    tier: MotionDuration,
+    phase: MotionPhase,
+) -> Duration {
+    let base = phase_duration(tokens, tier, phase);
+    if !tokens.motion.spatial_enabled {
+        return base;
+    }
+    let millis = base.as_millis() as u64;
+    Duration::from_millis((millis.saturating_mul(62)).div_ceil(100))
 }
 
 pub fn phase_duration(tokens: &ThemeTokens, tier: MotionDuration, phase: MotionPhase) -> Duration {
@@ -139,8 +159,7 @@ pub fn ease_in_out_cubic(progress: f32) -> f32 {
     }
 }
 
-/// The response follows the existing duration tiers. Critical damping keeps
-/// opacity and clipped geometry bounded while preserving velocity on reversal.
+/// Critically damped spring for opacity and clipped reveals.
 pub fn spring_config(tokens: &ThemeTokens, tier: MotionDuration) -> SpringConfig {
     phase_spring_config(tokens, tier, MotionPhase::Enter)
 }
@@ -153,6 +172,49 @@ pub fn phase_spring_config(
     let seconds = phase_duration(tokens, tier, phase).as_secs_f32().max(0.001);
     let frequency = SETTLE_RESPONSE / seconds;
     SpringConfig::new(frequency * frequency, 2.0 * frequency, 1.0)
+}
+
+/// Mass-aware spatial spring: slightly underdamped on enter so travel and scale
+/// feel fluid rather than stiff, and critically damped on exit for crisp dismissal.
+pub fn phase_spatial_spring_config(
+    tokens: &ThemeTokens,
+    tier: MotionDuration,
+    phase: MotionPhase,
+) -> SpringConfig {
+    let seconds = phase_duration(tokens, tier, phase).as_secs_f32().max(0.001);
+    let frequency = SPATIAL_SETTLE_RESPONSE / seconds;
+    let damping_ratio = match phase {
+        MotionPhase::Enter => match tier {
+            MotionDuration::Micro => 0.88,
+            MotionDuration::Control => 0.90,
+            MotionDuration::Overlay => 0.93,
+        },
+        MotionPhase::Exit => 1.0,
+    };
+    SpringConfig::new(frequency * frequency, 2.0 * damping_ratio * frequency, 1.0)
+}
+
+fn phase_opacity_spring(
+    tokens: &ThemeTokens,
+    tier: MotionDuration,
+    phase: MotionPhase,
+    target: f32,
+) -> SpringAnimation<f32> {
+    let seconds = opacity_phase_duration(tokens, tier, phase)
+        .as_secs_f32()
+        .max(0.001);
+    let frequency = SETTLE_RESPONSE / seconds;
+    SpringAnimation::new(SpringConfig::new(
+        frequency * frequency,
+        2.0 * frequency,
+        1.0,
+    ))
+    .to(target)
+    .playback(if tokens.motion.enabled {
+        SpringPlayback::Running
+    } else {
+        SpringPlayback::Completed
+    })
 }
 
 pub fn spring(tokens: &ThemeTokens, tier: MotionDuration, target: f32) -> SpringAnimation<f32> {
@@ -188,12 +250,26 @@ pub fn phase_spatial_spring(
     phase: MotionPhase,
     target: f32,
 ) -> SpringAnimation<f32> {
-    phase_spring(tokens, tier, phase, target).playback(
-        if tokens.motion.enabled && tokens.motion.spatial_enabled {
+    SpringAnimation::new(phase_spatial_spring_config(tokens, tier, phase))
+        .to(target)
+        .playback(if tokens.motion.enabled && tokens.motion.spatial_enabled {
             SpringPlayback::Running
         } else {
             SpringPlayback::Completed
-        },
+        })
+}
+
+pub fn glide_duration(tokens: &ThemeTokens) -> Duration {
+    scaled_duration(tokens, GLIDE_BASELINE_MS)
+}
+
+pub fn glide_spring_config(tokens: &ThemeTokens) -> SpringConfig {
+    let seconds = glide_duration(tokens).as_secs_f32().max(0.001);
+    let frequency = GLIDE_SETTLE_RESPONSE / seconds;
+    SpringConfig::new(
+        frequency * frequency,
+        2.0 * GLIDE_DAMPING_RATIO * frequency,
+        1.0,
     )
 }
 
@@ -201,22 +277,13 @@ pub fn phase_spatial_spring(
 /// segmented controls, and rail indicators). Retains velocity across rapid
 /// clicks and collapses to an instant settle when spatial motion is disabled.
 pub fn glide_spring(tokens: &ThemeTokens, target: f32) -> SpringAnimation<f32> {
-    let seconds = scaled_duration(tokens, GLIDE_BASELINE_MS)
-        .as_secs_f32()
-        .max(0.001);
-    let frequency = GLIDE_SETTLE_RESPONSE / seconds;
-    let config = SpringConfig::new(
-        frequency * frequency,
-        2.0 * GLIDE_DAMPING_RATIO * frequency,
-        1.0,
-    );
-    SpringAnimation::new(config).to(target).playback(
-        if tokens.motion.enabled && tokens.motion.spatial_enabled {
+    SpringAnimation::new(glide_spring_config(tokens))
+        .to(target)
+        .playback(if tokens.motion.enabled && tokens.motion.spatial_enabled {
             SpringPlayback::Running
         } else {
             SpringPlayback::Completed
-        },
-    )
+        })
 }
 
 /// GPUI fades individual primitives; fading the surface alone exposes its own
@@ -526,11 +593,8 @@ fn zoom_slide_fade_axis(
     )
     .with_spring(
         id,
-        phase_spring(tokens, tier, phase, if visible { 1.0 } else { 0.0 }).from(if visible {
-            0.0
-        } else {
-            1.0
-        }),
+        phase_opacity_spring(tokens, tier, phase, if visible { 1.0 } else { 0.0 })
+            .from(if visible { 0.0 } else { 1.0 }),
         |slide, opacity| {
             slide.map_element(|mut surface| {
                 surface.opacity = opacity;
@@ -627,9 +691,9 @@ pub fn popover_zoom_enter(
         id,
         element,
         offset_y,
-        0.95,
+        0.96,
         transform_origin,
-        MotionDuration::Micro,
+        MotionDuration::Control,
     )
 }
 
@@ -647,8 +711,8 @@ pub fn form_transition(
         tokens,
         id,
         form,
-        8.0,
-        0.955,
+        10.0,
+        0.965,
         point(0.5, 0.5),
         MotionDuration::Control,
         visible,
@@ -681,6 +745,24 @@ pub fn slide_fade_x(
         1.0,
         point(0.5, 0.5),
         tier,
+        visible,
+    )
+}
+
+pub fn toast_transition(
+    tokens: &ThemeTokens,
+    id: impl Into<ElementId>,
+    element: Div,
+    visible: bool,
+) -> AnyElement {
+    zoom_slide_fade_axis(
+        tokens,
+        id,
+        element,
+        point(18.0, 0.0),
+        0.96,
+        point(1.0, 0.5),
+        MotionDuration::Overlay,
         visible,
     )
 }
@@ -754,23 +836,21 @@ pub fn animated_checkmark(
     checked: bool,
 ) -> AnyElement {
     let spatial = tokens.motion.spatial_enabled;
-    icon.with_spring(
-        id,
-        spring(
-            tokens,
-            MotionDuration::Micro,
-            if checked { 1.0 } else { 0.0 },
-        ),
-        move |icon, visibility| {
-            let icon = icon.opacity(visibility.clamp(0.0, 1.0));
-            if spatial {
-                let scale = lerp(0.92, 1.0, visibility);
-                icon.with_transformation(Transformation::scale(size(scale, scale)))
-            } else {
-                icon
-            }
-        },
-    )
+    let target = if checked { 1.0 } else { 0.0 };
+    let motion = if spatial {
+        spatial_spring(tokens, MotionDuration::Micro, target)
+    } else {
+        spring(tokens, MotionDuration::Micro, target)
+    };
+    icon.with_spring(id, motion, move |icon, visibility| {
+        let icon = icon.opacity(visibility.clamp(0.0, 1.0));
+        if spatial {
+            let scale = lerp(0.84, 1.0, visibility);
+            icon.with_transformation(Transformation::scale(size(scale, scale)))
+        } else {
+            icon
+        }
+    })
     .into_any_element()
 }
 

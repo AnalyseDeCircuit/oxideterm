@@ -1,5 +1,5 @@
 use gpui::UniformListScrollHandle;
-use oxideterm_gpui_ui::motion::ExitPhase;
+use oxideterm_gpui_ui::motion::{ExitPhase, UserSegmentedControlMotionState};
 use oxideterm_workspace::{CommandPaletteMode as PaletteMode, parse_command_palette_query};
 use std::ops::Range;
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -20,6 +20,7 @@ pub struct CommandPaletteView {
     pub scroll_handle: UniformListScrollHandle,
     pub error: Option<String>,
     pub content: PaletteContent,
+    pub selection_motion: UserSegmentedControlMotionState,
 }
 #[derive(Clone)]
 pub struct PaletteState {

@@ -27,7 +27,7 @@ mod tests {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct UserSegmentedControlMotionState {
     next_generation: u64,
     active_transitions: HashMap<&'static str, ActiveUserTransition>,
@@ -172,11 +172,12 @@ impl UserSegmentedControlMotionState {
         // scalar position and velocity so the next row continues the same motion.
         let from = entry.vertical_from;
         let position = entry.vertical_position.clone();
-        let config = crate::motion::spring_config(tokens, crate::motion::MotionDuration::Control);
+        let glide_duration = crate::motion::glide_duration(tokens);
+        let config = crate::motion::glide_spring_config(tokens);
         surface
             .with_animation(
                 id,
-                Animation::new(motion.duration),
+                Animation::new(glide_duration),
                 move |surface, progress| {
                     let state = if progress >= 1.0 {
                         gpui::SpringState {
@@ -184,7 +185,7 @@ impl UserSegmentedControlMotionState {
                             velocity: 0.0,
                         }
                     } else {
-                        config.step(from, 0.0, progress * motion.duration.as_secs_f32())
+                        config.step(from, 0.0, progress * glide_duration.as_secs_f32())
                     };
                     position.set(state);
                     surface.top(px(state.position)).bottom(px(-state.position))
