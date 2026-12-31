@@ -4,7 +4,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn terminal_command_sender_quick_command_suggestions(
         &self,
         input: &str,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Vec<TerminalCommandSuggestion> {
         if !self
             .settings_store

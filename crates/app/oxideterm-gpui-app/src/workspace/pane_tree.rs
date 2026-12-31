@@ -5,7 +5,7 @@ use oxideterm_gpui_shell::panes::{
     ShellPaneRequest,
 };
 use oxideterm_terminal_triggers::SavedConnectionKind;
-#[derive(Clone, Copy)]
+
 enum TerminalPaneInteraction {
     PrivilegePromptSubmit,
     ContextAction,
