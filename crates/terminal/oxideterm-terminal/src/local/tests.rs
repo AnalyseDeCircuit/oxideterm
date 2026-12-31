@@ -1752,7 +1752,8 @@ wait"#;
                             TerminalCommandMarkEvent::HistoryTrimmed { lines } => {
                                 projected.retain_mut(|mark| mark.trim_history(lines))
                             }
-                            TerminalCommandMarkEvent::Reset => projected.clear(),
+                            TerminalCommandMarkEvent::Reset
+                            | TerminalCommandMarkEvent::HostCleared { .. } => projected.clear(),
                             TerminalCommandMarkEvent::Reflowed { marks, .. } => projected = marks,
                         }
                     }

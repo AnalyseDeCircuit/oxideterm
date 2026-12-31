@@ -41,7 +41,8 @@ impl CommandAnchors {
 
 #[derive(Default)]
 pub(super) struct ShellReflow {
-    generation: Option<u64>,
+    resize_generation: u64,
+    host_clear_generation: u64,
     commands: HashMap<String, CommandAnchors>,
     prompt: Option<TextAnchor>,
     input: Option<TextAnchor>,
@@ -217,6 +218,13 @@ pub(crate) fn reflow_inferred<T: EventListener>(
 }
 
 impl TerminalShellIntegration {
+    pub(crate) fn after_transport_restart<T: EventListener>(term: &Term<T>) -> Self {
+        // SSH retains the grid across transports. Prior clears belong to the old parser.
+        let mut shell = Self::default();
+        shell.reflow.host_clear_generation = term.host_clear_generation();
+        shell
+    }
+
     pub(super) fn capture_prompt_anchors<T: EventListener>(&mut self, term: &Term<T>) {
         let grid = term.primary_grid();
         self.reflow.prompt = self
@@ -249,7 +257,11 @@ impl TerminalShellIntegration {
             let mark = match event {
                 TerminalCommandMarkEvent::Bookmark(mark)
                 | TerminalCommandMarkEvent::Created(mark)
-                | TerminalCommandMarkEvent::Closed(mark) => mark,
+                | TerminalCommandMarkEvent::Closed(mark)
+                    if !mark.detached_from_grid() =>
+                {
+                    mark
+                }
                 _ => continue,
             };
             let anchors = self
@@ -266,13 +278,28 @@ impl TerminalShellIntegration {
         term: &Term<T>,
         mut emit: impl FnMut(crate::TerminalEvent),
     ) {
-        let generation = term.resize_generation();
-        if self.reflow.generation == Some(generation) {
+        let resized = self.reflow.resize_generation != term.resize_generation();
+        let clears = term
+            .host_clear_generation()
+            .wrapping_sub(self.reflow.host_clear_generation);
+        if !resized && clears == 0 {
             return;
         }
-        let previous = self.reflow.generation.replace(generation);
-        if previous.is_none() && generation == 0 {
-            return;
+        self.reflow.resize_generation = term.resize_generation();
+        if clears != 0 {
+            // A host clear removes visual ranges, but the shell still owes D
+            // for the running command. Keep its identity and timing off-grid.
+            self.reflow.host_clear_generation = term.host_clear_generation();
+            self.reflow.commands.clear();
+            self.marks.retain_mut(|mark| {
+                if mark.is_closed {
+                    return false;
+                }
+                mark.grid = None;
+                mark.output_start = None;
+                mark.stale = true;
+                true
+            });
         }
         let mut wanted = HashSet::new();
         for anchors in self.reflow.commands.values() {
@@ -299,6 +326,9 @@ impl TerminalShellIntegration {
             false
         });
         for mark in &mut self.marks {
+            if mark.detached_from_grid() {
+                continue;
+            }
             let mut grid = stamp.clone();
             if !mark.is_closed {
                 grid.running = self
@@ -364,6 +394,30 @@ impl TerminalShellIntegration {
                 .find(|mark| mark.command_id == id.as_ref() && !mark.stale)
                 .map(|mark| mark.start_line)
         });
+        if clears != 0 {
+            if self.state.prompt_fragment.is_none() {
+                self.state.secondary_prompt = false;
+            }
+            if self.state.active_command_id.is_none()
+                && self.state.prompt_start.is_none()
+                && self.state.command_start.is_none()
+            {
+                self.state.lifecycle = ShellIntegrationLifecycleState::Closed;
+                self.state.pending_command_text = None;
+                self.state.pending_command_text_from_protocol = false;
+            }
+            // A full reflow would retire pane submissions made after the clear.
+            emit(crate::TerminalEvent::CommandMark(
+                TerminalCommandMarkEvent::HostCleared {
+                    count: clears,
+                    cols: grid.columns(),
+                    rows: grid.screen_lines(),
+                    prompt_start: self.state.prompt_start,
+                    input_start: self.state.command_start,
+                },
+            ));
+            return;
+        }
         emit(crate::TerminalEvent::CommandMark(
             TerminalCommandMarkEvent::Reflowed {
                 cols: grid.columns(),

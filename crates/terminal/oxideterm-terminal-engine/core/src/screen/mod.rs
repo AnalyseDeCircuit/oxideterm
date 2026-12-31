@@ -229,6 +229,7 @@ pub struct Term<T> {
     history_switches: u64,
     display_revision: u64,
     pub(crate) saved_history_clears: usize,
+    pub(crate) host_clear_generation: u64,
 
     /// Index into `charsets`, pointing to what ASCII is currently being mapped to.
     active_charset: CharsetIndex,
@@ -584,6 +585,7 @@ impl<T> Term<T> {
             history_switches: 0,
             display_revision: 0,
             saved_history_clears: 0,
+            host_clear_generation: 0,
             scroll_region,
             horizontal: 0..num_cols,
             mouse_shapes: Default::default(),
@@ -986,6 +988,11 @@ impl<T> Term<T> {
 
     pub fn resize_generation(&self) -> u64 {
         self.resize_generation
+    }
+
+    /// A host clear can relocate the current input without a shell prompt redraw.
+    pub fn host_clear_generation(&self) -> u64 {
+        self.host_clear_generation
     }
 
     /// Alternate-screen scrolling must not move primary-screen annotations.

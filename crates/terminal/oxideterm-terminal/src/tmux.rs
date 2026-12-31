@@ -37,9 +37,22 @@ const CONTROL_PAUSE_AFTER_SECONDS: u64 = 5;
 pub(crate) type SharedTmuxTerm = Arc<FairMutex<Term<LocalEventListener>>>;
 
 #[derive(Clone)]
-struct SharedTmuxPane {
+pub(crate) struct SharedTmuxPane {
+    // Copy-mode captures have a display grid but no shell parser to acknowledge clears.
+    pub(crate) shell_id: Option<u64>,
     term: SharedTmuxTerm,
     graphics: Arc<Mutex<TerminalGraphicsState>>,
+}
+
+impl SharedTmuxPane {
+    pub(crate) fn clear_buffer(&self) {
+        let mut term = self.term.lock();
+        crate::session::clear_terminal_buffer(&mut term);
+        self.graphics
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+    }
 }
 
 pub(crate) enum ExternalReply {
@@ -401,22 +414,15 @@ impl TmuxDisplay {
         self.leave();
     }
 
-    pub(crate) fn clear_active_buffer(&self) -> bool {
-        if let Some((_, child)) = self.child() {
-            return child.clear_active_buffer();
-        }
+    // Pin the grid and its shell together before the worker queues the clear.
+    pub(crate) fn clear_target(&self) -> Option<SharedTmuxPane> {
         let state = self.state.read().unwrap_or_else(|p| p.into_inner());
-        let Some(pane) = state.pane.and_then(|id| state.panes.get(&id)).cloned() else {
-            return false;
-        };
-        drop(state);
-        let mut term = pane.term.lock();
-        crate::session::clear_terminal_buffer(&mut term);
-        pane.graphics
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clear();
-        true
+        let id = state.pane?;
+        if let Some(child) = state.presented_child(id).cloned() {
+            drop(state);
+            return child.clear_target();
+        }
+        state.panes.get(&id).cloned()
     }
 
     pub(crate) fn logical_viewport(
@@ -1071,6 +1077,7 @@ impl TmuxDisplay {
     fn update_pane(
         &self,
         pane: PaneId,
+        shell_id: Option<u64>,
         term: SharedTmuxTerm,
         graphics: Arc<Mutex<TerminalGraphicsState>>,
     ) {
@@ -1080,7 +1087,14 @@ impl TmuxDisplay {
         }
         if state
             .panes
-            .insert(pane, SharedTmuxPane { term, graphics })
+            .insert(
+                pane,
+                SharedTmuxPane {
+                    shell_id,
+                    term,
+                    graphics,
+                },
+            )
             .is_none()
         {
             state.ui.take();
@@ -2086,8 +2100,12 @@ impl TmuxController {
                     } else if let Some(live) = self.panes.get_mut(&pane) {
                         live.mode_view = None;
                         live.mode_dirty = false;
-                        self.display
-                            .update_pane(pane, live.term.clone(), live.graphics.clone());
+                        self.display.update_pane(
+                            pane,
+                            Some(live.identity),
+                            live.term.clone(),
+                            live.graphics.clone(),
+                        );
                         outcome.cursors();
                     }
                     outcome.changed |= self.visible(pane);
@@ -2925,8 +2943,12 @@ impl TmuxController {
             engine,
             graphics: Arc::new(Mutex::new(crate::desktop_graphics_state())),
         };
-        self.display
-            .update_pane(pane, state.term.clone(), state.graphics.clone());
+        self.display.update_pane(
+            pane,
+            Some(state.identity),
+            state.term.clone(),
+            state.graphics.clone(),
+        );
         slot.insert(state)
     }
 
@@ -3133,6 +3155,7 @@ impl TmuxController {
             let mut config = interactive_terminal_config(0);
             config.unicode_width_policy = self.display.unicode_width_policy();
             SharedTmuxPane {
+                shell_id: None,
                 term: Arc::new(FairMutex::new(Term::new(
                     config,
                     &size,
@@ -3151,8 +3174,12 @@ impl TmuxController {
             }
         });
         drop(term);
-        self.display
-            .update_pane(pane, view.term.clone(), view.graphics.clone());
+        self.display.update_pane(
+            pane,
+            view.shell_id,
+            view.term.clone(),
+            view.graphics.clone(),
+        );
     }
 
     fn apply_capture(&mut self, pane: PaneId, lines: &[Vec<u8>]) {

@@ -1249,11 +1249,19 @@ impl LocalPtySession {
     }
 
     pub fn clear_buffer(&mut self) {
-        if self.tmux_display.clear_active_buffer() { return; }
+        let _ = self.clear_buffer_for_shell();
+    }
+
+    pub(crate) fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        if let Some(target) = self.tmux_display.clear_target() {
+            target.clear_buffer();
+            return target.shell_id;
+        }
         let term = self.term.clone();
         let mut term = term.lock();
         crate::session::clear_terminal_buffer(&mut term);
         self.graphics.clear();
+        Some(0)
     }
 
     pub fn snapshot(&self) -> TerminalSnapshot {

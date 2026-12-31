@@ -250,6 +250,14 @@ pub enum TerminalCommandMarkEvent {
     HistoryTrimmed {
         lines: usize,
     },
+    /// Ordered after all events from the discarded grid, before any new output.
+    HostCleared {
+        count: u64,
+        cols: usize,
+        rows: usize,
+        prompt_start: Option<TerminalCommandPosition>,
+        input_start: Option<TerminalCommandPosition>,
+    },
     Reflowed {
         cols: usize,
         rows: usize,
@@ -262,6 +270,13 @@ pub enum TerminalCommandMarkEvent {
 }
 
 impl TerminalCommandMark {
+    /// A host clear can retire the grid while a shell execution is still running.
+    pub fn detached_from_grid(&self) -> bool {
+        self.stale
+            && self.grid.is_none()
+            && self.detection_source == TerminalCommandMarkDetectionSource::ShellIntegration
+    }
+
     pub fn is_bookmark(&self) -> bool {
         self.closed_by == Some(TerminalCommandMarkClosedBy::Manual) && self.command.is_none()
     }
@@ -677,6 +692,7 @@ impl TerminalShellIntegration {
     pub(crate) fn command_marks(&self) -> Vec<TerminalCommandMark> {
         self.marks
             .iter()
+            .filter(|mark| !mark.detached_from_grid())
             .filter_map(|stored| {
                 let mut mark = stored.clone();
                 mark.trim_history(self.mark_origin).then_some(mark)

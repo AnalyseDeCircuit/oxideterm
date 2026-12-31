@@ -493,6 +493,89 @@ mod tests {
     }
 
     #[test]
+    fn clear_terminal_buffer_relocates_the_shell_mark_without_a_prompt_redraw() {
+        for (prompt, resize) in [("$ ", false), ("long-prompt $ ", true)] {
+            let mut term = clear_fixture_term();
+            let mut parser = TerminalParser::new();
+            let mut shell = TerminalShellIntegration::default();
+            let before = format!(
+                "\x1b]133;A\x07$ \x1b]133;B\x07ll\r\n\x1b]133;C\x07one\r\ntwo\r\n\
+                 \x1b]133;D;0\x07\x1b]133;A\x07{prompt}\x1b]133;B\x07"
+            );
+            shell.advance(&mut parser, &mut term, before.as_bytes(), |_| {});
+            clear_terminal_buffer(&mut term);
+            if resize {
+                term.resize(TerminalSize {
+                    cols: 24,
+                    rows: 4,
+                    cell_width: 8,
+                    cell_height: 17,
+                });
+            }
+
+            // Zsh only emits C on submission. The command text comes from the retained B.
+            shell.advance(
+                &mut parser,
+                &mut term,
+                b"echo 1\r\n\x1b]133;C\x071\r\n\x1b]133;D;0\x07",
+                |_| {},
+            );
+            let marks = shell.command_marks();
+            let [mark] = marks.as_slice() else {
+                panic!("only the post-clear command should remain");
+            };
+            assert_eq!(mark.copyable_command(), Some("echo 1"));
+            assert_eq!(
+                (mark.start_line, mark.command_line, mark.end_line),
+                (0, 0, Some(1))
+            );
+            assert_eq!(command_output_text_from_term(&term, mark), "1");
+        }
+    }
+
+    #[test]
+    fn host_clear_preserves_shell_completion_across_resize_without_restoring_rows() {
+        use crate::{ShellIntegrationEventKind, TerminalCommandMarkEvent};
+
+        for protocol in ["133", "633"] {
+            let mut term = clear_fixture_term();
+            let mut parser = TerminalParser::new();
+            let mut shell = TerminalShellIntegration::default();
+            let execution =
+                format!("\x1b]{protocol};A\x07$ \x1b]{protocol};B\x07run\r\n\x1b]{protocol};C\x07");
+            shell.advance(&mut parser, &mut term, execution.as_bytes(), |_| {});
+            let id = shell.command_marks().pop().unwrap().command_id;
+            clear_terminal_buffer(&mut term);
+            let mut events = Vec::new();
+            shell.advance(&mut parser, &mut term, b"tail\r\n", |event| {
+                events.push(event)
+            });
+            term.resize(TerminalSize {
+                cols: 20,
+                rows: 4,
+                cell_width: 8,
+                cell_height: 17,
+            });
+            let result = format!("\x1b]{protocol};D;7\x07\x1b]{protocol};D;0\x07");
+            shell.advance(&mut parser, &mut term, result.as_bytes(), |event| {
+                events.push(event)
+            });
+            assert!(matches!(
+                events.as_slice(),
+                [
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::HostCleared { count: 1, .. }),
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::Reflowed { marks, .. }),
+                    TerminalEvent::CommandMark(TerminalCommandMarkEvent::Closed(mark)),
+                    TerminalEvent::ShellIntegration(end),
+                ] if marks.is_empty() && mark.command_id == id && mark.exit_code == Some(7)
+                    && !mark.can_copy_output() && end.kind == ShellIntegrationEventKind::CommandEnd
+                    && end.exit_code == Some(7)
+            ));
+            assert!(shell.command_marks().is_empty());
+        }
+    }
+
+    #[test]
     fn clear_terminal_buffer_keeps_every_row_of_a_wrapped_prompt() {
         for (cursor_keys, expected_cursor) in [
             (&b""[..], Point::new(Line(1), Column(2))),
@@ -636,6 +719,14 @@ mod tests {
             parser.feed_transport_output(
                 b"\x1bP1000p%begin 0 0 0\n%end 0 0 0\n%layout-change @1 80x24,0,0,1 80x24,0,0,1 *\n",
             );
+            // Focus is still queued when the host clears the visible tmux pane.
+            let cleared = parser.clear_buffer();
+            parser.feed_transport_output(b"%output %1 next\n");
+            assert!(parser.pending_events.iter().any(|event| matches!(
+                event,
+                TerminalEvent::TmuxShell(id, _, inner) if Some(*id) == cleared
+                    && matches!(inner.as_ref(), TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::HostCleared { count: 1, .. }))
+            )));
             for chunk in exit.chunks(chunk_size) {
                 parser.feed_transport_output(chunk);
             }
@@ -652,11 +743,41 @@ mod tests {
                         TerminalEvent::TmuxFocus(pane),
                         TerminalEvent::TmuxFocus(0),
                         TerminalEvent::CwdChanged { cwd, host },
-                    ] if *pane != 0 && cwd == "/new" && host.as_deref() == Some("outer")
+                    ] if *pane != 0 && Some(*pane) == cleared && cwd == "/new" && host.as_deref() == Some("outer")
                 ),
                 "chunk size {chunk_size}"
             );
         }
+    }
+
+    #[test]
+    fn ssh_restart_acknowledges_only_clears_from_the_new_transport() {
+        let (mut parser, _) = SshParser::new(
+            &SshSessionConfig::new("localhost", 22, "fixture"),
+            TerminalResize::new(80, 24, 8, 16),
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        assert_eq!(parser.clear_buffer(), Some(0));
+        parser.feed_transport_output(b"old\r\n");
+        parser.restart_transport(None);
+        parser.pending_events.clear();
+        parser.feed_transport_output(b"new\r\n");
+        assert_eq!(parser.clear_buffer(), Some(0));
+        parser.feed_transport_output(b"next\r\n");
+        let counts: Vec<_> = parser
+            .pending_events
+            .iter()
+            .filter_map(|event| match event {
+                TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::HostCleared {
+                    count,
+                    ..
+                }) => Some(*count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [1]);
     }
 
     #[test]

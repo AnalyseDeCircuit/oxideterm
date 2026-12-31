@@ -913,6 +913,40 @@ impl CommandFactLedger {
         }
     }
 
+    pub(crate) fn record_cleared_execution(&mut self, mark: &TerminalCommandMark) {
+        // An execution from the discarded grid may predate the live submission.
+        // Record it by id without advancing the live pane's open fact or audit.
+        let preserve = self
+            .latest
+            .and_then(|i| self.facts.get_index(i))
+            .is_some_and(|(id, fact)| {
+                id.as_ref() != mark.command_id.as_str()
+                    && fact.status == TerminalCommandFactStatus::Open
+            });
+        let mut live = PaneFacts::default();
+        if preserve {
+            self.swap_pane(&mut live);
+        }
+        self.create_from_mark(mark);
+        if preserve {
+            self.swap_pane(&mut live);
+        } else {
+            self.reflow_visual_ranges(&[]);
+        }
+    }
+
+    pub(crate) fn retire_cleared_submission(&mut self, mut mark: TerminalCommandMark) {
+        if self
+            .facts
+            .get(mark.command_id.as_str())
+            .is_some_and(|fact| fact.status == TerminalCommandFactStatus::Open)
+        {
+            mark.stale = true;
+            mark.closed_by = Some(TerminalCommandMarkClosedBy::TerminalReset);
+            self.close_from_mark(&mark);
+        }
+    }
+
     pub(crate) fn close_from_mark(&mut self, mark: &TerminalCommandMark) {
         if let Some(operation) = self.audit_commands.remove(&mark.command_id) {
             use oxideterm_audit::{AuditEvidence, AuditOutcome};
@@ -936,12 +970,18 @@ impl CommandFactLedger {
         let mut end_line = None;
         if let Some((index, _, fact)) = self.facts.get_full_mut(mark.command_id.as_str()) {
             fact.submitted_by = mark.submitted_by.or(fact.submitted_by);
-            fact.end_global_line = Some(
+            // The exit status survives a host clear, but the new cursor cannot
+            // describe the end of output in the discarded grid.
+            let detached = mark.detached_from_grid();
+            fact.end_global_line = (!detached).then_some(
                 mark.end_line
                     .unwrap_or(mark.start_line)
                     .max(mark.start_line),
             );
-            fact.status = if mark.stale {
+            fact.status = if mark.stale
+                && !(detached
+                    && mark.closed_by == Some(TerminalCommandMarkClosedBy::ShellIntegration))
+            {
                 TerminalCommandFactStatus::Stale
             } else {
                 TerminalCommandFactStatus::Closed

@@ -490,6 +490,11 @@ pub trait TerminalSessionBackend: Send {
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>);
     fn selection(&self) -> Option<crate::TerminalSelectionRange>;
     fn clear_buffer(&mut self);
+    /// Return the shell whose parser will acknowledge this clear (0 is the outer shell).
+    fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        self.clear_buffer();
+        Some(0)
+    }
     fn history_capture(
         &self,
         _alternate: bool,

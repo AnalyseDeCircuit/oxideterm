@@ -196,9 +196,10 @@ impl SshParser {
             triggers.reset_stream();
         }
         self.privilege_prompt = TerminalPrivilegePromptStream::default();
-        self.shell_integration = TerminalShellIntegration::default();
+        let mut term = self.term.lock();
+        term.reset_session_preserving_history();
+        self.shell_integration = TerminalShellIntegration::after_transport_restart(&term);
         self.transport_running = true;
-        self.term.lock().reset_session_preserving_history();
     }
 
     pub(super) fn set_recording_context(
@@ -1397,10 +1398,16 @@ impl SshParser {
         Ok(())
     }
 
-    pub(super) fn clear_buffer(&mut self) {
-        if self.tmux_display.clear_active_buffer() {
-            return;
+    pub(super) fn clear_buffer(&mut self) -> Option<u64> {
+        if let Some(target) = self.tmux_display.clear_target() {
+            target.clear_buffer();
+            return target.shell_id;
         }
+        self.clear_primary_buffer();
+        Some(0)
+    }
+
+    pub(super) fn clear_primary_buffer(&mut self) {
         let term = self.term.clone();
         let mut term = term.lock();
         clear_terminal_buffer(&mut term);

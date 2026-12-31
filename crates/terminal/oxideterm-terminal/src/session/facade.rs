@@ -1233,6 +1233,10 @@ impl TerminalSession {
         self.backend.clear_buffer();
     }
 
+    pub fn clear_buffer_for_shell(&mut self) -> Option<u64> {
+        self.backend.clear_buffer_for_shell()
+    }
+
     pub fn history_capture(
         &self,
         alternate: bool,
