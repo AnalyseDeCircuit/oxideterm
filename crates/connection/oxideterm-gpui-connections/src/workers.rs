@@ -324,7 +324,7 @@ async fn open_sftp_endpoint(
         .and_then(|result| result.map_err(|e| e.to_string()))
     {
         registry.release(handle.connection_id(), consumer);
-        return Err(error.to_string());
+        return Err(error);
     }
     Ok(handle)
 }

@@ -421,15 +421,15 @@ impl<T: EventListener> Term<T> {
     pub(super) fn input_character(&mut self, c: char) {
         let (charset, code) = self.graphic(c, true);
         self.dec.shift = None;
-        if let StandardCharset::Soft(slot) = charset {
-            if let Some(glyph) = self.soft_glyph(slot, code) {
-                self.flush_pending_grapheme_prepend();
-                let old = self.grid.cursor.template.extra.clone();
-                Arc::make_mut(self.grid.cursor.template.extra.get_or_insert_default()).raster = Some(glyph);
-                self.write_grapheme_sequence(&[code], 1);
-                self.grid.cursor.template.extra = old;
-                return;
-            }
+        if let StandardCharset::Soft(slot) = charset
+            && let Some(glyph) = self.soft_glyph(slot, code)
+        {
+            self.flush_pending_grapheme_prepend();
+            let old = self.grid.cursor.template.extra.clone();
+            Arc::make_mut(self.grid.cursor.template.extra.get_or_insert_default()).raster = Some(glyph);
+            self.write_grapheme_sequence(&[code], 1);
+            self.grid.cursor.template.extra = old;
+            return;
         }
         let mapped = charset.map(code);
         let grapheme_mode = self.mode.contains(TermMode::GRAPHEME_CLUSTER);

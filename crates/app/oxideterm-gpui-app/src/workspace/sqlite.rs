@@ -57,7 +57,7 @@ impl WorkspaceApp {
         SqliteWorkspaceEnvironment {
             tokens: self.tokens,
             i18n: self.i18n.clone(),
-            mono_font: settings_mono_font_family(self.settings_store.settings()).into(),
+            mono_font: settings_mono_font_family(self.settings_store.settings()),
             has_background: self.background_surface_active("sqlite"),
         }
     }
@@ -424,10 +424,7 @@ impl WorkspaceApp {
                     .map_err(|err| err.to_string())?;
                 let temp_dir = SnapshotDir::new(temp_dir);
                 let local_path = temp_dir.path().join(&safe_name);
-                let active_sftp = backend
-                    .acquire_transfer_sftp()
-                    .await
-                    .map_err(|err| err.to_string())?;
+                let active_sftp = backend.acquire_transfer_sftp().await?;
                 // SFTP cannot take a SQLite lock. Reject live journal files and changes
                 // during transfer rather than pairing unrelated main/WAL generations.
                 let check = || async {
@@ -1118,7 +1115,7 @@ impl WorkspaceApp {
                         })
                         .await
                 }
-                Ok(Err(err)) => Err(err.into()),
+                Ok(Err(err)) => Err(err),
                 _ => return,
             };
             let _ = workspace.update(cx, |this, cx| {

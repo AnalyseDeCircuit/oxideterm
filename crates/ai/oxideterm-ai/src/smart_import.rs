@@ -565,10 +565,10 @@ async fn search(
     extension: Option<&str>,
     key: Option<(&str, &str)>,
     docs: &mut String,
-) -> Result<(), Outcome> {
+) -> Result<(), Box<Outcome>> {
     let queries = search_queries(queries, extension);
     let Some((provider_id, key)) = key.filter(|_| !queries.is_empty()) else {
-        return Err(unavailable(reason, false));
+        return Err(Box::new(unavailable(reason, false)));
     };
     let mut found = false;
     for query in queries {
@@ -591,7 +591,7 @@ async fn search(
     if found {
         Ok(())
     } else {
-        Err(unavailable(reason, true))
+        Err(Box::new(unavailable(reason, true)))
     }
 }
 
@@ -674,7 +674,7 @@ pub async fn run_ai_smart_import(
                 )
                 .await
                 {
-                    return Ok(outcome);
+                    return Ok(*outcome);
                 }
                 searched = true;
             }
@@ -893,9 +893,11 @@ mod tests {
             panic!("expected doc search")
         };
         let result = search(queries, reason, None, None, &mut String::new()).await;
-        assert!(
-            matches!(result,Err(Outcome::UnknownFormat{reason,searched_web:false,..}) if reason=="missing layout")
-        );
+        let outcome = result.expect_err("search requires a provider key");
+        assert!(matches!(
+            *outcome,
+            Outcome::UnknownFormat { reason, searched_web: false, .. } if reason == "missing layout"
+        ));
         assert_eq!(
             search_queries(
                 vec![

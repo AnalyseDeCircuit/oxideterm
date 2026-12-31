@@ -91,7 +91,7 @@ impl WorkspaceApp {
             }
             if let Err(error) = self.settings_store.save() {
                 self.settings_store.settings_mut().local_host_tools = previous;
-                return Err(error.into());
+                return Err(error);
             }
             self.settings_workspace.update(cx, |settings, _| {
                 settings.acknowledge_external_store_state()

@@ -2272,7 +2272,7 @@ impl AiAssistantSidebarView {
                                 &self.tokens,
                                 ("ai-tool-output", ai_message_element_seed(&id)),
                                 output,
-                                tool_mono_font.clone(),
+                                tool_mono_font,
                                 &self.tool_scroll_handle(
                                     &message.id,
                                     format!("ai-tool-output:{expansion_key}"),
@@ -2343,11 +2343,11 @@ impl AiAssistantSidebarView {
                     .unwrap_or_default();
                 if acp_options.is_empty() {
                     let approve_id = id.clone();
-                    let reject_id = id.clone();
+                    let reject_id = id;
                     let approval_note = if wait_expired {
                         self.i18n.t("settings_view.ai.wait_expired")
                     } else if !view.summary.is_empty() {
-                        view.summary.clone()
+                        view.summary
                     } else {
                         self.i18n.t("ai.tool_use.approval_required")
                     };
@@ -3089,7 +3089,7 @@ impl AiAssistantSidebarView {
                     for (option_index, option) in question.options.iter().enumerate() {
                         let selected = selections[question_index].contains(&option.id);
                         let call_id = id.to_owned();
-                        let toggle_view = cx.entity().clone();
+                        let toggle_view = cx.entity();
                         let toggle_action = std::rc::Rc::new(
                             move |this: &mut AiAssistantSidebarView, cx: &mut Context<AiAssistantSidebarView>| {
                                 this.state.update(cx, |ai, _| {

@@ -535,7 +535,7 @@ pub async fn deliver_cloud_sync_upload(
         }
         Err(error) => (
             Err(error.to_string()),
-            error.remote_metadata,
+            error.remote_metadata.map(|metadata| *metadata),
             error.revision_sequence_consumed,
         ),
     };

@@ -2470,12 +2470,12 @@ impl AiCommandPrompt {
             .scrollback_lines
             .saturating_add(snapshot.cursor_row);
         let boundary = match self.observation {
-            PromptObservation::Returned { line: row, column } => {
-                if row != line || column.is_some_and(|col| col != snapshot.cursor_col) {
-                    return false;
-                }
-                true
+            PromptObservation::Returned { line: row, column }
+                if row != line || column.is_some_and(|col| col != snapshot.cursor_col) =>
+            {
+                return false;
             }
+            PromptObservation::Returned { .. } => true,
             PromptObservation::Repaint if line <= self.start_line => return false,
             _ => false,
         };

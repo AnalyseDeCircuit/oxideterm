@@ -57,7 +57,7 @@ pub trait ManagedKeyHost: Sized + 'static {
                 }) {
                     Ok(info) => {
                         app.managed_keys_changed(cx);
-                        let key_id = info.id.clone();
+                        let key_id = info.id;
                         app.key_views().flow.update(cx, |flow, cx| {
                             if let Some(form) = flow.form.form.as_mut() {
                                 match target {

@@ -78,7 +78,7 @@ impl WorkspaceApp {
             180.,
             380.,
             true,
-            [label.as_str()].into_iter(),
+            [label.as_str()],
         );
         let item = context_menu_action(
             context_menu_item_with_icon(&self.tokens, icon, label, false, false),

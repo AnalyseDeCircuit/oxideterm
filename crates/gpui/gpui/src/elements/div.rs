@@ -2509,8 +2509,7 @@ impl Interactivity {
                     );
                 }
 
-                let style =
-                    self.compute_style_internal(None, element_state.as_deref_mut(), window, cx);
+                let style = self.compute_style_internal(None, element_state, window, cx);
                 f(style, window, cx)
             },
         )

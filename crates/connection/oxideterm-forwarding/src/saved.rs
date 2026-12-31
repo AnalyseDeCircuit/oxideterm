@@ -566,6 +566,7 @@ impl SavedForwardStore {
         self.sorted_forwards(|forward| forward.owner_connection_id.is_some())
     }
 
+    #[cfg(feature = "runtime")]
     pub(crate) fn saved_owners(&self, ids: &HashSet<&str>) -> HashMap<String, String> {
         self.lock_data()
             .forwards

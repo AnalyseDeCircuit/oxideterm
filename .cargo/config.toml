@@ -1,0 +1,4 @@
+[env]
+# Tree-sitter links the Wasmtime C API from an rlib, so wasm.h must not declare DLL imports.
+CFLAGS_x86_64_pc_windows_msvc = "-DLIBWASM_STATIC"
+CFLAGS_aarch64_pc_windows_msvc = "-DLIBWASM_STATIC"

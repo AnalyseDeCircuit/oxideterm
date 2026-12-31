@@ -5,6 +5,7 @@ use crate::workspace::terminal_command_bar::{
 use gpui::Context;
 use oxideterm_public_mcp::DomainRequest;
 use oxideterm_public_mcp_host::{ConsoleProfile, StoreEffect, public_store_error};
+use std::ops::ControlFlow;
 impl WorkspaceApp {
     pub(super) fn handle_public_mcp_connection_directory(&mut self, request: DomainRequest) {
         let background = self.public_mcp.background().clone();
@@ -36,10 +37,10 @@ impl WorkspaceApp {
             },
         );
         match effect {
-            Err(request) => return Some(request),
-            Ok(StoreEffect::Unchanged) => return None,
-            Ok(StoreEffect::RefreshSsh) => self.sync_saved_ssh_tools(cx),
-            Ok(StoreEffect::Changed) => {}
+            ControlFlow::Continue(request) => return Some(request),
+            ControlFlow::Break(StoreEffect::Unchanged) => return None,
+            ControlFlow::Break(StoreEffect::RefreshSsh) => self.sync_saved_ssh_tools(cx),
+            ControlFlow::Break(StoreEffect::Changed) => {}
         }
         self.queue_cloud_sync_dirty_refresh(cx);
         cx.notify();

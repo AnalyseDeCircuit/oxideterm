@@ -531,12 +531,12 @@ impl<T: GridCell> Row<T> {
 
     #[inline]
     fn invalidate_content(&mut self) {
-        if self.revision & GENERATION != GENERATION {
-            self.revision += 1;
-        } else {
+        if self.revision & GENERATION == GENERATION {
             // Reusing a version after wraparound must not alias an old snapshot.
             self.identity = next_row_identity();
             self.revision &= !GENERATION;
+        } else {
+            self.revision += 1;
         }
         let stamp = OutputBatch::stamp();
         if stamp != 0 {
@@ -930,7 +930,7 @@ impl<T: GridCell> Row<T> {
         } else {
             self.make_dense();
             let cells = self.data.owned_mut();
-            let dirty = if cells[len - 1].discriminant() != template.discriminant() { len } else { occ };
+            let dirty = if cells[len - 1].discriminant() == template.discriminant() { occ } else { len };
             for item in &mut cells[..dirty] {
                 item.reset(template);
             }

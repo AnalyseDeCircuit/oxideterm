@@ -51,15 +51,14 @@ const IDLE_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 /// ready acknowledgement before opening the local CPAL output stream.
 #[derive(Clone)]
 pub struct HostAudioRoutingBridge {
+    #[cfg(any(target_os = "macos", test))]
     inner: Arc<HostAudioRoutingBridgeInner>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct HostAudioRoutingBridgeInner {
-    #[cfg(any(target_os = "macos", test))]
     on_state_change: Box<dyn Fn(bool, u64) + Send + Sync>,
-    #[cfg(any(target_os = "macos", test))]
     next_generation: Arc<AtomicU64>,
-    #[cfg(any(target_os = "macos", test))]
     workers: Mutex<Vec<SyncSender<WorkerEvent>>>,
 }
 
@@ -77,12 +76,10 @@ impl HostAudioRoutingBridge {
         #[cfg(not(any(target_os = "macos", test)))]
         let _ = on_state_change;
         Self {
+            #[cfg(any(target_os = "macos", test))]
             inner: Arc::new(HostAudioRoutingBridgeInner {
-                #[cfg(any(target_os = "macos", test))]
                 on_state_change: Box::new(on_state_change),
-                #[cfg(any(target_os = "macos", test))]
                 next_generation: Arc::new(AtomicU64::new(1)),
-                #[cfg(any(target_os = "macos", test))]
                 workers: Mutex::new(Vec::new()),
             }),
         }

@@ -464,6 +464,7 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     applied_vibrancy_blur_radius: Option<f32>,
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
+    #[cfg(target_os = "macos")]
     applied_traffic_light_position: Option<(f32, f32)>,
     applied_screen_capture_protection: Option<bool>,
 }
@@ -502,6 +503,7 @@ impl WorkspaceWindowNativeStyle {
             applied_vibrancy_blur_radius: None,
             applied_window_opacity: None,
             applied_window_decorations: None,
+            #[cfg(target_os = "macos")]
             applied_traffic_light_position: None,
             applied_screen_capture_protection: None,
         }

@@ -248,7 +248,7 @@ impl SqliteWorkbenchView {
                                 .bg(if filter_active {
                                     surface::color_with_alpha(theme.accent, 0x1a)
                                 } else {
-                                    rgba(0x00000000).into()
+                                    rgba(0x00000000)
                                 })
                                 .hover(move |s| s.bg(hover_bg))
                                 .cursor_pointer()
@@ -355,7 +355,7 @@ impl SqliteWorkbenchView {
                         .bg(if table.column_picker_open || hidden_count > 0 {
                             surface::color_with_alpha(theme.accent, 0x18)
                         } else {
-                            rgba(0x00000000).into()
+                            rgba(0x00000000)
                         })
                         .hover(move |s| s.bg(hover_bg))
                         .cursor_pointer()
@@ -1596,7 +1596,7 @@ impl SqliteWorkbenchView {
                         .bg(if active {
                             rgb(theme.bg_card)
                         } else {
-                            rgba(0x00000000).into()
+                            rgba(0x00000000)
                         })
                         .hover(|s| if active { s } else { s.bg(rgb(theme.bg_hover)) })
                         .text_size(px(tokens.metrics.ui_text_xs))

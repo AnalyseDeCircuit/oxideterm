@@ -2288,7 +2288,7 @@ impl HostToolsEntity {
             self.request_redis_keys_for_selected(cx);
             cx.emit(HostToolsEvent::ShowNotice(
                 HostToolsNotice::RedisKeyCreated {
-                    key: delivery.request.key.clone(),
+                    key: delivery.request.key,
                 },
             ));
         }
@@ -2650,7 +2650,7 @@ impl HostToolsEntity {
                 self.refresh_redis_value(cx);
             }
             cx.emit(HostToolsEvent::ShowNotice(HostToolsNotice::RedisValueSet {
-                key: delivery.request.key.clone(),
+                key: delivery.request.key,
             }));
         }
         cx.notify();

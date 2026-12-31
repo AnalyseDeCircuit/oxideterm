@@ -421,8 +421,7 @@ impl GraphicsGridEvents {
                     };
                     if !state.dirty_rows.is_empty() {
                         state.dirty_rows = state.dirty_rows.drain().filter_map(|(screen, line)| {
-                            if screen != *alternate { Some((screen, line)) }
-                            else { shift(line).map(|moved| (screen, moved)) }
+                            if screen == *alternate { shift(line).map(|moved| (screen, moved)) } else { Some((screen, line)) }
                         }).collect();
                     }
                     let mut newest = state.newest_history;

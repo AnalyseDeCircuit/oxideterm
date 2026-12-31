@@ -232,7 +232,7 @@ impl ChoiceDialogView {
                 } else {
                     &details.expand
                 };
-                let details_view = cx.entity().clone();
+                let details_view = cx.entity();
                 row.child(
                     link(label)
                         .id("choice-details")
@@ -366,7 +366,7 @@ impl Render for ChoiceDialogView {
                 .when_some(issue, |row, issue| {
                     row.child(self.issue_controls(issue, cx))
                 });
-            let option_view = cx.entity().clone();
+            let option_view = cx.entity();
             options = options.child(
                 button_focus_visible(
                     tokens,
@@ -517,7 +517,7 @@ impl Render for ChoiceDialogView {
                             }),
                         )
                         .on_a11y_action(gpui::AccessibleAction::Click, {
-                            let view = cx.entity().clone();
+                            let view = cx.entity();
                             move |_, _, cx| {
                                 view.update(cx, |_, cx| {
                                     cx.emit(PromptResponse(cancel_index));
@@ -556,7 +556,7 @@ impl Render for ChoiceDialogView {
                             }),
                         )
                         .on_a11y_action(gpui::AccessibleAction::Click, {
-                            let view = cx.entity().clone();
+                            let view = cx.entity();
                             move |_, _, cx| {
                                 view.update(cx, |this, cx| {
                                     cx.emit(PromptResponse(this.selected));

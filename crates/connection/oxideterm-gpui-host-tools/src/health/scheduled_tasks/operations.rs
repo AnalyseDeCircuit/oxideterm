@@ -208,7 +208,7 @@ impl HostToolsEntity {
         };
         let command = build_scheduled_task_snapshot_command(&os_type);
         let request = HostScheduleSnapshotRequest {
-            connection_id: connection_id.clone(),
+            connection_id,
             feedback,
             failure_fallback,
         };

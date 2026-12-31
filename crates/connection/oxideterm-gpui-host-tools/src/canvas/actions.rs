@@ -59,7 +59,6 @@ impl ConnectionCanvasView {
                 }
             }),
             on_hover_forward: Rc::new({
-                let host_tools = host_tools.clone();
                 move |id, cx| {
                     host_tools.update(cx, |host_tools, cx| {
                         host_tools.hover_canvas_forward(id, cx);

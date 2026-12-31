@@ -43,10 +43,7 @@ impl GitProbeKey {
         if cwd.trim().is_empty() {
             return None;
         }
-        Some(Self {
-            scope,
-            cwd: cwd.to_string(),
-        })
+        Some(Self { scope, cwd })
     }
 
     pub fn scope(&self) -> &GitProbeScope {

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Render,
-    ScrollHandle, Subscription, Task, Window, div, prelude::*, px, relative, rgb, rgba,
+    ScrollHandle, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
 };
 use oxideterm_gpui_terminal::{
     TerminalUiTheme, resolved_terminal_semantic_scheme, terminal_semantic_line_band,

@@ -816,7 +816,7 @@ impl SqliteWorkbenchView {
             DdlDialogKind::AddColumn { table } => {
                 if let Some(col) = ddl.columns.first() {
                     let nn_e = entity.clone();
-                    let type_dd_e = entity.clone();
+                    let type_dd_e = entity;
                     form = form
                         .child(
                             div()
@@ -1045,7 +1045,7 @@ impl SqliteWorkbenchView {
                     .child(form_field(tokens, "WHERE", ddl.secondary_field.clone()));
             }
             DdlDialogKind::CreateView => {
-                let rep_entity = entity.clone();
+                let rep_entity = entity;
                 form = form
                     .child(
                         div()
@@ -1095,7 +1095,7 @@ impl SqliteWorkbenchView {
                 let rep_entity = entity.clone();
                 let timing_entity = entity.clone();
                 let event_entity = entity.clone();
-                let tbl_entity = entity.clone();
+                let tbl_entity = entity;
                 form = form
                     .child(
                         div()

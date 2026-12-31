@@ -163,7 +163,7 @@ fn render_chart_plot(
                 let bar_color = if active_filter_value.is_some() && !selected {
                     surface::color_with_alpha(base_hex, 0x55)
                 } else {
-                    rgb(base_hex).into()
+                    rgb(base_hex)
                 };
                 let tip = format!("{} · {} ({})", pt.label, compact_num(pt.value), pt.count);
                 let click_val = pt.label.clone();
@@ -291,7 +291,7 @@ fn render_chart_plot(
                 let fill_color = if active_filter_value.is_some() && !selected {
                     surface::color_with_alpha(hex, 0x55)
                 } else {
-                    rgb(hex).into()
+                    rgb(hex)
                 };
                 let tip = format!("{} · {} ({})", pt.label, compact_num(pt.value), pt.count);
                 let click_val = pt.label.clone();
@@ -728,7 +728,7 @@ fn render_chart_plot(
                             let fill_color = if has_filter && !selected {
                                 surface::color_with_alpha(hex, 0x55)
                             } else {
-                                rgb(hex).into()
+                                rgb(hex)
                             };
                             window.paint_path(path, fill_color);
                         }
@@ -816,7 +816,7 @@ fn render_chart_plot(
                         .bg(if selected {
                             surface::color_with_alpha(theme.accent, 0x1e)
                         } else {
-                            rgba(0x00000000).into()
+                            rgba(0x00000000)
                         })
                         .hover(move |s| s.bg(hover_bg))
                         .cursor_pointer()
@@ -924,7 +924,7 @@ fn render_chart_plot(
                 let fill_color = if active_filter_value.is_some() && !selected {
                     surface::color_with_alpha(hex, 0x55)
                 } else {
-                    rgb(hex).into()
+                    rgb(hex)
                 };
                 let tip = format!("{} · {} ({pct:.1}%)", pt.label, compact_num(pt.value));
                 let click_val = pt.label.clone();
@@ -1351,7 +1351,7 @@ impl SqliteWorkbenchView {
         );
 
         let plot_area: AnyElement = if let Some(data) = &query.chart_data {
-            let filter_entity = entity.clone();
+            let filter_entity = entity;
             let on_select: Rc<dyn Fn(String, &mut App)> = Rc::new(move |val, cx| {
                 filter_entity.update(cx, |s, cx| {
                     s.toggle_query_chart_filter(tab_id, inner_id, val, cx);

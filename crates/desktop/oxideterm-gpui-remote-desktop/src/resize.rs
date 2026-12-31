@@ -104,10 +104,7 @@ fn remote_desktop_resize_request_needed(
         return scale_changed && last_sent_resize.is_some();
     }
     let last_sent_size = last_sent_resize.map(|last_sent| last_sent.size);
-    if !remote_desktop_size_delta_is_meaningful(last_sent_size, request_size) && !scale_changed {
-        return false;
-    }
-    true
+    remote_desktop_size_delta_is_meaningful(last_sent_size, request_size) || scale_changed
 }
 
 pub fn remote_desktop_resize_request_needed_for_capability(

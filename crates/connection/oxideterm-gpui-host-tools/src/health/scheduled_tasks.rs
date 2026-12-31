@@ -317,7 +317,6 @@ impl HostToolsEntity {
                     "host-schedule-diagnostic",
                     true,
                     cx.listener({
-                        let selected_id = selected_id.clone();
                         let title = i18n.t("sidebar.host_schedules.diagnostic_title");
                         let opened_notice =
                             i18n.t("sidebar.host_schedules.toast.diagnostic_opened");

@@ -1123,8 +1123,7 @@ impl WorkspaceApp {
             i18n.clone(),
             oxideterm_gpui_settings_view::components::settings_mono_font_family(
                 settings_store.settings(),
-            )
-            .into(),
+            ),
             window.window_handle(),
             cx,
         );

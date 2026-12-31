@@ -359,7 +359,7 @@ fn open_flat_save_file(
             save_param.root_path.clone(),
             candidate.clone(),
             file_name.to_string(),
-            candidate.clone(),
+            candidate,
             Vec::new(),
             overwrite,
             constraints,

@@ -246,7 +246,7 @@ pub fn detect_link_ranges_for_rows(
         let context = snapshot.logical_context_for_row(range.start);
         let mut links = links_for_line(snapshot, range.clone(), context);
         if let Some(archive) = archive_path {
-            let paths = paths_for_line(snapshot, range.clone(), context, (&links, 0), archive);
+            let paths = paths_for_line(snapshot, range, context, (&links, 0), archive);
             links.extend(paths);
             links.sort_by_key(|link| link.row);
         }

@@ -139,7 +139,7 @@ impl SqliteWorkbenchView {
                                             .bg(if session.tree_visible {
                                                 hover_bg
                                             } else {
-                                                rgba(0x00000000).into()
+                                                rgba(0x00000000)
                                             })
                                             .hover(move |s| s.bg(hover_bg))
                                             .on_mouse_down(
@@ -469,7 +469,7 @@ impl SqliteWorkbenchView {
                                             .bg(if session.tools_menu_open {
                                                 hover_bg
                                             } else {
-                                                rgba(0x00000000).into()
+                                                rgba(0x00000000)
                                             })
                                             .hover(move |s| s.bg(hover_bg))
                                             .cursor_pointer()
@@ -626,7 +626,7 @@ impl SqliteWorkbenchView {
                                                 .bg(if session.pragma_popover_open {
                                                     hover_bg
                                                 } else {
-                                                    rgba(0x00000000).into()
+                                                    rgba(0x00000000)
                                                 })
                                                 .hover(move |s| s.bg(hover_bg))
                                                 .cursor_pointer()
@@ -673,7 +673,7 @@ impl SqliteWorkbenchView {
                                             .bg(if session.inspector_open {
                                                 hover_bg
                                             } else {
-                                                rgba(0x00000000).into()
+                                                rgba(0x00000000)
                                             })
                                             .hover(move |s| s.bg(hover_bg))
                                             .cursor_pointer()
@@ -736,7 +736,7 @@ impl SqliteWorkbenchView {
         let integrity_entity = entity.clone();
         let vacuum_entity = entity.clone();
         let analyze_entity = entity.clone();
-        let close_entity = entity.clone();
+        let close_entity = entity;
 
         let busy = session.busy.is_some();
         let can_write = !busy

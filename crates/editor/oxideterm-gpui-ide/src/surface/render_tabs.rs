@@ -97,7 +97,7 @@ impl IdeSurface {
                 .tab_drag
                 .is_some_and(|drag| drag.activated && drag.tab_id == tab_id);
             let file_icon = file_icons::file_icon(&tab.title);
-            let a11y_view = cx.entity().clone();
+            let a11y_view = cx.entity();
             let modern_active_bg = if self.tokens.ui.is_light() {
                 rgb(self.tokens.ui.bg_card)
             } else {
@@ -237,7 +237,7 @@ impl IdeSurface {
                         }))
                         .when(active, |this| this.font_weight(gpui::FontWeight::MEDIUM))
                         .when(dirty, |this| this.italic())
-                        .child(tab.title.clone()),
+                        .child(tab.title),
                 )
                 .when(dirty && !loading, |this| {
                     this.child(

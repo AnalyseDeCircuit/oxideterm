@@ -213,7 +213,7 @@ fn decode_name(encoded: &[u8]) -> Option<arrayvec::ArrayString<32>> {
         return None;
     }
     let mut name = arrayvec::ArrayString::new();
-    for pair in encoded.chunks_exact(2) {
+    for pair in encoded.as_chunks::<2>().0 {
         let hi = char::from(pair[0]).to_digit(16)?;
         let lo = char::from(pair[1]).to_digit(16)?;
         let byte = (hi * 16 + lo) as u8;

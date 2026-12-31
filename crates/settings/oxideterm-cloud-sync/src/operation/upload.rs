@@ -89,7 +89,7 @@ impl CloudSyncOperationService {
             ) {
                 return Err(CloudSyncUploadError {
                     message: error.to_string(),
-                    remote_metadata: Some(remote_metadata),
+                    remote_metadata: Some(Box::new(remote_metadata)),
                     revision_sequence_consumed: None,
                 });
             }

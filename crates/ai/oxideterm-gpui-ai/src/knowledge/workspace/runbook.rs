@@ -723,7 +723,6 @@ fn render_inline_runbook_panel(
                         .rounded(px(icon_radius))
                         .id("knowledge-runbook-collapse")
                         .on_mouse_down(MouseButton::Left, {
-                            let workspace = workspace.clone();
                             move |_event, _window, cx| {
                                 workspace.update(cx, |view, cx| {
                                     view.toggle_runbook_output_collapsed(cx)

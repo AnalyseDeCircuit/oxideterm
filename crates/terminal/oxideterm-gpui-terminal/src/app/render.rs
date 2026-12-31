@@ -3473,7 +3473,7 @@ impl TerminalPane {
                             .w(px(w))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/shield.svg",
-                                copy_redacted_label.clone(),
+                                copy_redacted_label,
                                 !menu.has_selection,
                                 |this, _, _, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3494,7 +3494,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/terminal.svg",
-                                copy_command_label.clone(),
+                                copy_command_label,
                                 !has_command_text,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3515,7 +3515,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/corner-down-left.svg",
-                                insert_selection_label.clone(),
+                                insert_selection_label,
                                 !free_type_insert_selection_available,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3529,7 +3529,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/refresh-cw.svg",
-                                replace_command_label.clone(),
+                                replace_command_label,
                                 !free_type_replace_command_available,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3543,7 +3543,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/terminal.svg",
-                                fill_command_bar_label.clone(),
+                                fill_command_bar_label,
                                 !menu.has_selection,
                                 |this, _event, _window, cx| {
                                     this.request_context_action(
@@ -3574,7 +3574,7 @@ impl TerminalPane {
                             .w(px(w))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/check-square.svg",
-                                select_command_label.clone(),
+                                select_command_label,
                                 !has_command_mark,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3600,7 +3600,7 @@ impl TerminalPane {
                             .child(context_menu_separator(tokens))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/arrow-up.svg",
-                                previous_command_label.clone(),
+                                previous_command_label,
                                 !menu.has_previous_command,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3614,7 +3614,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/arrow-down.svg",
-                                next_command_label.clone(),
+                                next_command_label,
                                 !menu.has_next_command,
                                 move |this, _event, _window, cx| {
                                     this.dismiss_terminal_context_menu(cx);
@@ -3699,7 +3699,7 @@ impl TerminalPane {
                                 } else {
                                     "lucide/arrow-left-right.svg"
                                 },
-                                long_line_label.clone(),
+                                long_line_label,
                                 false,
                                 |this, _, _, cx| {
                                     this.toggle_long_line_view(cx);
@@ -3739,7 +3739,7 @@ impl TerminalPane {
                             ))
                             .child(self.render_terminal_context_menu_item(
                                 "lucide/zap.svg",
-                                manage_triggers_label.clone(),
+                                manage_triggers_label,
                                 false,
                                 |this, _event, _window, cx| {
                                     this.request_context_action(
@@ -4637,11 +4637,7 @@ edit:Some(self.render_terminal_context_submenu_trigger(
                         .child(format!("{}/s", stats.writes_per_sec)),
                 )
                 .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
-                .child(
-                    div()
-                        .text_color(rgb(memory_color))
-                        .child(memory_display.clone()),
-                )
+                .child(div().text_color(rgb(memory_color)).child(memory_display))
                 .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
                 .child(
                     div()
@@ -5638,10 +5634,10 @@ edit:Some(self.render_terminal_context_submenu_trigger(
 
 use oxideterm_gpui_background::background_layer as terminal_background_layer;
 
-fn performance_backend_label<'a>(
+fn performance_backend_label(
     kind: TerminalSessionKind,
-    labels: &'a TerminalPerformanceOverlayLabels,
-) -> &'a str {
+    labels: &TerminalPerformanceOverlayLabels,
+) -> &str {
     match kind {
         TerminalSessionKind::LocalPty => &labels.backend_local,
         TerminalSessionKind::SshPty => &labels.backend_ssh,

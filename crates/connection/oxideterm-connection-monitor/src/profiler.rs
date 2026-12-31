@@ -589,8 +589,8 @@ impl ProfilerRegistry {
                     containers: None,
                     container_generation,
                     stop_tx: Some(stop_tx),
-                    refresh: Some(refresh.clone()),
-                    container_refresh: container_refresh.clone(),
+                    refresh: Some(refresh),
+                    container_refresh,
                     task: None,
                 },
             );

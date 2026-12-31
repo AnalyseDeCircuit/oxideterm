@@ -329,8 +329,8 @@ impl std::ops::Index<usize> for OrderedFiles {
 }
 
 struct FileRows {
-    files: Arc<OrderedFiles>,
-    prepared: Arc<Vec<std::cell::OnceCell<FileManagerListRow>>>,
+    files: Rc<OrderedFiles>,
+    prepared: Rc<Vec<std::cell::OnceCell<FileManagerListRow>>>,
 }
 
 impl std::ops::Index<usize> for FileRows {
@@ -347,8 +347,8 @@ struct FileManagerSortedFilesCache {
     filter: String,
     sort_field: LocalSortField,
     sort_direction: LocalSortDirection,
-    files: Arc<OrderedFiles>,
-    rows: Arc<FileRows>,
+    files: Rc<OrderedFiles>,
+    rows: Rc<FileRows>,
 }
 
 #[derive(Clone)]
@@ -1155,18 +1155,18 @@ impl FileManagerState {
         }));
     }
 
-    fn sorted_files(&self) -> Arc<OrderedFiles> {
+    fn sorted_files(&self) -> Rc<OrderedFiles> {
         let icon_revision = oxideterm_gpui_ui::file_icons::plugin_icon_revision();
         let mut slot = self.sorted_files_cache.borrow_mut();
         let prepare = || {
-            Arc::new(
+            Rc::new(
                 (0..self.directory.files.len())
                     .map(|_| std::cell::OnceCell::new())
                     .collect::<Vec<_>>(),
             )
         };
         let visible = |indices| {
-            Arc::new(OrderedFiles {
+            Rc::new(OrderedFiles {
                 source: self.directory.files.clone(),
                 indices,
                 positions: Default::default(),
@@ -1195,7 +1195,7 @@ impl FileManagerState {
                     prepare()
                 };
                 cache.icon_revision = icon_revision;
-                cache.rows = Arc::new(FileRows {
+                cache.rows = Rc::new(FileRows {
                     files: cache.files.clone(),
                     prepared,
                 });
@@ -1218,7 +1218,7 @@ impl FileManagerState {
             sort_direction,
             order,
             files: files.clone(),
-            rows: Arc::new(FileRows {
+            rows: Rc::new(FileRows {
                 files: files.clone(),
                 prepared: prepare(),
             }),
@@ -1226,7 +1226,7 @@ impl FileManagerState {
         files
     }
 
-    fn sorted_file_rows(&self) -> Arc<FileRows> {
+    fn sorted_file_rows(&self) -> Rc<FileRows> {
         // Populate both aligned caches through the same validation path.
         let _ = self.sorted_files();
         self.sorted_files_cache
@@ -1425,8 +1425,8 @@ mod tests {
         let reused = state.sorted_files();
         let initial_rows = state.sorted_file_rows();
         let reused_rows = state.sorted_file_rows();
-        assert!(Arc::ptr_eq(&initial, &reused));
-        assert!(Arc::ptr_eq(&initial_rows, &reused_rows));
+        assert!(Rc::ptr_eq(&initial, &reused));
+        assert!(Rc::ptr_eq(&initial_rows, &reused_rows));
         assert_eq!(initial_rows[0].display_name.as_ref(), "alpha");
         assert_eq!(initial_rows[0].size_text.as_ref(), "0 B");
         assert_eq!(initial_rows[0].modified_text.as_ref(), "-");
@@ -1435,8 +1435,8 @@ mod tests {
         state.filter = "beta".to_string();
         let filtered = state.sorted_files();
         let filtered_rows = state.sorted_file_rows();
-        assert!(!Arc::ptr_eq(&initial, &filtered));
-        assert!(!Arc::ptr_eq(&initial_rows, &filtered_rows));
+        assert!(!Rc::ptr_eq(&initial, &filtered));
+        assert!(!Rc::ptr_eq(&initial_rows, &filtered_rows));
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "beta");
         assert!(Arc::ptr_eq(&initial.source, &filtered.source));
@@ -1450,8 +1450,8 @@ mod tests {
         state.replace_files(vec![cache_entry("beta"), cache_entry("beta-2")]);
         let refreshed = state.sorted_files();
         let refreshed_rows = state.sorted_file_rows();
-        assert!(!Arc::ptr_eq(&filtered, &refreshed));
-        assert!(!Arc::ptr_eq(&filtered_rows, &refreshed_rows));
+        assert!(!Rc::ptr_eq(&filtered, &refreshed));
+        assert!(!Rc::ptr_eq(&filtered_rows, &refreshed_rows));
         assert_eq!(
             refreshed
                 .iter()

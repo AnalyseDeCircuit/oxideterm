@@ -14,10 +14,7 @@ pub use oxideterm_preview::{
 
 #[cfg(not(target_family = "wasm"))]
 pub mod constants {
-    pub const MAX_TEXT_PREVIEW_SIZE: u64 = 1024 * 1024;
     pub const MAX_PREVIEW_SIZE: u64 = 10 * 1024 * 1024;
-    pub const MAX_MEDIA_PREVIEW_SIZE: u64 = 50 * 1024 * 1024;
-    pub const MAX_OFFICE_CONVERT_SIZE: u64 = 10 * 1024 * 1024;
     pub const HEX_CHUNK_SIZE: u64 = 16 * 1024;
     pub const STREAMING_PREVIEW_CHUNK_SIZE: usize = 256 * 1024;
 }

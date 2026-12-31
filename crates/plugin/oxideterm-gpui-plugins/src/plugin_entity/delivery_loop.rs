@@ -807,9 +807,7 @@ impl PluginWorkspaceEntity {
                     .any(|(id, _)| id == plugin_id)
                 {
                     let lifetime = tokio_util::sync::CancellationToken::new();
-                    if let Some(old) = self
-                        .discovery_lifetimes
-                        .insert(plugin_id.clone(), lifetime.clone())
+                    if let Some(old) = self.discovery_lifetimes.insert(plugin_id.clone(), lifetime)
                     {
                         old.cancel();
                     }

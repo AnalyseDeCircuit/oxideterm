@@ -262,7 +262,7 @@ pub(super) fn dispatch(handler: &mut impl Handler, params: &[&[u8]], bell_termin
             }
         },
         b"4" | b"5" if params.len() % 2 == 1 => {
-            for chunk in params[1..].chunks_exact(2) {
+            for chunk in params[1..].as_chunks::<2>().0 {
                 let Some((number,index)) = palette_index(params[0], chunk[0]) else { continue };
                 if let Some(c) = xparse_color(chunk[1]) {
                     handler.set_color(index, c);

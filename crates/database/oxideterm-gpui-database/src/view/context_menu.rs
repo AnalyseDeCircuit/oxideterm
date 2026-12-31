@@ -91,7 +91,7 @@ impl SqliteWorkbenchView {
             tokens.metrics.ui_menu_min_width,
             280.0,
             true,
-            width_samples.into_iter(),
+            width_samples,
         );
         let placement = clamp_context_menu_position(
             menu.x,
@@ -169,7 +169,7 @@ impl SqliteWorkbenchView {
         );
 
         let close_left = entity.clone();
-        let close_right = entity.clone();
+        let close_right = entity;
         let backdrop = deferred(
             anchored()
                 .anchor(Corner::TopLeft)

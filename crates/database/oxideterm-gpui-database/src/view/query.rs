@@ -940,7 +940,7 @@ impl SqliteWorkbenchView {
                         .bg(if active {
                             rgb(theme.bg_hover)
                         } else {
-                            rgba(0x00000000).into()
+                            rgba(0x00000000)
                         })
                         .hover(|s| s.bg(rgb(theme.bg_hover)))
                         .cursor_pointer()
@@ -1082,7 +1082,7 @@ impl SqliteWorkbenchView {
             .bg(if active {
                 rgb(theme.bg_card)
             } else {
-                rgba(0x00000000).into()
+                rgba(0x00000000)
             })
             .hover(|s| if active { s } else { s.bg(rgb(theme.bg_hover)) })
             .text_size(px(tokens.metrics.ui_text_xs))

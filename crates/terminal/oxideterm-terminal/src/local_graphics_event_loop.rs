@@ -1697,7 +1697,7 @@ impl LocalGraphicsEventLoopSender {
             _ => None,
         };
         let permit = if let Some(len) = charge {
-            let charge = len.max(1024).min(INPUT_BUDGET) as u32;
+            let charge = len.clamp(1024, INPUT_BUDGET) as u32;
             let Ok(permit) = self.input_space.clone().try_acquire_many_owned(charge) else {
                 return Err(EventLoopSendError::Full(Box::new(mpsc::SendError(msg))));
             };

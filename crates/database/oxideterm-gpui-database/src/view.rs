@@ -1620,7 +1620,7 @@ impl SqliteWorkbenchView {
                 .border_color(if active {
                     rgb(theme.accent)
                 } else {
-                    rgba(0x00000000).into()
+                    rgba(0x00000000)
                 })
                 .bg(if active {
                     self.canvas_bg(tokens, has_background)
@@ -1767,7 +1767,7 @@ impl SqliteWorkbenchView {
         if !session.can_query() {
             return strip.into_any_element();
         }
-        let add_entity = entity.clone();
+        let add_entity = entity;
         strip = strip.child(
             div()
                 .id(("sqlite-inner-tab-add", tab_id.0))

@@ -55,7 +55,7 @@ pub(super) fn group_membership(
     )
 }
 
-fn saved_member_group_paths<'a>(store: &'a ConnectionStore) -> impl Iterator<Item = &'a str> {
+fn saved_member_group_paths(store: &ConnectionStore) -> impl Iterator<Item = &str> {
     store
         .connections()
         .iter()

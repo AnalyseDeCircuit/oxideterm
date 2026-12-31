@@ -39,8 +39,8 @@ fn scan<const CJK_ONLY: bool>(
     text: &str, count: usize, proven: bool, read: impl Fn(&[u8; INPUT]) -> Block,
     mut consume: impl FnMut(Block),
 ) -> usize {
-    for (i, bytes) in text.as_bytes().chunks_exact(INPUT).take(count).enumerate() {
-        let block = read(bytes.try_into().unwrap());
+    for (i, bytes) in text.as_bytes().as_chunks::<INPUT>().0.iter().take(count).enumerate() {
+        let block = read(bytes);
         // The CJK ranges also prove the triple framing. Do not reduce the
         // same vector twice when measuring or writing a mixed line.
         let valid = if CJK_ONLY { block.is_cjk() } else { proven || block.is_triples() };

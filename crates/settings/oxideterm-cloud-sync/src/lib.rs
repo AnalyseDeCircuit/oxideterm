@@ -798,10 +798,9 @@ pub fn compute_structured_dirty_sections(
             .and_then(|state| state.plugin_settings.get(&plugin_id))
             .cloned()
             .flatten();
-        dirty_sections.plugin_settings.insert(
-            plugin_id.clone(),
-            scope.sync_plugin_settings && current != baseline,
-        );
+        dirty_sections
+            .plugin_settings
+            .insert(plugin_id, scope.sync_plugin_settings && current != baseline);
     }
 
     let has_dirty = dirty_sections.connections

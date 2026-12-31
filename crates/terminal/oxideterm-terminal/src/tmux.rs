@@ -2907,7 +2907,7 @@ impl TmuxController {
         let (listener, events) = crate::local_event_channel();
         let mut config = interactive_terminal_config(self.scrollback_lines);
         config.unicode_width_policy = self.display.unicode_width_policy();
-        let mut term = Term::new(config, &size, listener.clone());
+        let mut term = Term::new(config, &size, listener);
         term.set_legacy_keys(
             *self
                 .display

@@ -580,7 +580,7 @@ impl KnowledgeWorkspaceView {
                     }
                     "enter" => {
                         if let Some((_, action, false)) = keyboard_entry(selected) {
-                            this.run_knowledge_action(action.clone(), position, window, cx);
+                            this.run_knowledge_action(action, position, window, cx);
                         }
                     }
                     _ => return,

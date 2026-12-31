@@ -684,7 +684,6 @@ pub fn render_host_matrix_card(
                 mono_family.clone(),
                 k,
                 {
-                    let node_id = node_id.clone();
                     let on_open_ide = actions.on_open_ide.clone();
                     move |_event, window, cx| {
                         on_open_ide(node_id.clone(), window, cx);

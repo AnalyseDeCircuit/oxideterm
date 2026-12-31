@@ -449,7 +449,7 @@ impl ConnectionFormView {
             .border_color(if modern {
                 oxideterm_gpui_ui::control_border_color(&self.tokens)
             } else {
-                rgb(theme.border).into()
+                rgb(theme.border)
             })
             .when(modern, |pill| {
                 pill.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.tokens))
@@ -1139,7 +1139,7 @@ impl ConnectionFormView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .flex()
@@ -1196,7 +1196,7 @@ impl ConnectionFormView {
             .justify_center()
             .bg(rgba(0x00000033))
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(
                 MouseButton::Left,

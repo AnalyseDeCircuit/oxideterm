@@ -69,7 +69,7 @@ impl WorkspaceApp {
         };
         // Selections and the handoff must keep the directory grant that started this request.
         let selected_origin =
-            oxideterm_discovery::DiscoveryOrigin::new(source.id.clone(), target_id.clone(), epoch)
+            oxideterm_discovery::DiscoveryOrigin::new(source.id.clone(), target_id, epoch)
                 .with_target_revision(&self.discovery, target.target_revision.clone());
         let Some(tracking) = self.discovery.track_open(&source.id, epoch) else {
             if let Some(op) = &mcp {

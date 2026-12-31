@@ -52,11 +52,13 @@ fn dynamic_bit(index: usize) -> u8 {
     }
 }
 
+type ColorQuery = (String, Option<(usize, Option<Rgb>)>);
+
 /// Capture overrides in wire order. A later set in the same read must not
 /// change a queued query; only the host's base theme is resolved at delivery.
 #[derive(Clone)]
 pub struct ColorBatch {
-    fields: Vec<(String, Option<(usize, Option<Rgb>)>)>,
+    fields: Vec<ColorQuery>,
     bell: bool,
 }
 

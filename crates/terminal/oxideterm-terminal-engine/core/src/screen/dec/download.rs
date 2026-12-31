@@ -9,10 +9,12 @@ pub(super) struct Font {
     cells: [Option<Arc<SoftGlyph>>; 96],
 }
 
+type DownloadedKey = (u8, u8, Arc<Zeroizing<Vec<u8>>>);
+
 #[derive(Default)]
 pub(super) struct Keys {
     locked: bool,
-    entries: Vec<(u8, u8, Arc<Zeroizing<Vec<u8>>>)>,
+    entries: Vec<DownloadedKey>,
 }
 
 const SELECTORS: [u8; 20] = [

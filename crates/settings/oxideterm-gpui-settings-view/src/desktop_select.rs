@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    SettingsInput, SettingsSelect, SettingsTab,
+    SettingsInput, SettingsSelect,
     select_menu::{
         ExternalSelect, KnowledgeSelectInputs, SelectMenuRequest, SettingsSelectMenu,
         settings_select_popover,

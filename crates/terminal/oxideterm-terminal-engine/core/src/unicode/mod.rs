@@ -164,7 +164,8 @@ impl WideRun<'_> {
 fn append_triples<const N: usize>(out: &mut String, text: &str) {
     debug_assert_eq!(text.len() * 4, N * 3);
     let mut packed = [0u8; N];
-    for (dst, src) in packed.chunks_exact_mut(4).zip(text.as_bytes().chunks_exact(3)) {
+    let (triples, _) = text.as_bytes().as_chunks::<3>();
+    for (dst, src) in packed.as_chunks_mut::<4>().0.iter_mut().zip(triples) {
         dst[..3].copy_from_slice(src);
     }
     // SAFETY: the caller proved triple framing. Each fourth byte is ASCII NUL.
@@ -323,8 +324,8 @@ pub(crate) fn uniform_prefix(text: &str, columns: usize) -> Option<(Run<'_>, usi
 fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
     let bytes = &bytes[..bytes.len().min(remaining)];
     let mut consumed = 0;
-    for chunk in bytes.chunks_exact(8) {
-        let word = u64::from_le_bytes(chunk.try_into().unwrap());
+    for chunk in bytes.as_chunks::<8>().0 {
+        let word = u64::from_le_bytes(*chunk);
         const HIGH: u64 = 0x8080_8080_8080_8080;
         const ONES: u64 = 0x0101_0101_0101_0101;
         let stop = (word | word.wrapping_sub(ONES)) & HIGH;
@@ -339,7 +340,7 @@ fn ascii_chunk(bytes: &[u8], remaining: usize) -> usize {
 #[inline]
 pub(crate) fn narrow_pairs(bytes: &[u8], remaining: usize) -> Option<usize> {
     let mut count = 0;
-    for pair in bytes.chunks_exact(2).take(remaining) {
+    for pair in bytes.as_chunks::<2>().0.iter().take(remaining) {
         if !(0xc3..=0xd9).contains(&pair[0]) { break; }
         let mask = NARROW_PAIRS[usize::from(pair[0] & 31)];
         if mask & (1u64 << (pair[1] & 63)) == 0 { break; }

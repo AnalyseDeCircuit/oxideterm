@@ -91,7 +91,7 @@ mod x86 {
     #[inline]
     fn sse2<const KIND: u8>(bytes: &[u8]) -> usize {
         let mut i = 0;
-        for chunk in bytes.chunks_exact(16) {
+        for chunk in bytes.as_chunks::<16>().0 {
             // SAFETY: SSE2 is enabled and the load stays inside the chunk.
             let mask = unsafe {
                 let v = _mm_loadu_si128(chunk.as_ptr().cast());
@@ -122,7 +122,7 @@ mod x86 {
     #[target_feature(enable = "avx2")]
     unsafe fn avx2<const KIND: u8>(bytes: &[u8]) -> usize {
         let mut i = 0;
-        for chunk in bytes.chunks_exact(32) {
+        for chunk in bytes.as_chunks::<32>().0 {
             // SAFETY: the feature check is outside this loop; no tail overread.
             let mask = unsafe {
                 let v = _mm256_loadu_si256(chunk.as_ptr().cast());
@@ -162,9 +162,9 @@ pub(super) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
     if offset == bytes.len() || !matches!(bytes[offset], b' '..=b'~') {
         return offset;
     }
-    let mut words = bytes[offset..].chunks_exact(8);
-    for chunk in &mut words {
-        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+    let (words, tail) = bytes[offset..].as_chunks::<8>();
+    for chunk in words {
+        let word = u64::from_ne_bytes(*chunk);
         if (word & HIGH) != 0
             || (word.wrapping_add(BELOW_SPACE) & HIGH) != HIGH
             || (word.wrapping_add(DEL) & HIGH) != 0
@@ -175,7 +175,7 @@ pub(super) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
         offset += 8;
     }
     offset
-        + words.remainder().iter().copied().take_while(|&byte| matches!(byte, b' '..=b'~')).count()
+        + tail.iter().copied().take_while(|&byte| matches!(byte, b' '..=b'~')).count()
 }
 
 /// Counts leading bytes of a valid UTF-8 slice that contain no C0 (`0x00..=0x1f`),

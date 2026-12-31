@@ -32,10 +32,7 @@ impl ProjectProbeKey {
         if cwd.trim().is_empty() || cwd.chars().any(char::is_control) {
             return None;
         }
-        Some(Self {
-            scope,
-            cwd: cwd.to_string(),
-        })
+        Some(Self { scope, cwd })
     }
 
     pub fn scope(&self) -> &ProjectProbeScope {
@@ -75,7 +72,7 @@ impl ProjectManifestEntry {
             return None;
         }
         Some(Self {
-            path: path.to_string(),
+            path,
             content: content.into(),
             native_path: false,
         })

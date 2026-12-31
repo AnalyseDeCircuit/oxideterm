@@ -387,7 +387,7 @@ impl SqliteWorkbenchView {
                                     .bg(if is_active {
                                         active_row_bg
                                     } else {
-                                        rgba(0x00000000).into()
+                                        rgba(0x00000000)
                                     })
                                     .hover(move |s| {
                                         if is_active {
@@ -783,7 +783,7 @@ impl SqliteWorkbenchView {
                             .bg(if is_active {
                                 active_row_bg
                             } else {
-                                rgba(0x00000000).into()
+                                rgba(0x00000000)
                             })
                             .hover(move |s| {
                                 if is_active {

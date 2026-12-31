@@ -1030,7 +1030,7 @@ impl HostToolsEntity {
         let command = build_port_snapshot_command(&os_type);
 
         let request = HostPortSnapshotRequest {
-            connection_id: connection_id.clone(),
+            connection_id,
             feedback,
             failure_fallback,
         };

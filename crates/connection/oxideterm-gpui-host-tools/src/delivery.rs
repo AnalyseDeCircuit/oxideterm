@@ -26,7 +26,7 @@ impl HostDeliverySender {
     pub(crate) fn send(
         &self,
         item: HostToolsReliableDelivery,
-    ) -> Result<(), std::sync::mpsc::SendError<HostReply>> {
+    ) -> Result<(), Box<std::sync::mpsc::SendError<HostReply>>> {
         self.send_observed(Default::default(), item)
     }
 
@@ -34,8 +34,10 @@ impl HostDeliverySender {
         &self,
         details: SnapshotDetails,
         item: HostToolsReliableDelivery,
-    ) -> Result<(), std::sync::mpsc::SendError<HostReply>> {
-        self.channel.send((self.epoch, item, details))
+    ) -> Result<(), Box<std::sync::mpsc::SendError<HostReply>>> {
+        self.channel
+            .send((self.epoch, item, details))
+            .map_err(Box::new)
     }
 }
 

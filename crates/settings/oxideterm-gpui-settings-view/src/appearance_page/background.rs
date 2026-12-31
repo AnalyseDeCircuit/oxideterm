@@ -216,8 +216,8 @@ impl CoreAppearancePage<'_> {
                     crate::appearance::background_tab_icon(*icon),
                     enabled,
                 ),
-                *key,
-                *label_key,
+                key,
+                label_key,
             ));
         }
 

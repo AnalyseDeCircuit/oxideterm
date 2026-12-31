@@ -1525,7 +1525,7 @@ impl SqliteWorkbenchView {
                     .into_any_element()
             };
 
-            let clear_fb_e = entity.clone();
+            let clear_fb_e = entity;
             let feedback_banner = overview.feedback.as_ref().map(|(msg, is_err)| {
                 let accent = if *is_err { theme.error } else { theme.success };
                 div()

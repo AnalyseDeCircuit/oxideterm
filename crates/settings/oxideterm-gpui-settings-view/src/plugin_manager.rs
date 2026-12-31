@@ -420,7 +420,7 @@ impl PluginPage<'_> {
                 marketplace_badge,
                 has_background,
                 active_tab,
-                select.clone(),
+                select,
             ),
         ];
         let active_index = tab_index(active_tab);

@@ -62,7 +62,7 @@ impl BlockHeights {
         for (index, size) in sizes.iter().enumerate() {
             let slot = index + 1;
             sums[slot] += finite_height(f32::from(size.height)) as f64 + gap;
-            let parent = slot + (slot & slot.wrapping_neg());
+            let parent = slot + slot.isolate_lowest_one();
             if parent < sums.len() {
                 sums[parent] += sums[slot];
             }
@@ -74,7 +74,7 @@ impl BlockHeights {
         let mut slot = index + 1;
         while slot < self.sums.len() {
             self.sums[slot] += delta as f64;
-            slot += slot & slot.wrapping_neg();
+            slot += slot.isolate_lowest_one();
         }
     }
 

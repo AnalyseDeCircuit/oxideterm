@@ -879,7 +879,7 @@ impl CloudSyncPageRenderer {
                     let name = record.name.clone();
                     let meta = Some(self.format_cloud_sync_preview_record(&record));
                     block = block.child(self.render_cloud_sync_check_row(
-                        record.name.clone(),
+                        record.name,
                         meta,
                         checked,
                         disabled,

@@ -443,7 +443,7 @@ pub fn to_hsla(color: TerminalColor) -> Hsla {
     // Store the complete RGB key so theme changes need no invalidation.
     thread_local! {
         static COLORS: [std::cell::Cell<Option<(TerminalColor, Hsla)>>; 256] =
-            [const { std::cell::Cell::new(None) }; 256];
+            const { [const { std::cell::Cell::new(None) }; 256] };
     }
     let index = color.r.wrapping_mul(31) ^ color.g.rotate_left(3) ^ color.b;
     COLORS.with(|colors| {

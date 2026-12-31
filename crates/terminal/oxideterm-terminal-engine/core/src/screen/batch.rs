@@ -52,7 +52,7 @@ pub(super) fn repeat_glyph(row: &mut crate::grid::Row<Cell>, range: Range<usize>
         }
         let mut spacer = glyph.clone();
         spacer.set_glyph(' ', (glyph.flags() - Flags::WIDE_CHAR) | Flags::WIDE_CHAR_SPACER);
-        for pair in cells.chunks_exact_mut(2) {
+        for pair in cells.as_chunks_mut::<2>().0 {
             pair[0].clone_from(&glyph);
             pair[1].clone_from(&spacer);
         }

@@ -60,9 +60,6 @@ pub(in crate::workspace) use terminal_triggers::TerminalTriggersSettingsState;
 mod update;
 mod update_ui;
 
-pub(in crate::workspace) use cli_companion::{
-    CLI_COMPANION_COMMAND_NAME, LEGACY_CLI_COMPANION_COMMAND_NAME,
-};
 pub(in crate::workspace) use oxideterm_gpui_settings_view::remote_shell::{
     RemoteShellIntegrationAction, RemoteShellIntegrationCardSnapshot,
     RemoteShellIntegrationConfirmSource, RemoteShellIntegrationNotice,

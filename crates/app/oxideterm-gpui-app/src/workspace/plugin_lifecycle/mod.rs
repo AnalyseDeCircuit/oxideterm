@@ -934,7 +934,7 @@ impl WorkspaceApp {
         }
         let plugins = self.plugin_entity.read(cx);
         let mut plugin_sessions: Vec<_> = plugins.connections.sessions.iter().collect();
-        plugin_sessions.sort_by(|(left, _), (right, _)| left.cmp(right));
+        plugin_sessions.sort_by_key(|(id, _)| *id);
         for (instance_id, session) in plugin_sessions {
             let readiness = match session.status {
                 "connected" | "degraded" => "ready",

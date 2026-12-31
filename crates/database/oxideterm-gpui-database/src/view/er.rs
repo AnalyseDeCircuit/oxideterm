@@ -164,7 +164,7 @@ fn render_er_canvas_backdrop_and_edges(
                         window.paint_path(
                             path,
                             if is_active {
-                                edge_active_color.into()
+                                edge_active_color
                             } else {
                                 edge_color
                             },
@@ -187,7 +187,7 @@ fn render_er_canvas_backdrop_and_edges(
                         window.paint_path(
                             path,
                             if is_active {
-                                edge_active_color.into()
+                                edge_active_color
                             } else {
                                 edge_color
                             },
@@ -561,11 +561,7 @@ impl SqliteWorkbenchView {
                 let title_size = (tokens.metrics.ui_text_xs * zoom).clamp(9.0, 16.0);
                 let col_size = (tokens.metrics.ui_text_2xs * zoom).clamp(8.0, 14.0);
                 let badge_size = (9.0 * zoom).clamp(7.0, 12.0);
-                let card_border = if selected {
-                    rgb(theme.accent).into()
-                } else {
-                    border
-                };
+                let card_border = if selected { rgb(theme.accent) } else { border };
                 let header_bg = if selected {
                     surface::color_with_alpha(
                         theme.accent,

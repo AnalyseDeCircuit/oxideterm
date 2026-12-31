@@ -184,12 +184,12 @@ impl NodeAgentIdeFileSystem {
             if overwrite {
                 match tokio::fs::symlink_metadata(local).await {
                     Ok(metadata) if metadata.is_file() => {
-                        let mut permissions = metadata.permissions();
+                        let permissions = metadata.permissions();
                         #[cfg(unix)]
-                        {
+                        let permissions = {
                             use std::os::unix::fs::PermissionsExt;
-                            permissions.set_mode(permissions.mode() & 0o777);
-                        }
+                            std::fs::Permissions::from_mode(permissions.mode() & 0o777)
+                        };
                         tokio::fs::set_permissions(&stage, permissions)
                             .await
                             .map_err(io_error)?;

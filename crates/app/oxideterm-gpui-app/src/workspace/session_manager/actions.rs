@@ -338,7 +338,7 @@ impl WorkspaceApp {
                             config,
                             terminal_options,
                             title,
-                            Some(attempt_id.clone()),
+                            Some(attempt_id),
                             window,
                             cx,
                         );

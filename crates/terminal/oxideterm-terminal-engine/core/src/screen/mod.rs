@@ -462,8 +462,7 @@ impl<T> Term<T> {
     }
 
     pub fn graphics_events(&mut self) -> graphics::GraphicsGridEvents {
-        let events = self.graphics_events.get_or_insert_with(Default::default).clone();
-        events
+        self.graphics_events.get_or_insert_with(Default::default).clone()
     }
 
     /// Advance raster output without writing text or invoking newline-mode carriage returns.
@@ -1757,7 +1756,7 @@ impl TabStops {
     fn resize(&mut self, columns: usize) {
         let mut index = self.tabs.len();
         self.tabs.resize_with(columns, || {
-            let is_tabstop = index % INITIAL_TABSTOPS == 0;
+            let is_tabstop = index.is_multiple_of(INITIAL_TABSTOPS);
             index += 1;
             is_tabstop
         });

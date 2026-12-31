@@ -759,7 +759,7 @@ impl DataGridView {
         let Some(cell) = self.cached_cell(coord.row, coord.col) else {
             return;
         };
-        let initial = cell.raw.clone().unwrap_or_default();
+        let initial = cell.raw.unwrap_or_default();
         if self.state.selection.is_none_or(|s| s.focus != coord) {
             self.select(coord, false, cx);
         }
@@ -1263,7 +1263,7 @@ impl DataGridView {
                         row,
                         col,
                         column_key: column.key.clone(),
-                        cell: cell.clone(),
+                        cell,
                     });
                 }
             }
@@ -2313,12 +2313,12 @@ impl DataGridView {
         let header_bg = if modern {
             surface::control_soft_fill_color(&self.tokens)
         } else {
-            rgb(ui.bg_sunken).into()
+            rgb(ui.bg_sunken)
         };
         let gutter_bg = if modern {
             surface::color_with_alpha(ui.text, if ui.is_light() { 0x05 } else { 0x07 })
         } else {
-            rgb(ui.bg_sunken).into()
+            rgb(ui.bg_sunken)
         };
         let row_is_selected = row.is_some_and(|r| {
             self.state.selection.is_some_and(|range| {
@@ -2393,9 +2393,9 @@ impl DataGridView {
                 .font_features(tabular_nums_features())
                 .when(row_is_focus, |el| el.font_weight(FontWeight::SEMIBOLD))
                 .text_color(if row_is_focus {
-                    rgb(ui.bg).into()
+                    rgb(ui.bg)
                 } else if row_is_selected {
-                    rgb(ui.text).into()
+                    rgb(ui.text)
                 } else {
                     surface::color_with_alpha(ui.text_muted, 0xc8)
                 })
@@ -2472,7 +2472,7 @@ impl DataGridView {
         let footer_bg = if modern {
             surface::control_soft_fill_color(&self.tokens)
         } else {
-            rgb(ui.bg_sunken).into()
+            rgb(ui.bg_sunken)
         };
         let copy_hover = surface::control_soft_hover_color(&self.tokens);
 

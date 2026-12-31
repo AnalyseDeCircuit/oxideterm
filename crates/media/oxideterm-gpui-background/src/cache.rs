@@ -364,13 +364,8 @@ impl BackgroundImageRenderCache {
                     self.evict_for_admission(bytes);
                     // A cancelled, undelivered or over-budget frame must never enter the global map.
                     record_image_luminance(image.id, luminance);
-                    self.entries.insert(
-                        key.clone(),
-                        CachedBackgroundImage {
-                            image: image.clone(),
-                            bytes,
-                        },
-                    );
+                    self.entries
+                        .insert(key.clone(), CachedBackgroundImage { image, bytes });
                     self.touch(&key);
                     self.bytes += bytes;
                     self.evict_over_budget();

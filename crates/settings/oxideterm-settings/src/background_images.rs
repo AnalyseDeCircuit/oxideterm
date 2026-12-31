@@ -224,7 +224,7 @@ pub fn import_background_pack(
     for (source, destination) in source_paths.iter().zip(destinations) {
         let existed = destination.is_file();
         let result = if existed {
-            Ok(destination.clone())
+            Ok(destination)
         } else {
             fs::read(source)
                 .context("failed to read background pack media")

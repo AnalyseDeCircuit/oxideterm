@@ -233,7 +233,6 @@ impl AiModelPickerView {
                     }),
                 )
                 .on_mouse_move({
-                    let choice_label = choice_label.clone();
                     cx.listener(move |this, _event: &MouseMoveEvent, _window, cx| {
                         let next = Some((provider_id.clone(), choice_label.clone()));
                         if this

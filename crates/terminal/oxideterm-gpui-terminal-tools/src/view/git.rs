@@ -243,7 +243,6 @@ impl PanelView {
             .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
             .on_mouse_move({
                 let tooltip_id = tooltip_id.clone();
-                let tooltip = tooltip.clone();
                 cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
                     this.queue_workspace_tooltip(
                         tooltip_id.clone(),
@@ -1089,7 +1088,7 @@ impl PanelView {
             .gap(px(1.0))
             .child(monospace_datum(
                 &self.tokens,
-                branch_name.clone(),
+                branch_name,
                 Some(self.terminal_git_mono_font()),
                 MonospaceDatumOptions::new(if current {
                     MonospaceDatumTone::Accent

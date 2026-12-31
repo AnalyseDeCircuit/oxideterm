@@ -1766,7 +1766,7 @@ impl ConnectionFormView {
         // The browser catalog carries key metadata, not the public key itself.
         #[cfg(not(target_family = "wasm"))]
         if let Some(key) = selected_key {
-            let public_key = key.public_key.clone();
+            let public_key = key.public_key;
             control_row = control_row.child(self.workspace_icon_action_button(
                 LucideIcon::Copy,
                 14.0,

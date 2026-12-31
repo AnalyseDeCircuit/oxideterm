@@ -292,7 +292,7 @@ impl WorkspaceApp {
                         self.register_terminal_saved_connection(
                             session_id,
                             oxideterm_terminal_triggers::SavedConnectionKind::Telnet,
-                            profile_id.clone(),
+                            profile_id,
                             cx,
                         );
                         self.finish_public_mcp_terminal_open(

@@ -375,7 +375,12 @@ impl PackedHistory {
                 text.push(last.c);
             }
             if text.len() == end {
-                if first.bg != default_bg {
+                if first.bg == default_bg {
+                    if padded { text.push(' '); }
+                    return Some(Self(History::Ascii {
+                        text: std::mem::take(text).into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
+                    }));
+                } else {
                     // Keep the inline header small. A non-default background
                     // uses the same run table as direct styled records.
                     if wrap.is_empty() && Self::prefer_text(first, end, padded) {
@@ -387,11 +392,6 @@ impl PackedHistory {
                         return Some(Self(History::Text(row)));
                     }
                     // A cheaper direct-color encoding may still fit below.
-                } else {
-                    if padded { text.push(' '); }
-                    return Some(Self(History::Ascii {
-                        text: std::mem::take(text).into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
-                    }));
                 }
             }
         }

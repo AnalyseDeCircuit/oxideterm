@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use std::ops::ControlFlow;
 pub enum ConsoleProfile {
     Telnet,
     Serial,
@@ -19,7 +20,7 @@ impl PublicMcpHost {
         request: DomainRequest,
         store: &mut ConnectionStore,
         remove: impl FnOnce(&mut ConnectionStore, ConsoleProfile, &str) -> Result<bool, String>,
-    ) -> Result<StoreEffect, DomainRequest> {
+    ) -> ControlFlow<StoreEffect, DomainRequest> {
         let mut changed = false;
         let mut refresh = matches!(&request.call, PublicToolCall::SaveConnection(_));
         match &request.call {
@@ -63,9 +64,9 @@ impl PublicMcpHost {
             PublicToolCall::ForgetCredential(_) => {
                 self.handle_public_mcp_forget_credential(request, store, || changed = true)
             }
-            _ => return Err(request),
+            _ => return ControlFlow::Continue(request),
         }
-        Ok(if !changed {
+        ControlFlow::Break(if !changed {
             StoreEffect::Unchanged
         } else if refresh {
             StoreEffect::RefreshSsh

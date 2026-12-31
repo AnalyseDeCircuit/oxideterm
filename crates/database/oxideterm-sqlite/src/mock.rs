@@ -214,7 +214,10 @@ impl Generator {
                 }
             }
             LuhnCard => self.card(),
-            JsonObject => format!(r#"{{"id":{row},"active":{}}}"#, self.next() % 2 == 0),
+            JsonObject => format!(
+                r#"{{"id":{row},"active":{}}}"#,
+                self.next().is_multiple_of(2)
+            ),
             Auto | ShortText => format!(
                 "{} {} {row}",
                 self.pick(&["Blue", "Silver", "Quiet", "Golden"]),

@@ -315,10 +315,9 @@ fn render_color_picker_popover(
     };
 
     let pure_hue = hsv_to_rgb24(hue, 1.0, 1.0);
-    let sv_bounds_paint = sv_bounds.clone();
     let sv_canvas = canvas(
         move |bounds, _, _| {
-            sv_bounds_paint.set(bounds);
+            sv_bounds.set(bounds);
             bounds
         },
         move |bounds, _, window, _| {
@@ -442,10 +441,9 @@ fn render_color_picker_popover(
         })
         .child(sv_canvas);
 
-    let hue_bounds_paint = hue_bounds.clone();
     let hue_canvas = canvas(
         move |bounds, _, _| {
-            hue_bounds_paint.set(bounds);
+            hue_bounds.set(bounds);
             bounds
         },
         move |bounds, _, window, _| {

@@ -153,8 +153,8 @@ impl FileManagerView {
 
     fn render_file_manager_list_panel(
         &self,
-        files: Arc<OrderedFiles>,
-        rows: Arc<FileRows>,
+        files: Rc<OrderedFiles>,
+        rows: Rc<FileRows>,
         has_background: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1050,8 +1050,8 @@ impl FileManagerView {
 
     fn render_file_manager_file_list(
         &self,
-        files: Arc<OrderedFiles>,
-        rows: Arc<FileRows>,
+        files: Rc<OrderedFiles>,
+        rows: Rc<FileRows>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {

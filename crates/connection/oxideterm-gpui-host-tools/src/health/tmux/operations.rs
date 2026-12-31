@@ -223,7 +223,7 @@ impl HostToolsEntity {
         };
         let command = build_tmux_snapshot_command(&os_type);
         let request = HostTmuxSnapshotRequest {
-            connection_id: connection_id.clone(),
+            connection_id,
             feedback,
             search_query,
             failure_fallback,

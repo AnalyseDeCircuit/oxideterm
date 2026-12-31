@@ -749,7 +749,7 @@ impl HostToolsEntity {
         };
 
         let request = HostLogSnapshotRequest {
-            connection_id: connection_id.clone(),
+            connection_id,
             preset: self.host_logs.preset,
             limit: HOST_LOG_SNAPSHOT_LIMIT,
             feedback,

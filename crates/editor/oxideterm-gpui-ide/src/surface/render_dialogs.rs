@@ -1355,7 +1355,6 @@ impl IdeSurface {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener({
-                            let folder_name = folder_name.clone();
                             move |this, event: &MouseDownEvent, _window, cx| {
                                 if event.click_count >= 2 {
                                     this.enter_folder_picker_folder(&folder_name, cx);
@@ -1385,13 +1384,7 @@ impl IdeSurface {
                             tokens.ui.text_secondary,
                         )
                     })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .child(folder.name.clone()),
-                    )
+                    .child(div().min_w_0().flex_1().truncate().child(folder.name))
                     .child(self.icon(
                         "lucide/chevron-right.svg",
                         IDE_FOLDER_DIALOG_ICON_SIZE,

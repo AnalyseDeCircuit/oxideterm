@@ -183,7 +183,7 @@ impl ArtifactStore {
         let digest = hex_digest(bytes);
         let expires_at = Instant::now() + ARTIFACT_TTL;
         let projection = ArtifactProjection {
-            artifact_ref: artifact_ref.clone(),
+            artifact_ref,
             size,
             digest,
             media_type,

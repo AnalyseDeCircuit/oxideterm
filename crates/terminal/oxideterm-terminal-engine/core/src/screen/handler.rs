@@ -411,7 +411,8 @@ impl<T: EventListener> Handler for Term<T> {
         if let Some(max) = ascii_max {
             let columns = self.columns();
             if max > columns {
-                for i in start..ends.len() {
+                let remaining = start..ends.len();
+                for i in remaining {
                     let line = lines.get(i);
                     if line.len() > columns {
                         self.scroll_ascii(lines, start, i - start);
@@ -579,7 +580,7 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     fn set_modify_other_keys(&mut self, mode: ansi::ModifyOtherKeys) {
-        use ansi::ModifyOtherKeys::*;
+        use ansi::ModifyOtherKeys::{EnableExceptWellDefined, EnableAll, IncludeUnmodified};
         self.mode
             .set(TermMode::MODIFY_OTHER_KEYS, mode == EnableExceptWellDefined);
         self.mode
@@ -1176,10 +1177,10 @@ impl<T: EventListener> Handler for Term<T> {
             _ => return,
         };
 
-        if let Ok(bytes) = Base64.decode(base64) {
-            if let Ok(text) = String::from_utf8(bytes) {
-                self.event_proxy.send_event(Event::ClipboardStore(clipboard_type, text));
-            }
+        if let Ok(bytes) = Base64.decode(base64)
+            && let Ok(text) = String::from_utf8(bytes)
+        {
+            self.event_proxy.send_event(Event::ClipboardStore(clipboard_type, text));
         }
     }
 

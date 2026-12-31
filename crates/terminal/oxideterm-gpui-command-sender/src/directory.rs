@@ -306,7 +306,7 @@ pub fn directory_entry<H: 'static>(
     let entry_kind = entry.kind;
     let is_directory = matches!(entry.kind, Kind::Parent | Kind::Directory);
     let inline_detail = match entry.kind {
-        Kind::Parent | Kind::TypedPath => Some(entry.path.clone()),
+        Kind::Parent | Kind::TypedPath => Some(entry.path),
         Kind::Directory | Kind::File => None,
     };
     let switch_path = path.clone();

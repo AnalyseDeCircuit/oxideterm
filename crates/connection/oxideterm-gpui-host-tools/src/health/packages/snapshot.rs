@@ -125,7 +125,7 @@ impl HostToolsEntity {
         };
         let command = build_package_snapshot_command(&os_type);
         let request = HostPackageSnapshotRequest {
-            connection_id: connection_id.clone(),
+            connection_id,
             feedback,
             failure_fallback,
         };

@@ -745,7 +745,7 @@ impl SqliteWorkbenchEntity {
         });
 
         let empty_snap = Arc::new(oxideterm_gpui_datagrid::DataGridSnapshot {
-            empty_label: empty_label.clone(),
+            empty_label,
             show_row_numbers: true,
             ..Default::default()
         });

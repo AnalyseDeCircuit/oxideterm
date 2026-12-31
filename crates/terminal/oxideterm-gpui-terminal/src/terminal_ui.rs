@@ -423,10 +423,7 @@ pub(crate) enum TerminalRenderTier {
 }
 
 impl TerminalRenderTier {
-    pub(crate) fn localized_label<'a>(
-        self,
-        labels: &'a TerminalPerformanceOverlayLabels,
-    ) -> &'a str {
+    pub(crate) fn localized_label(self, labels: &TerminalPerformanceOverlayLabels) -> &str {
         match self {
             Self::Boost => &labels.tier_boost,
             Self::Normal => &labels.tier_normal,

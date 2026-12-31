@@ -163,7 +163,7 @@ impl SftpExternalEditManager {
             file_name: launch.file_name.clone(),
             local_path: local_path.to_string_lossy().into_owned(),
             editor_label,
-            elevated_user: elevated_user.clone(),
+            elevated_user,
             auto_upload: launch.auto_upload,
             state: SftpExternalEditState::Downloading,
             last_synced_at: None,
@@ -171,7 +171,7 @@ impl SftpExternalEditManager {
         };
 
         let manager = self.clone();
-        let task_session_id = session_id.clone();
+        let task_session_id = session_id;
         let task_session_dir = session_dir.clone();
         let task_local_path = local_path.clone();
         let task_backend = launch.backend;

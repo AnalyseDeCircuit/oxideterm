@@ -987,7 +987,7 @@ async fn run_connection_commands(
                         running_turns.insert(thread_id.clone(), turn_id.clone());
                         let prompt_connection = runtime.connection.clone();
                         let prompt_session_id = session.session.session_id().clone();
-                        let completed_outcome = outcome.clone();
+                        let completed_outcome = outcome;
                         let completed_tx = completion_tx.clone();
                         let _ = runtime.connection.clone().spawn(async move {
                             let result = prompt_connection

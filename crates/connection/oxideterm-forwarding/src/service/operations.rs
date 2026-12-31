@@ -351,7 +351,7 @@ impl ForwardingRuntimeService {
                         service.restore_remote_desktop_tunnel_binding(
                             lease,
                             entry_node_id.clone(),
-                            active.id.clone(),
+                            active.id,
                         );
                         continue;
                     }

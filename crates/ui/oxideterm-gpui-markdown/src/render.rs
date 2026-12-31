@@ -2048,7 +2048,7 @@ fn render_callout_label(kind: CalloutKind, accent: Hsla, opts: &MarkdownOptions)
         .into_any_element()
 }
 
-fn callout_label<'a>(kind: CalloutKind, opts: &'a MarkdownOptions) -> &'a str {
+fn callout_label(kind: CalloutKind, opts: &MarkdownOptions) -> &str {
     match kind {
         CalloutKind::Note => opts.callout_labels[0].as_str(),
         CalloutKind::Tip => opts.callout_labels[1].as_str(),

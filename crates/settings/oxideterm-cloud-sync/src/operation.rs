@@ -168,7 +168,7 @@ pub struct UploadOutcome {
 #[derive(Clone, Debug)]
 pub struct CloudSyncUploadError {
     pub message: String,
-    pub remote_metadata: Option<RemoteMetadata>,
+    pub remote_metadata: Option<Box<RemoteMetadata>>,
     pub revision_sequence_consumed: Option<u64>,
 }
 
