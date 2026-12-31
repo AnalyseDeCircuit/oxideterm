@@ -167,6 +167,7 @@ impl TabColor {
 /// and the optional detached mount payload belong to the host.
 pub struct TabLayout<A = (), M = ()> {
     tabs: Vec<Tab>,
+    palette_revision: std::sync::OnceLock<u64>,
     scope: TabScope<A>,
     affinities: HashMap<TabId, Vec<A>>,
     affinities_dirty: bool,
@@ -193,6 +194,7 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
     fn default() -> Self {
         Self {
             tabs: Vec::new(),
+            palette_revision: Default::default(),
             embedded_pages: HashMap::new(),
             zoomed_panes: HashMap::new(),
             tab_colors: HashMap::new(),
@@ -219,6 +221,19 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
 impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
+    }
+
+    /// Invalidate on mutation of the ordered descriptors, not on palette input
+    /// or unread/bell changes. Selection and locale are separate rank inputs.
+    pub fn palette_revision(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hasher};
+        *self.palette_revision.get_or_init(|| {
+            let mut hash = DefaultHasher::new();
+            for tab in &self.tabs {
+                (tab.id, &tab.title, std::mem::discriminant(&tab.kind)).hash(&mut hash);
+            }
+            hash.finish()
+        })
     }
 
     /// The strip, navigation, and batch actions share this ordered window-local list.
@@ -414,6 +429,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     fn reindex_tabs(&mut self) {
+        self.palette_revision.take();
         self.tab_positions.clear();
         self.tab_positions
             .extend(self.tabs.iter().enumerate().map(|(i, tab)| (tab.id, i)));
@@ -455,6 +471,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     fn tab_mut_by_id(&mut self, tab_id: TabId) -> Option<&mut Tab> {
         let index = self.tab_index_by_id(tab_id)?;
+        self.palette_revision.take();
         self.tabs.get_mut(index)
     }
 
@@ -465,6 +482,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     fn active_tab_mut(&mut self) -> Option<&mut Tab> {
         let index = self.active_tab_index()?;
+        self.palette_revision.take();
         self.tabs.get_mut(index)
     }
 
@@ -483,6 +501,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             self.right_tabs.insert(tab.id);
         }
         self.tab_positions.insert(tab.id, self.tabs.len());
+        self.palette_revision.take();
         self.tabs.push(tab);
         self.invalidate_affinities();
     }
@@ -573,6 +592,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             let moved = visible_tab_ids.remove(source);
             visible_tab_ids.insert(target, moved);
             // Rotate only visible slots: hidden and detached tabs keep their positions.
+            self.palette_revision.take();
             for (slot, id) in visible_slots.into_iter().zip(visible_tab_ids) {
                 let index = self.tab_index_by_id(id).unwrap();
                 self.tabs.swap(slot, index);
@@ -1141,6 +1161,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn sync_tab_titles(&mut self, mut title_for_key: impl FnMut(&'static str) -> String) {
+        self.palette_revision.take();
         for tab in &mut self.tabs {
             if let TabTitleSource::I18nKey(key) = tab.title_source {
                 tab.title = title_for_key(key);

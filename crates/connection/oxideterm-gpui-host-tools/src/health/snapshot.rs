@@ -4,6 +4,71 @@ use oxideterm_connection_monitor::PackageQueryFailure;
 use oxideterm_gpui_ui::button::{ButtonOptions, ButtonSize, ButtonVariant, button_with};
 use zeroize::Zeroize;
 
+// Each inventory keeps one view. The weak source cannot keep a replaced host
+// snapshot alive; virtual rows capture the exact Arc their indices refer to.
+#[derive(Default)]
+pub(crate) struct InventoryView<S> {
+    source: Option<std::sync::Weak<S>>,
+    connection: String,
+    query: zeroize::Zeroizing<String>,
+    filter: u8,
+    expanded: Option<usize>,
+    keys: Vec<u64>,
+    indices: Arc<Vec<usize>>,
+}
+
+impl<S> InventoryView<S> {
+    pub(super) fn rows(
+        &mut self,
+        snapshot: Option<&Arc<S>>,
+        (connection, query, filter): (&str, &str, u8),
+        expanded: Option<usize>,
+        select: impl FnOnce(&S) -> Vec<usize>,
+        keys: impl FnOnce(&S) -> Vec<u64>,
+        sync: impl FnOnce(&str, &[u64]),
+    ) -> Arc<Vec<usize>> {
+        let changed = match (&self.source, snapshot) {
+            (Some(old), Some(new)) => old.as_ptr() != Arc::as_ptr(new),
+            (None, None) => false,
+            _ => true,
+        };
+        let filtered =
+            self.connection != connection || self.query.as_str() != query || self.filter != filter;
+        if !changed && !filtered && self.expanded == expanded {
+            return self.indices.clone();
+        }
+        if changed {
+            self.source = snapshot.map(Arc::downgrade);
+            self.keys = snapshot.map(|s| keys(s)).unwrap_or_default();
+        }
+        if filtered {
+            self.connection.clear();
+            self.connection.push_str(connection);
+            self.query.zeroize();
+            self.query.push_str(query);
+            self.filter = filter;
+        }
+        if changed || filtered {
+            self.indices = Arc::new(snapshot.map(|s| select(s)).unwrap_or_default());
+        }
+        // Expansion changes row geometry, not the scroll identity. Reuse the
+        // snapshot keys even for log rows whose message spans many kilobytes.
+        self.expanded = expanded;
+        let signatures: Vec<_> = self
+            .indices
+            .iter()
+            .enumerate()
+            .map(|(row, &i)| expandable_row_signature(self.keys[i], expanded == Some(row)))
+            .collect();
+        let identity = zeroize::Zeroizing::new(format!(
+            "{}:{connection}:{filter}:{query}",
+            connection.len()
+        ));
+        sync(&identity, &signatures);
+        self.indices.clone()
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SnapshotDetails {
     #[cfg(not(target_family = "wasm"))]

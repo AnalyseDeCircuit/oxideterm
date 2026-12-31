@@ -177,12 +177,27 @@ pub fn visible_port_rows(
     query: &str,
     filter: PortFilter,
 ) -> Vec<ResourcePortEntry> {
-    let query = query.trim().to_lowercase();
+    visible_port_indices(entries, query, filter)
+        .into_iter()
+        .map(|i| entries[i].clone())
+        .collect()
+}
+
+pub fn visible_port_indices(
+    entries: &[ResourcePortEntry],
+    query: &str,
+    filter: PortFilter,
+) -> Vec<usize> {
+    let mut query = crate::InventoryQuery::new(query);
+    if query.text.is_empty() && filter == PortFilter::All {
+        return (0..entries.len()).collect();
+    }
     entries
         .iter()
-        .filter(|entry| port_matches_filter(entry, filter))
-        .filter(|entry| query.is_empty() || port_matches_query(entry, &query))
-        .cloned()
+        .enumerate()
+        .filter(|(_, entry)| port_matches_filter(entry, filter))
+        .filter(|(_, entry)| query.text.is_empty() || port_matches_query(entry, &mut query))
+        .map(|(i, _)| i)
         .collect()
 }
 
@@ -659,7 +674,7 @@ fn port_matches_filter(entry: &ResourcePortEntry, filter: PortFilter) -> bool {
     }
 }
 
-fn port_matches_query(entry: &ResourcePortEntry, query: &str) -> bool {
+fn port_matches_query(entry: &ResourcePortEntry, query: &mut crate::InventoryQuery) -> bool {
     [
         entry.protocol.as_str(),
         entry.local_address.as_str(),
@@ -675,7 +690,7 @@ fn port_matches_query(entry: &ResourcePortEntry, query: &str) -> bool {
         entry.source.as_str(),
     ]
     .iter()
-    .any(|value| value.to_lowercase().contains(query))
+    .any(|value| query.matches(value))
 }
 
 fn is_listening_state(state: &str) -> bool {

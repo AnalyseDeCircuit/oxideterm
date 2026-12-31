@@ -211,12 +211,12 @@ pub fn visible_log_indices(
     query: &str,
     preset: LogPreset,
 ) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
+    let mut query = crate::InventoryQuery::new(query);
     entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| log_entry_matches_preset(entry, preset))
-        .filter(|(_, entry)| query.is_empty() || log_entry_matches_query(entry, &query))
+        .filter(|(_, entry)| query.text.is_empty() || log_entry_matches_query(entry, &mut query))
         .map(|(i, _)| i)
         .collect()
 }
@@ -611,12 +611,12 @@ fn normalized_log_level(level: &str) -> String {
     }
 }
 
-fn log_entry_matches_query(entry: &ResourceLogEntry, query: &str) -> bool {
-    entry.timestamp.to_lowercase().contains(query)
-        || entry.level.to_lowercase().contains(query)
-        || entry.source.to_lowercase().contains(query)
-        || entry.unit.to_lowercase().contains(query)
-        || entry.message.to_lowercase().contains(query)
+fn log_entry_matches_query(entry: &ResourceLogEntry, query: &mut crate::InventoryQuery) -> bool {
+    query.matches(&entry.timestamp)
+        || query.matches(&entry.level)
+        || query.matches(&entry.source)
+        || query.matches(&entry.unit)
+        || query.matches(&entry.message)
 }
 
 fn log_entry_matches_preset(entry: &ResourceLogEntry, preset: LogPreset) -> bool {

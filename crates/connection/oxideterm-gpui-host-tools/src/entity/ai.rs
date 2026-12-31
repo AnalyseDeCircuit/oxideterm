@@ -336,7 +336,7 @@ impl HostToolsEntity {
             "ports" => self
                 .host_ports
                 .snapshot
-                .as_ref()
+                .as_deref()
                 .filter(|_| {
                     self.host_ports.snapshot_connection_id.as_deref() == Some(connection_id)
                 })
@@ -350,7 +350,7 @@ impl HostToolsEntity {
             "packages" => self
                 .host_packages
                 .snapshot
-                .as_ref()
+                .as_deref()
                 .filter(|_| {
                     self.host_packages.snapshot_connection_id.as_deref() == Some(connection_id)
                 })
@@ -359,7 +359,7 @@ impl HostToolsEntity {
             "schedules" => self
                 .host_schedules
                 .snapshot
-                .as_ref()
+                .as_deref()
                 .filter(|_| {
                     self.host_schedules.snapshot_connection_id.as_deref() == Some(connection_id)
                 })

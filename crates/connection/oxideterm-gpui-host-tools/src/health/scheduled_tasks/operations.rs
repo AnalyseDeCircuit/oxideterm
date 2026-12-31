@@ -101,7 +101,7 @@ impl HostToolsEntity {
     pub(in crate::health) fn schedule_snapshot_for(
         &self,
         connection_id: &str,
-    ) -> Option<ResourceScheduledTaskSnapshot> {
+    ) -> Option<Arc<ResourceScheduledTaskSnapshot>> {
         self.host_schedules
             .snapshot
             .as_ref()
@@ -117,22 +117,6 @@ impl HostToolsEntity {
 
     pub(crate) fn schedule_filter(&self) -> ScheduledTaskFilter {
         self.host_schedules.filter
-    }
-
-    /// Source chips follow the host: a Windows snapshot offers no cron chip.
-    pub(super) fn schedule_filter_options(&self) -> Vec<ScheduledTaskFilter> {
-        self.host_schedules
-            .snapshot
-            .as_ref()
-            .map(|snapshot| scheduled_task_filter_options(&snapshot.entries))
-            .unwrap_or_else(|| {
-                vec![
-                    ScheduledTaskFilter::All,
-                    ScheduledTaskFilter::Enabled,
-                    ScheduledTaskFilter::Disabled,
-                    ScheduledTaskFilter::Failed,
-                ]
-            })
     }
 
     pub(in crate::health) fn schedule_list_state(&self) -> ListState {
@@ -175,29 +159,6 @@ impl HostToolsEntity {
             signatures,
             TauriVirtualListSpec::new(px(HOST_SCHEDULE_LIST_ESTIMATED_ROW_HEIGHT), 8),
         );
-    }
-
-    pub(super) fn sync_host_schedule_list_state(
-        &self,
-        rows: &[ResourceScheduledTask],
-        selected_id: &str,
-    ) {
-        let expanded = self.schedule_expanded_index();
-        let signatures = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                expandable_row_signature(scheduled_task_row_signature(row), expanded == Some(index))
-            })
-            .collect::<Vec<_>>();
-        // Expansion changes one row's height, so it stays out of the identity:
-        // a new identity resets the list and drops the user's scroll offset.
-        let identity = format!(
-            "host-schedules:{selected_id}:{}:{}",
-            self.ui.host_schedule_search_query,
-            self.schedule_filter() as u8
-        );
-        self.sync_schedule_list_signatures(&identity, &signatures);
     }
 
     pub(super) fn request_schedule_logs_from_view(
@@ -319,14 +280,12 @@ impl HostToolsEntity {
             ));
         }
         state.snapshot_connection_id = Some(delivery.request.connection_id);
-        state.snapshot = Some(snapshot);
+        state.filter_options = scheduled_task_filter_options(&snapshot.entries);
+        state.snapshot = Some(Arc::new(snapshot));
         // A filter the new snapshot does not offer would render an empty list.
-        if !self
-            .schedule_filter_options()
-            .contains(&self.host_schedules.filter)
-        {
-            self.host_schedules.filter = ScheduledTaskFilter::All;
-            self.host_schedules.expanded_index = None;
+        if !state.filter_options.contains(&state.filter) {
+            state.filter = ScheduledTaskFilter::All;
+            state.expanded_index = None;
         }
         cx.notify();
     }

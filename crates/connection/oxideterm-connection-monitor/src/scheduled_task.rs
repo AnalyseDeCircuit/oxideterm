@@ -521,12 +521,29 @@ pub fn visible_scheduled_task_rows(
     query: &str,
     filter: ScheduledTaskFilter,
 ) -> Vec<ResourceScheduledTask> {
-    let query = query.trim().to_lowercase();
+    visible_scheduled_task_indices(entries, query, filter)
+        .into_iter()
+        .map(|i| entries[i].clone())
+        .collect()
+}
+
+pub fn visible_scheduled_task_indices(
+    entries: &[ResourceScheduledTask],
+    query: &str,
+    filter: ScheduledTaskFilter,
+) -> Vec<usize> {
+    let mut query = crate::InventoryQuery::new(query);
+    if query.text.is_empty() && filter == ScheduledTaskFilter::All {
+        return (0..entries.len()).collect();
+    }
     entries
         .iter()
-        .filter(|entry| scheduled_task_matches_filter(entry, filter))
-        .filter(|entry| query.is_empty() || scheduled_task_matches_query(entry, &query))
-        .cloned()
+        .enumerate()
+        .filter(|(_, entry)| scheduled_task_matches_filter(entry, filter))
+        .filter(|(_, entry)| {
+            query.text.is_empty() || scheduled_task_matches_query(entry, &mut query)
+        })
+        .map(|(i, _)| i)
         .collect()
 }
 
@@ -854,11 +871,12 @@ fn parse_key_value_properties(payload: &str) -> HashMap<String, String> {
 }
 
 fn dedupe_and_sort_tasks(entries: &mut Vec<ResourceScheduledTask>) {
-    entries.sort_by(|left, right| {
-        left.source
-            .cmp(&right.source)
-            .then(left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then(left.id.cmp(&right.id))
+    entries.sort_by_cached_key(|entry| {
+        (
+            entry.source.clone(),
+            entry.name.to_lowercase(),
+            entry.id.clone(),
+        )
     });
     entries.dedup_by(|left, right| left.id == right.id && left.source == right.source);
 }
@@ -887,7 +905,10 @@ fn scheduled_task_matches_filter(
     }
 }
 
-fn scheduled_task_matches_query(entry: &ResourceScheduledTask, query: &str) -> bool {
+fn scheduled_task_matches_query(
+    entry: &ResourceScheduledTask,
+    query: &mut crate::InventoryQuery,
+) -> bool {
     [
         entry.id.as_str(),
         entry.name.as_str(),
@@ -904,7 +925,7 @@ fn scheduled_task_matches_query(entry: &ResourceScheduledTask, query: &str) -> b
         entry.unit.as_str(),
     ]
     .iter()
-    .any(|value| value.to_lowercase().contains(query))
+    .any(|value| query.matches(value))
 }
 
 fn is_enabled_state(value: &str) -> bool {

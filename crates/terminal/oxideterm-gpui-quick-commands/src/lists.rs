@@ -58,6 +58,9 @@ struct Filtered {
 #[derive(Clone, Default)]
 pub(crate) struct CommandLists {
     pub(crate) palette: OnceCell<std::collections::hash_map::DefaultHasher>,
+    pub(crate) highlight_hint: Option<usize>,
+    category_index: OnceCell<HashMap<String, usize>>,
+    trigger_width: Option<([u32; 4], f32)>,
     counts: Option<Arc<HashMap<String, usize>>>,
     available: Option<Available>,
     managed: Option<(String, Rows)>,
@@ -67,6 +70,19 @@ pub(crate) struct CommandLists {
 }
 
 impl CommandLists {
+    fn category_position(&self, data: &QuickCommandsSnapshot, id: &str) -> Option<usize> {
+        self.category_index
+            .get_or_init(|| {
+                let mut positions = HashMap::with_capacity(data.categories.len());
+                for (i, category) in data.categories.iter().enumerate() {
+                    positions.entry(category.id.clone()).or_insert(i);
+                }
+                positions
+            })
+            .get(id)
+            .copied()
+    }
+
     pub fn counts(&mut self, data: &QuickCommandsSnapshot) -> Arc<HashMap<String, usize>> {
         self.counts
             .get_or_insert_with(|| {
@@ -106,7 +122,11 @@ impl CommandLists {
                         source: data.clone(),
                         index,
                     };
-                    let group = groups.entry(command.category.clone()).or_default();
+                    let group = if let Some(group) = groups.get_mut(&command.category) {
+                        group
+                    } else {
+                        groups.entry(command.category.clone()).or_default()
+                    };
                     Arc::make_mut(group).push(row.clone());
                     ordered.push(row);
                 }
@@ -130,6 +150,51 @@ impl CommandLists {
     }
 }
 
+impl QuickCommandsState {
+    pub fn category_counts(&self) -> Arc<HashMap<String, usize>> {
+        self.lists.borrow_mut().counts(&self.data)
+    }
+
+    pub(crate) fn category_name(&self, id: &str) -> Option<&str> {
+        let i = self.lists.borrow().category_position(&self.data, id)?;
+        Some(&self.categories[i].name)
+    }
+
+    pub(crate) fn launcher_category_width(&self, tokens: &oxideterm_theme::ThemeTokens) -> f32 {
+        // These are the metrics consumed by estimate_select_trigger_width.
+        let key = [
+            tokens.metrics.ui_control_padding_x,
+            tokens.spacing.two,
+            tokens.metrics.ui_select_check_size,
+            tokens.metrics.ui_text_sm,
+        ]
+        .map(f32::to_bits);
+        let mut lists = self.lists.borrow_mut();
+        if let Some((previous, width)) = lists.trigger_width
+            && previous == key
+        {
+            return width;
+        }
+        let counts = lists.counts(&self.data);
+        let labels = self
+            .categories
+            .iter()
+            .map(|category| {
+                let count = counts.get(&category.id).copied().unwrap_or_default();
+                format!("{} ({count})", category.name)
+            })
+            .collect::<Vec<_>>();
+        let width = oxideterm_gpui_ui::select::estimate_select_trigger_width(
+            tokens,
+            116.0,
+            210.0,
+            labels.iter().map(String::as_str),
+        );
+        lists.trigger_width = Some((key, width));
+        width
+    }
+}
+
 impl TerminalQuickCommandsState {
     pub(crate) fn quick_bar_snapshot(
         &self,
@@ -137,8 +202,10 @@ impl TerminalQuickCommandsState {
         category: Option<&str>,
     ) -> (&[QuickCommandCategory], Rows, Arc<Groups>) {
         let mut lists = self.store.lists.borrow_mut();
+        let category =
+            category.filter(|id| lists.category_position(&self.store.data, id).is_some());
         let available = lists.available(&self.store.data, target);
-        let rows = match category.filter(|id| self.store.categories.iter().any(|c| c.id == *id)) {
+        let rows = match category {
             Some(id) => available.groups.get(id).cloned().unwrap_or_default(),
             None => available.ordered.clone(),
         };
@@ -149,22 +216,10 @@ impl TerminalQuickCommandsState {
         let store = &self.store;
         let mut lists = store.lists.borrow_mut();
         let category = &store.active_category;
-        let query = Zeroizing::new(store.query.trim().to_lowercase());
-        let (available_category, available_all) = if self.manager_open {
-            (None, None)
-        } else {
-            let available = lists.available(&store.data, target);
-            (
-                Some(
-                    available
-                        .groups
-                        .get(category)
-                        .cloned()
-                        .unwrap_or_default(),
-                ),
-                Some(available.ordered.clone()),
-            )
-        };
+        // Revalidate target eligibility before accepting a cached launcher result.
+        if !self.manager_open {
+            lists.available(&store.data, target);
+        }
         if let Some(list) = &lists.filtered
             && list.managing == self.manager_open
             && list.category == *category
@@ -172,13 +227,22 @@ impl TerminalQuickCommandsState {
         {
             return list.rows.clone();
         }
+        let query = Zeroizing::new(store.query.trim().to_lowercase());
         let rows = if query.is_empty() {
-            available_category.unwrap_or_else(|| {
-                if let Some((id, rows)) = &lists.managed
-                    && id == category
-                {
-                    return rows.clone();
-                }
+            if !self.manager_open {
+                lists
+                    .available
+                    .as_ref()
+                    .expect("launcher availability")
+                    .groups
+                    .get(category)
+                    .cloned()
+                    .unwrap_or_default()
+            } else if let Some((id, rows)) = &lists.managed
+                && id == category
+            {
+                rows.clone()
+            } else {
                 let rows: Rows = Arc::new(
                     store
                         .commands
@@ -193,26 +257,18 @@ impl TerminalQuickCommandsState {
                 );
                 lists.managed = Some((category.clone(), rows.clone()));
                 rows
-            })
+            }
         } else {
             lists
                 .search
                 .resize_with(store.commands.len(), OnceCell::new);
-            let search_pool: Rows = available_all.unwrap_or_else(|| {
-                Arc::new(
-                    (0..store.commands.len())
-                        .map(|index| CommandRow {
-                            source: store.data.clone(),
-                            index,
-                        })
-                        .collect(),
-                )
-            });
             // Active-category matches stay first while still surfacing commands from other folders.
             let mut active_matches = Vec::new();
             let mut other_matches = Vec::new();
-            for row in search_pool.iter() {
-                let fields = lists.search[row.index].get_or_init(|| {
+            let lists = &*lists;
+            let mut visit = |index: usize| {
+                let row = &store.commands[index];
+                let fields = lists.search[index].get_or_init(|| {
                     [
                         row.name.as_str(),
                         row.command.as_str(),
@@ -221,11 +277,28 @@ impl TerminalQuickCommandsState {
                     .map(|field| Zeroizing::new(field.to_lowercase()))
                 });
                 if fields.iter().any(|text| text.contains(query.as_str())) {
-                    if row.category == *category {
-                        active_matches.push(row.clone());
+                    let matches = if row.category == *category {
+                        &mut active_matches
                     } else {
-                        other_matches.push(row.clone());
-                    }
+                        &mut other_matches
+                    };
+                    matches.push(CommandRow {
+                        source: store.data.clone(),
+                        index,
+                    });
+                }
+            };
+            if self.manager_open {
+                (0..store.commands.len()).for_each(visit);
+            } else {
+                for row in lists
+                    .available
+                    .as_ref()
+                    .expect("launcher availability")
+                    .ordered
+                    .iter()
+                {
+                    visit(row.index);
                 }
             }
             active_matches.extend(other_matches);
@@ -241,6 +314,7 @@ impl TerminalQuickCommandsState {
             })
             .collect::<Vec<_>>();
         self.sync_rows(&signatures);
+        lists.highlight_hint = None;
         lists.filtered = Some(Filtered {
             managing: self.manager_open,
             category: category.clone(),

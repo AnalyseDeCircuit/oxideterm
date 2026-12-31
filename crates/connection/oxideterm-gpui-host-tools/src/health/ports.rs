@@ -29,19 +29,20 @@ impl HostToolsEntity {
         };
         let selected_id = selected_connection_id.as_str();
         let snapshot = self.port_snapshot_for(selected_id);
-        let rows = snapshot
-            .map(|snapshot| {
-                visible_port_rows(
-                    &snapshot.entries,
-                    &self.ui.host_port_search_query,
-                    self.port_filter(),
-                )
-            })
-            .unwrap_or_default();
+        let filter = self.port_filter();
+        let query = &self.ui.host_port_search_query;
+        let rows = self.host_ports.view.borrow_mut().rows(
+            snapshot.as_ref(),
+            (selected_id, query, filter as u8),
+            self.port_expanded_index(),
+            |s| visible_port_indices(&s.entries, query, filter),
+            |s| s.entries.iter().map(port_row_signature).collect(),
+            |id, keys| self.sync_port_list_signatures(id, keys),
+        );
         let status = snapshot
-            .map(|snapshot| snapshot.status.clone())
+            .as_ref()
+            .map(|s| s.status.clone())
             .unwrap_or_default();
-        self.sync_port_render_rows(&rows, selected_id);
 
         div()
             .id("host-ports-panel")
@@ -77,6 +78,7 @@ impl HostToolsEntity {
                     )),
             )
             .child(self.render_host_port_list(
+                snapshot,
                 rows,
                 self.port_snapshot_in_flight(),
                 status,
@@ -273,7 +275,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_port_list(
         &self,
-        rows: Vec<ResourcePortEntry>,
+        snapshot: Option<Arc<ResourcePortSnapshot>>,
+        rows: Arc<Vec<usize>>,
         loading: bool,
         status: ResourcePortStatus,
         selected_id: &str,
@@ -325,7 +328,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let selected_id = Arc::new(selected_id.to_string());
         let state = self.port_list_state();
         let spec = TauriVirtualListSpec::new(px(HOST_PORT_LIST_ESTIMATED_ROW_HEIGHT), 8);
@@ -356,13 +358,12 @@ impl HostToolsEntity {
                         state,
                         spec,
                         move |index, _window, cx| {
-                            let rows = rows.clone();
-                            let selected_id = selected_id.clone();
                             host_tools.update(cx, |host_tools, cx| {
                                 host_tools.render_host_port_row(
                                     selected_id.as_str(),
                                     index,
-                                    rows.get(index).cloned(),
+                                    rows.get(index)
+                                        .and_then(|&i| snapshot.as_ref()?.entries.get(i)),
                                     show_context_columns,
                                     &row_tokens,
                                     &row_i18n,
@@ -453,7 +454,7 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         index: usize,
-        entry: Option<ResourcePortEntry>,
+        entry: Option<&ResourcePortEntry>,
         show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -467,7 +468,7 @@ impl HostToolsEntity {
         let theme = tokens.ui;
         let local = host_port_endpoint_label(&entry.local_address, &entry.local_port);
         let remote = host_port_endpoint_label(&entry.remote_address, &entry.remote_port);
-        let process = host_port_blank_dash(host_port_process_label(&entry).as_str());
+        let process = host_port_blank_dash(host_port_process_label(entry).as_str());
         let pid = host_port_blank_dash(&entry.pid);
         let state = host_port_state_display(i18n, &entry.state);
 
@@ -476,7 +477,7 @@ impl HostToolsEntity {
             .id(host_tools_row_id(
                 "host-port-row",
                 connection_id,
-                port_row_signature(&entry).to_string(),
+                port_row_signature(entry).to_string(),
             ))
             .w_full()
             .min_w_0()
@@ -502,7 +503,7 @@ impl HostToolsEntity {
                             .flex_1()
                             .truncate()
                             .text_size(px(tokens.metrics.ui_text_xs))
-                            .text_color(rgb(if port_is_risky_exposure(&entry) {
+                            .text_color(rgb(if port_is_risky_exposure(entry) {
                                 theme.warning
                             } else {
                                 theme.text
@@ -635,7 +636,7 @@ impl HostToolsEntity {
                     )
                     .child(self.render_host_port_inline_actions(
                         connection_id,
-                        &entry,
+                        entry,
                         tokens,
                         i18n,
                         cx,
@@ -643,7 +644,7 @@ impl HostToolsEntity {
             )
             .when(expanded, |row| {
                 row.child(Self::render_host_port_detail(
-                    &entry,
+                    entry,
                     tokens,
                     i18n,
                     mono_font_family,
@@ -944,30 +945,15 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
-    fn sync_port_render_rows(&self, rows: &[ResourcePortEntry], selected_id: &str) {
-        let expanded = self.port_expanded_index();
-        let signatures = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                expandable_row_signature(port_row_signature(row), expanded == Some(index))
-            })
-            .collect::<Vec<_>>();
-        let identity = format!(
-            // Expansion changes one row's height, so it stays out of the identity:
-            // a new identity resets the list and drops the user's scroll offset.
-            "host-ports:{selected_id}:{}:{}",
-            self.ui.host_port_search_query,
-            self.port_filter() as u8
-        );
-        self.sync_port_list_signatures(&identity, &signatures);
-    }
-
-    pub(super) fn port_snapshot_for(&self, connection_id: &str) -> Option<&ResourcePortSnapshot> {
+    pub(super) fn port_snapshot_for(
+        &self,
+        connection_id: &str,
+    ) -> Option<Arc<ResourcePortSnapshot>> {
         self.host_ports
             .snapshot
             .as_ref()
             .filter(|_| self.host_ports.snapshot_connection_id.as_deref() == Some(connection_id))
+            .cloned()
     }
 
     pub(crate) fn port_filter(&self) -> PortFilter {
@@ -1113,7 +1099,7 @@ impl HostToolsEntity {
             ));
         }
         state.snapshot_connection_id = Some(delivery.request.connection_id);
-        state.snapshot = Some(snapshot);
+        state.snapshot = Some(Arc::new(snapshot));
         cx.notify();
     }
 }
@@ -1196,7 +1182,8 @@ fn port_failure_shows_exit_code_only_after_opening_details(cx: &mut gpui::TestAp
             });
             self.0.update(cx, |host, cx| {
                 host.render_host_port_list(
-                    Vec::new(),
+                    None,
+                    Arc::default(),
                     false,
                     ResourcePortStatus::Error {
                         message: i18n.t("sidebar.host_ports.error"),

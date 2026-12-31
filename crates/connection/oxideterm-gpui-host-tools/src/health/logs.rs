@@ -28,18 +28,20 @@ impl HostToolsEntity {
         };
         let selected_id = selected_connection_id.as_str();
         let snapshot = self.log_snapshot_for(selected_id);
-        let preset = self.log_preset();
-        let rows = snapshot
-            .as_ref()
-            .map(|snapshot| {
-                visible_log_indices(&snapshot.entries, &self.ui.host_log_search_query, preset)
-            })
-            .unwrap_or_default();
+        let filter = self.log_preset();
+        let query = &self.ui.host_log_search_query;
+        let rows = self.host_logs.view.borrow_mut().rows(
+            snapshot.as_ref(),
+            (selected_id, query, filter as u8),
+            self.log_expanded_index(),
+            |s| visible_log_indices(&s.entries, query, filter),
+            |s| s.entries.iter().map(log_row_signature).collect(),
+            |id, keys| self.sync_log_list_signatures(id, keys),
+        );
         let status = snapshot
             .as_ref()
-            .map(|snapshot| snapshot.status.clone())
+            .map(|s| s.status.clone())
             .unwrap_or_default();
-        self.sync_host_log_list_state(&rows, snapshot.as_deref(), selected_id);
 
         div()
             .id("host-logs-panel")
@@ -326,7 +328,7 @@ impl HostToolsEntity {
     fn render_host_log_list(
         &self,
         snapshot: Option<Arc<ResourceLogSnapshot>>,
-        rows: Vec<usize>,
+        rows: Arc<Vec<usize>>,
         loading: bool,
         status: ResourceLogStatus,
         selected_id: &str,
@@ -651,34 +653,6 @@ impl HostToolsEntity {
                     ),
             )
             .into_any_element()
-    }
-
-    fn sync_host_log_list_state(
-        &self,
-        rows: &[usize],
-        snapshot: Option<&ResourceLogSnapshot>,
-        selected_id: &str,
-    ) {
-        let expanded = self.log_expanded_index();
-        let signatures = rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &i)| {
-                let row = snapshot?.entries.get(i)?;
-                Some(expandable_row_signature(
-                    log_row_signature(row),
-                    expanded == Some(index),
-                ))
-            })
-            .collect::<Vec<_>>();
-        let identity = format!(
-            // Expansion changes one row's height, so it stays out of the identity:
-            // a new identity resets the list and drops the user's scroll offset.
-            "host-logs:{selected_id}:{}:{}",
-            self.ui.host_log_search_query,
-            self.log_preset() as u8
-        );
-        self.sync_log_list_signatures(&identity, &signatures);
     }
 }
 

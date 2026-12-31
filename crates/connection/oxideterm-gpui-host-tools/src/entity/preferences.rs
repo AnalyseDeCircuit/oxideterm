@@ -165,24 +165,30 @@ impl HostToolsEntity {
             Logs => {
                 self.host_logs.expanded_index = None;
                 self.host_logs.snapshot = None;
+                self.host_logs.view = Default::default();
                 self.host_logs.snapshot_connection_id = None;
             }
             Ports => {
                 self.host_ports.details = Default::default();
                 self.host_ports.expanded_index = None;
                 self.host_ports.snapshot = None;
+                self.host_ports.view = Default::default();
                 self.host_ports.snapshot_connection_id = None;
             }
             Schedules => {
                 self.host_schedules.details = Default::default();
                 self.host_schedules.expanded_index = None;
                 self.host_schedules.snapshot = None;
+                self.host_schedules.filter_options =
+                    oxideterm_connection_monitor::scheduled_task_filter_options(&[]);
+                self.host_schedules.view = Default::default();
                 self.host_schedules.snapshot_connection_id = None;
             }
             Packages => {
                 self.host_packages.details = Default::default();
                 self.host_packages.expanded_index = None;
                 self.host_packages.snapshot = None;
+                self.host_packages.view = Default::default();
                 self.host_packages.snapshot_connection_id = None;
             }
             Tmux => {

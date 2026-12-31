@@ -1,14 +1,45 @@
 use super::*;
 
+impl HostPackageSnapshotDelivery {
+    pub(crate) fn prepare(
+        self,
+        details: &mut crate::health::snapshot::SnapshotDetails,
+    ) -> PreparedPackages {
+        let Self {
+            request,
+            mut result,
+        } = self;
+        details.verify_inventory(&mut result, "PACKAGES", "__OXIDE_PACKAGE_ERROR__");
+        let snapshot = result.ok().and_then(|mut output| {
+            let mut parsed = (output.exit_code.unwrap_or(0) == 0)
+                .then(|| parse_package_snapshot(&output.stdout));
+            zeroize_host_snapshot_output(&mut output);
+            // Partial results (e.g. a failed Homebrew cask query) retain their
+            // valid entries, but the original error may quote raw host output.
+            if let Some(ResourcePackageSnapshot {
+                status: ResourcePackageStatus::Error { message },
+                ..
+            }) = &mut parsed
+            {
+                details
+                    .record_warning(std::mem::replace(message, request.failure_fallback.clone()));
+            }
+            parsed
+        });
+        PreparedPackages { request, snapshot }
+    }
+}
+
 impl HostToolsEntity {
     pub(in crate::health) fn package_snapshot_for(
         &self,
         connection_id: &str,
-    ) -> Option<&ResourcePackageSnapshot> {
+    ) -> Option<Arc<ResourcePackageSnapshot>> {
         self.host_packages
             .snapshot
             .as_ref()
             .filter(|_| self.host_packages.snapshot_connection_id.as_deref() == Some(connection_id))
+            .cloned()
     }
 
     pub(in crate::health) fn package_snapshot_in_flight(&self) -> bool {
@@ -119,43 +150,22 @@ impl HostToolsEntity {
 
     pub(crate) fn finish_host_packages_snapshot(
         &mut self,
-        mut delivery: HostPackageSnapshotDelivery,
+        mut delivery: PreparedPackages,
         mut details: crate::health::snapshot::SnapshotDetails,
         cx: &mut Context<Self>,
     ) {
         if self.host_packages.running.as_ref() != Some(&delivery.request) {
-            if let Ok(output) = delivery.result.as_mut() {
-                zeroize_host_snapshot_output(output);
-            }
             return;
         }
-        let request = delivery.request;
+        let request = &mut delivery.request;
         self.host_packages.snapshot_in_flight = false;
         self.host_packages.running = None;
         let snapshot = delivery
-            .result
-            .ok()
-            .and_then(|mut output| {
-                let mut parsed = (output.exit_code.unwrap_or(0) == 0)
-                    .then(|| parse_package_snapshot(&output.stdout));
-                zeroize_host_snapshot_output(&mut output);
-                // Partial results (e.g. a failed Homebrew cask query) retain their
-                // valid entries, but the original error may quote raw host output.
-                if let Some(ResourcePackageSnapshot {
-                    status: ResourcePackageStatus::Error { message },
-                    ..
-                }) = &mut parsed
-                {
-                    details.record_warning(std::mem::replace(
-                        message,
-                        request.failure_fallback.clone(),
-                    ));
-                }
-                parsed
-            })
+            .snapshot
+            .take()
             .unwrap_or_else(|| ResourcePackageSnapshot {
                 status: ResourcePackageStatus::Error {
-                    message: request.failure_fallback,
+                    message: std::mem::take(&mut request.failure_fallback),
                 },
                 ..Default::default()
             });
@@ -178,8 +188,9 @@ impl HostToolsEntity {
                 },
             ));
         }
-        self.host_packages.snapshot_connection_id = Some(request.connection_id);
-        self.host_packages.snapshot = Some(snapshot);
+        self.host_packages.snapshot_connection_id =
+            Some(std::mem::take(&mut request.connection_id));
+        self.host_packages.snapshot = Some(Arc::new(snapshot));
         // A manager filter only exists while the host reports that manager;
         // otherwise the list would be empty with no chip to switch back.
         let filter_manager = package_filter_manager(self.host_packages.filter);

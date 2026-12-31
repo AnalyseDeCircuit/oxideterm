@@ -1321,6 +1321,7 @@ mod snapshot_output_zeroize_tests {
 }
 
 pub struct HostLogsState {
+    pub(crate) view: RefCell<crate::health::snapshot::InventoryView<ResourceLogSnapshot>>,
     pub expanded_index: Option<usize>,
     pub preset: LogPreset,
     pub snapshot_connection_id: Option<String>,
@@ -1334,6 +1335,7 @@ pub struct HostLogsState {
 impl HostLogsState {
     pub fn new() -> Self {
         Self {
+            view: Default::default(),
             expanded_index: None,
             preset: LogPreset::All,
             snapshot_connection_id: None,
@@ -1409,11 +1411,12 @@ pub struct HostPortSnapshotDelivery {
 }
 
 pub struct HostPortsState {
+    pub(crate) view: RefCell<crate::health::snapshot::InventoryView<ResourcePortSnapshot>>,
     pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: PortFilter,
     pub expanded_index: Option<usize>,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<ResourcePortSnapshot>,
+    pub snapshot: Option<Arc<ResourcePortSnapshot>>,
     pub running: Option<HostPortSnapshotRequest>,
     pub snapshot_in_flight: bool,
     pub list_state: ListState,
@@ -1423,6 +1426,7 @@ pub struct HostPortsState {
 impl HostPortsState {
     pub fn new() -> Self {
         Self {
+            view: Default::default(),
             details: Default::default(),
             filter: PortFilter::All,
             expanded_index: None,
@@ -1454,11 +1458,13 @@ pub struct HostScheduleSnapshotDelivery {
 }
 
 pub struct HostSchedulesState {
+    pub(crate) view: RefCell<crate::health::snapshot::InventoryView<ResourceScheduledTaskSnapshot>>,
     pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: ScheduledTaskFilter,
+    pub(crate) filter_options: Vec<ScheduledTaskFilter>,
     pub expanded_index: Option<usize>,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<ResourceScheduledTaskSnapshot>,
+    pub snapshot: Option<Arc<ResourceScheduledTaskSnapshot>>,
     pub running: Option<HostScheduleSnapshotRequest>,
     pub snapshot_in_flight: bool,
     pub list_state: ListState,
@@ -1472,8 +1478,10 @@ pub struct HostSchedulesState {
 impl HostSchedulesState {
     pub fn new() -> Self {
         Self {
+            view: Default::default(),
             details: Default::default(),
             filter: ScheduledTaskFilter::All,
+            filter_options: oxideterm_connection_monitor::scheduled_task_filter_options(&[]),
             expanded_index: None,
             snapshot_connection_id: None,
             snapshot: None,
@@ -1510,6 +1518,41 @@ pub struct HostPackageSnapshotDelivery {
     pub result: Result<HostCommandOutput, ()>,
 }
 
+pub(crate) struct PreparedPackages {
+    pub request: HostPackageSnapshotRequest,
+    pub snapshot: Option<ResourcePackageSnapshot>,
+}
+
+impl Drop for PreparedPackages {
+    fn drop(&mut self) {
+        // A cancelled generation or a closed receiver never adopts these fields.
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        for row in &mut snapshot.entries {
+            row.id.zeroize();
+            row.name.zeroize();
+            row.manager.zeroize();
+            row.installed_version.zeroize();
+            row.candidate_version.zeroize();
+            row.arch.zeroize();
+            row.repository.zeroize();
+            row.status.zeroize();
+            row.summary.zeroize();
+            row.service_units.zeroize();
+            row.owner_paths.zeroize();
+            row.source.zeroize();
+        }
+        for manager in &mut snapshot.managers {
+            manager.name.zeroize();
+            manager.source.zeroize();
+        }
+        if let ResourcePackageStatus::Available { platform, .. } = &mut snapshot.status {
+            platform.zeroize();
+        }
+    }
+}
+
 /// Packages uninstall through a confirmation because the terminal command
 /// removes installed software as soon as the shell receives it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1521,12 +1564,13 @@ pub struct HostPackageUninstallRequest {
 }
 
 pub struct HostPackagesState {
+    pub(crate) view: RefCell<crate::health::snapshot::InventoryView<ResourcePackageSnapshot>>,
     pub(crate) details: crate::health::snapshot::SnapshotDetails,
     pub filter: PackageFilter,
     pub expanded_index: Option<usize>,
     pub pending_confirm: Option<HostToolConfirmState<HostPackageUninstallRequest>>,
     pub snapshot_connection_id: Option<String>,
-    pub snapshot: Option<ResourcePackageSnapshot>,
+    pub snapshot: Option<Arc<ResourcePackageSnapshot>>,
     pub running: Option<HostPackageSnapshotRequest>,
     pub snapshot_in_flight: bool,
     pub list_state: ListState,
@@ -1536,6 +1580,7 @@ pub struct HostPackagesState {
 impl HostPackagesState {
     pub fn new() -> Self {
         Self {
+            view: Default::default(),
             details: Default::default(),
             filter: PackageFilter::All,
             expanded_index: None,

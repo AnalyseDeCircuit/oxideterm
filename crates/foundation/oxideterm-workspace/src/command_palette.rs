@@ -44,13 +44,7 @@ pub fn command_palette_match(
     searchable_value: &str,
     query: &str,
 ) -> Option<CommandPaletteMatch> {
-    if query.trim().is_empty() {
-        return Some(CommandPaletteMatch {
-            score: 1.0,
-            highlights: Vec::new(),
-        });
-    }
-    PaletteSearchQuery::new(query).matches(&PaletteSearchText::new(label, searchable_value))
+    PaletteSearchQuery::new(query).match_text(label, searchable_value)
 }
 
 /// The normalized query is scoped to one search, not retained in the catalog.
@@ -81,7 +75,21 @@ impl PaletteSearchText {
 }
 
 impl PaletteSearchQuery {
+    /// For short-lived picker rows without a persistent search index.
+    pub fn match_text(&self, label: &str, value: &str) -> Option<CommandPaletteMatch> {
+        if self.terms.is_empty() {
+            return Some(CommandPaletteMatch {
+                score: 1.0,
+                highlights: Vec::new(),
+            });
+        }
+        self.matches(&PaletteSearchText::new(label, value))
+    }
+
     pub fn new(query: &str) -> Self {
+        if query.trim().is_empty() {
+            return Self { terms: Vec::new() };
+        }
         Self {
             terms: query
                 .to_lowercase()

@@ -314,14 +314,13 @@ impl HostToolsEntity {
         // release the shared node or inspect its authentication material.
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
-            let (result, details) = target
+            let (result, mut details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let packages = HostPackageSnapshotDelivery { request, result }.prepare(&mut details);
             let _ = delivery_tx.send_observed(
                 details,
-                super::delivery::HostToolsReliableDelivery::PackageSnapshot(
-                    HostPackageSnapshotDelivery { request, result },
-                ),
+                super::delivery::HostToolsReliableDelivery::PackageSnapshot(packages),
             );
         });
         self.track_snapshot_task(owner, ContextSidebarTool::Packages, &task);

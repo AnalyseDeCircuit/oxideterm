@@ -38,21 +38,20 @@ impl HostToolsEntity {
         };
         let selected_id = selected_connection_id.as_str();
         let snapshot = self.schedule_snapshot_for(selected_id);
-        let rows = snapshot
-            .as_ref()
-            .map(|snapshot| {
-                visible_scheduled_task_rows(
-                    &snapshot.entries,
-                    &self.ui.host_schedule_search_query,
-                    self.schedule_filter(),
-                )
-            })
-            .unwrap_or_default();
+        let filter = self.schedule_filter();
+        let query = &self.ui.host_schedule_search_query;
+        let rows = self.host_schedules.view.borrow_mut().rows(
+            snapshot.as_ref(),
+            (selected_id, query, filter as u8),
+            self.schedule_expanded_index(),
+            |s| visible_scheduled_task_indices(&s.entries, query, filter),
+            |s| s.entries.iter().map(scheduled_task_row_signature).collect(),
+            |id, keys| self.sync_schedule_list_signatures(id, keys),
+        );
         let status = snapshot
             .as_ref()
-            .map(|snapshot| snapshot.status.clone())
+            .map(|s| s.status.clone())
             .unwrap_or_default();
-        self.sync_host_schedule_list_state(&rows, selected_id);
 
         div()
             .id("host-schedules-panel")
@@ -88,6 +87,7 @@ impl HostToolsEntity {
                     )),
             )
             .child(self.render_host_schedule_list(
+                snapshot,
                 rows,
                 self.schedule_snapshot_in_flight(),
                 status,
@@ -157,7 +157,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_schedule_list(
         &self,
-        rows: Vec<ResourceScheduledTask>,
+        snapshot: Option<Arc<ResourceScheduledTaskSnapshot>>,
+        rows: Arc<Vec<usize>>,
         loading: bool,
         status: ResourceScheduledTaskStatus,
         selected_id: &str,
@@ -213,7 +214,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let selected_id = Arc::new(selected_id.to_string());
         let state = self.schedule_list_state();
         let spec = TauriVirtualListSpec::new(px(HOST_SCHEDULE_LIST_ESTIMATED_ROW_HEIGHT), 8);
@@ -249,7 +249,8 @@ impl HostToolsEntity {
                                 host_tools.render_host_schedule_row(
                                     selected_id.as_str(),
                                     index,
-                                    rows.get(index).cloned(),
+                                    rows.get(index)
+                                        .and_then(|&i| snapshot.as_ref()?.entries.get(i)),
                                     show_context_columns,
                                     &row_tokens,
                                     &row_i18n,
@@ -351,7 +352,7 @@ impl HostToolsEntity {
             .items_center()
             .gap_1()
             .min_w_0();
-        for filter in self.schedule_filter_options() {
+        for &filter in &self.host_schedules.filter_options {
             row = row.child(self.render_host_schedule_filter_chip(filter, tokens, i18n, cx));
         }
         row.into_any_element()
@@ -470,7 +471,7 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         index: usize,
-        entry: Option<ResourceScheduledTask>,
+        entry: Option<&ResourceScheduledTask>,
         show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -623,7 +624,7 @@ impl HostToolsEntity {
                     )
                     .child(self.render_host_schedule_inline_actions(
                         connection_id,
-                        &entry,
+                        entry,
                         tokens,
                         i18n,
                         cx,
@@ -631,7 +632,7 @@ impl HostToolsEntity {
             )
             .when(expanded, |row| {
                 row.child(Self::render_host_schedule_detail(
-                    &entry, tokens, i18n, mono_font,
+                    entry, tokens, i18n, mono_font,
                 ))
             })
             .on_mouse_down(

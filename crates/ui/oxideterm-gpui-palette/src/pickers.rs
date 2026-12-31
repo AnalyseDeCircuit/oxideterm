@@ -3,17 +3,18 @@
 
 use super::*;
 use oxideterm_gpui_ui::icons::LucideIcon;
-use oxideterm_workspace::command_palette_match;
+use oxideterm_workspace::PaletteSearchQuery;
 use std::collections::HashMap;
 pub fn background_items(
     query: &str,
     choices: Vec<(BackgroundTaskTarget, String, String, LucideIcon)>,
 ) -> Vec<RankedItem> {
+    let search = PaletteSearchQuery::new(query);
     choices
         .into_iter()
         .filter_map(|(target, label, detail, icon)| {
             let value = format!("{label} {detail}");
-            let matched = command_palette_match(&label, &value, query)?;
+            let matched = search.match_text(&label, &value)?;
             let section = match &target {
                 BackgroundTaskTarget::Transfer(_) => PaletteSection::Transfers,
                 BackgroundTaskTarget::Reconnect(_) => PaletteSection::Reconnects,
@@ -49,20 +50,18 @@ pub fn background_items(
 pub fn category_items(
     query: &str,
     active_category: Option<&str>,
-    quick_commands: &[oxideterm_quick_commands::QuickCommand],
+    quick_commands: &oxideterm_gpui_quick_commands::QuickCommandsState,
     choices: Vec<(Option<String>, String, LucideIcon)>,
 ) -> Vec<RankedItem> {
-    let mut counts = HashMap::new();
-    for command in quick_commands {
-        *counts.entry(command.category.as_str()).or_insert(0usize) += 1;
-    }
+    let counts = quick_commands.category_counts();
+    let search = PaletteSearchQuery::new(query);
     choices
         .into_iter()
         .filter_map(|(id, label, icon)| {
-            let matched = command_palette_match(&label, &label, query)?;
+            let matched = search.match_text(&label, &label)?;
             let count = match id.as_deref() {
                 Some(cat_id) => counts.get(cat_id).copied().unwrap_or_default(),
-                None => quick_commands.len(),
+                None => quick_commands.commands.len(),
             };
             let active = id.as_deref() == active_category;
             Some(RankedItem {
@@ -91,12 +90,13 @@ pub fn scope_items(
     (total_tabs, scope_counts): (usize, HashMap<TabAffinity, usize>),
     choices: Vec<(TabScope, String, Option<String>)>,
 ) -> Vec<RankedItem> {
+    let search = PaletteSearchQuery::new(query);
     choices
         .into_iter()
         .enumerate()
         .filter_map(|(index, (scope, label, detail))| {
             let value = format!("{label} {}", detail.as_deref().unwrap_or_default());
-            let matched = command_palette_match(&label, &value, query)?;
+            let matched = search.match_text(&label, &value)?;
             let icon = match &scope {
                 TabScope::All => LucideIcon::Layers,
                 TabScope::Affinity(TabAffinity::Global) => LucideIcon::AppWindow,

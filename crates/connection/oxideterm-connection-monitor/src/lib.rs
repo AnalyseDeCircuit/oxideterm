@@ -36,6 +36,42 @@ mod summary;
 mod tmux;
 mod windows;
 
+// A search owns one scratch buffer, never a second copy of the host inventory.
+// Non-ASCII case folding must preserve str::to_lowercase's contextual rules.
+struct InventoryQuery {
+    text: zeroize::Zeroizing<String>,
+    scratch: zeroize::Zeroizing<String>,
+}
+
+impl InventoryQuery {
+    fn new(query: &str) -> Self {
+        Self {
+            text: zeroize::Zeroizing::new(query.trim().to_lowercase()),
+            scratch: Default::default(),
+        }
+    }
+
+    fn matches(&mut self, field: &str) -> bool {
+        use zeroize::Zeroize as _;
+        if !field.is_ascii() {
+            return zeroize::Zeroizing::new(field.to_lowercase()).contains(self.text.as_str());
+        }
+        if field.len() < self.text.len() {
+            return false;
+        }
+        if !field.bytes().any(|b| b.is_ascii_uppercase()) {
+            return field.contains(self.text.as_str());
+        }
+        if field.len() > self.scratch.capacity() {
+            self.scratch.zeroize();
+        }
+        self.scratch.clear();
+        self.scratch.push_str(field);
+        self.scratch.make_ascii_lowercase();
+        self.scratch.contains(self.text.as_str())
+    }
+}
+
 pub use action::{
     HostToolActionOutcome, host_tool_capture_failure_message, interpret_process_action_output,
     interpret_scheduled_task_action_output, interpret_service_action_output,
@@ -85,13 +121,14 @@ pub use package::{
     ResourcePackageStatus, build_package_inspect_command, build_package_snapshot_command,
     build_package_uninstall_command, build_package_upgrade_command, package_filter_label_key,
     package_filter_manager, package_filter_options, package_row_signature,
-    package_status_label_key, parse_package_snapshot, visible_package_rows,
+    package_status_label_key, parse_package_snapshot, visible_package_indices,
+    visible_package_rows,
 };
 pub use port::{
     PortCaptureCommand, PortCommandCapability, PortFilter, ResourcePortEntry, ResourcePortSnapshot,
     ResourcePortStatus, build_port_diagnostic_command, build_port_snapshot_command,
     parse_port_snapshot, port_endpoint, port_filter_label_key, port_is_risky_exposure,
-    port_row_signature, port_state_label_key, visible_port_rows,
+    port_row_signature, port_state_label_key, visible_port_indices, visible_port_rows,
 };
 pub use process::{
     ProcessActionCommand, ProcessActionKind, ProcessCommandCapability, ProcessFilter, ProcessSort,
@@ -137,7 +174,7 @@ pub use scheduled_task::{
     scheduled_task_action_availability, scheduled_task_active_label_key,
     scheduled_task_capture_snapshot, scheduled_task_enabled_label_key,
     scheduled_task_filter_label_key, scheduled_task_filter_options, scheduled_task_row_signature,
-    scheduled_task_source_label_key, visible_scheduled_task_rows,
+    scheduled_task_source_label_key, visible_scheduled_task_indices, visible_scheduled_task_rows,
 };
 pub use service::{
     ResourceService, ResourceServiceSnapshot, ResourceServiceStatus, ServiceActionAvailability,

@@ -621,6 +621,30 @@ mod terminal_command_bar_quick_command_tests {
             );
             assert!(categories.iter().any(|c| c.id == "custom"));
         }
+        state.store.query = template.name.clone();
+        let ids =
+            |state: &super::TerminalQuickCommandsState,
+             target: Option<&oxideterm_quick_commands::QuickCommandTargetContext>| {
+                state
+                    .visible_rows(target)
+                    .iter()
+                    .map(|row| row.id.clone())
+                    .collect::<Vec<_>>()
+            };
+        assert_eq!(ids(&state, Some(&target)), ["two", "one", "ssh-only"]);
+        assert_eq!(ids(&state, None), ["two", "one"]);
+        state.open_manager();
+        state.store.query.clear();
+        assert_eq!(ids(&state, None), ["two"]);
+        state.store.query = template.name;
+        assert_eq!(ids(&state, None), ["two", "one", "ssh-only"]);
+        state.highlight_edge(None, false);
+        state.move_highlight(None, super::QuickCommandKeyDirection::Next);
+        assert_eq!(state.highlighted_command(None).unwrap().id, "one");
+        state.store.query.clear();
+        assert!(state.highlighted_command(None).is_none());
+        state.move_highlight(None, super::QuickCommandKeyDirection::Next);
+        assert_eq!(state.highlighted_command(None).unwrap().id, "two");
     }
 
     #[test]

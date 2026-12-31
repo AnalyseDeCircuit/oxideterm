@@ -6,7 +6,34 @@ use oxideterm_connections::{SshConfigHost, SshConfigListing};
 use oxideterm_gpui_shell::palette::{PaletteContent, PaletteModel, PaletteProvider};
 use std::{collections::HashSet, sync::Arc};
 pub type CommandPaletteEntity = PaletteModel<DesktopPaletteProvider>;
+
+// Both source owners use Arc::make_mut. A weak reference detects replacement
+// and in-place edits without retaining settings or plugin data across sessions.
+pub(crate) struct SnapshotRevision<T>(std::cell::RefCell<Option<(std::sync::Weak<T>, u64)>>);
+
+impl<T> Default for SnapshotRevision<T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<T> SnapshotRevision<T> {
+    pub(crate) fn get(&self, source: &Arc<T>, compute: impl FnOnce() -> u64) -> u64 {
+        let mut cached = self.0.borrow_mut();
+        if let Some((previous, value)) = &*cached
+            && previous.as_ptr() == Arc::as_ptr(source)
+        {
+            return *value;
+        }
+        let value = compute();
+        *cached = Some((Arc::downgrade(source), value));
+        value
+    }
+}
+
 pub struct DesktopPaletteProvider {
+    pub(crate) bindings: SnapshotRevision<oxideterm_settings::PersistedSettings>,
+    pub(crate) plugins: SnapshotRevision<oxideterm_plugin_registry::NativePluginRegistry>,
     ssh_config_hosts: Arc<[SshConfigHost]>,
     ssh_config_hosts_loading: bool,
     listing: Arc<std::sync::Mutex<SshConfigListing>>,
@@ -24,6 +51,8 @@ pub struct DesktopPaletteProvider {
 impl From<Arc<tokio::runtime::Runtime>> for DesktopPaletteProvider {
     fn from(runtime: Arc<tokio::runtime::Runtime>) -> Self {
         Self {
+            bindings: Default::default(),
+            plugins: Default::default(),
             ssh_config_hosts: Arc::default(),
             ssh_config_hosts_loading: false,
             listing: Default::default(),
@@ -44,6 +73,8 @@ impl PaletteProvider for DesktopPaletteProvider {
         *self.directory.get_mut() = Default::default();
     }
     fn clear_results(&mut self) {
+        self.bindings = Default::default();
+        self.plugins = Default::default();
         self.directory.get_mut().end_session();
     }
     fn cancel_pending(&mut self) {

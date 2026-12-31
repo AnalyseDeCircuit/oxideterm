@@ -402,12 +402,27 @@ pub fn visible_package_rows(
     query: &str,
     filter: PackageFilter,
 ) -> Vec<ResourcePackageEntry> {
-    let query = query.trim().to_lowercase();
+    visible_package_indices(entries, query, filter)
+        .into_iter()
+        .map(|i| entries[i].clone())
+        .collect()
+}
+
+pub fn visible_package_indices(
+    entries: &[ResourcePackageEntry],
+    query: &str,
+    filter: PackageFilter,
+) -> Vec<usize> {
+    let mut query = crate::InventoryQuery::new(query);
+    if query.text.is_empty() && filter == PackageFilter::All {
+        return (0..entries.len()).collect();
+    }
     entries
         .iter()
-        .filter(|entry| package_matches_filter(entry, filter))
-        .filter(|entry| query.is_empty() || package_matches_query(entry, &query))
-        .cloned()
+        .enumerate()
+        .filter(|(_, entry)| package_matches_filter(entry, filter))
+        .filter(|(_, entry)| query.text.is_empty() || package_matches_query(entry, &mut query))
+        .map(|(i, _)| i)
         .collect()
 }
 
@@ -718,14 +733,25 @@ fn merge_package_entry(current: &mut ResourcePackageEntry, next: &ResourcePackag
 }
 
 fn attach_package_owners(entries: &mut [ResourcePackageEntry], owners: &[PackageOwnerRow]) {
+    if owners.is_empty() {
+        return;
+    }
+    let mut by_package = HashMap::new();
     for owner in owners {
         if owner.name.is_empty() || owner.manager.is_empty() {
             continue;
         }
-        if let Some(entry) = entries
-            .iter_mut()
-            .find(|entry| entry.manager == owner.manager && entry.name == owner.name)
-        {
+        by_package
+            .entry((owner.manager.as_str(), owner.name.as_str()))
+            .or_insert_with(Vec::new)
+            .push(owner);
+    }
+    for entry in entries {
+        // Owner records lack an architecture: preserve the first-match rule.
+        let Some(group) = by_package.remove(&(entry.manager.as_str(), entry.name.as_str())) else {
+            continue;
+        };
+        for owner in group {
             if !owner.service_unit.is_empty() {
                 append_unique_value(&mut entry.service_units, owner.service_unit.clone());
             }
@@ -746,12 +772,13 @@ fn dedupe_and_sort_package_managers(managers: &mut Vec<ResourcePackageManager>) 
 }
 
 fn dedupe_and_sort_package_entries(entries: &mut Vec<ResourcePackageEntry>) {
-    entries.sort_by(|left, right| {
-        package_status_rank(&left.status)
-            .cmp(&package_status_rank(&right.status))
-            .then(left.manager.cmp(&right.manager))
-            .then(left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then(left.arch.cmp(&right.arch))
+    entries.sort_by_cached_key(|entry| {
+        (
+            package_status_rank(&entry.status),
+            entry.manager.clone(),
+            entry.name.to_lowercase(),
+            entry.arch.clone(),
+        )
     });
 }
 
@@ -770,7 +797,7 @@ fn package_matches_filter(entry: &ResourcePackageEntry, filter: PackageFilter) -
     }
 }
 
-fn package_matches_query(entry: &ResourcePackageEntry, query: &str) -> bool {
+fn package_matches_query(entry: &ResourcePackageEntry, query: &mut crate::InventoryQuery) -> bool {
     [
         entry.name.as_str(),
         entry.manager.as_str(),
@@ -783,12 +810,12 @@ fn package_matches_query(entry: &ResourcePackageEntry, query: &str) -> bool {
         entry.source.as_str(),
     ]
     .iter()
-    .any(|value| value.to_lowercase().contains(query))
+    .any(|value| query.matches(value))
         || entry
             .service_units
             .iter()
             .chain(entry.owner_paths.iter())
-            .any(|value| value.to_lowercase().contains(query))
+            .any(|value| query.matches(value))
 }
 
 fn package_entry_id(manager: &str, name: &str, arch: &str) -> String {

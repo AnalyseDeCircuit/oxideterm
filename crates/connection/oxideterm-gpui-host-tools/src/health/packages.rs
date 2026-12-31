@@ -31,21 +31,20 @@ impl HostToolsEntity {
         };
         let selected_id = selected_connection_id.as_str();
         let snapshot = self.package_snapshot_for(selected_id);
-        let rows = snapshot
-            .as_ref()
-            .map(|snapshot| {
-                visible_package_rows(
-                    &snapshot.entries,
-                    &self.ui.host_package_search_query,
-                    self.package_filter(),
-                )
-            })
-            .unwrap_or_default();
+        let filter = self.package_filter();
+        let query = &self.ui.host_package_search_query;
+        let rows = self.host_packages.view.borrow_mut().rows(
+            snapshot.as_ref(),
+            (selected_id, query, filter as u8),
+            self.package_expanded_index(),
+            |s| visible_package_indices(&s.entries, query, filter),
+            |s| s.entries.iter().map(package_row_signature).collect(),
+            |id, keys| self.sync_package_list_signatures(id, keys),
+        );
         let status = snapshot
             .as_ref()
-            .map(|snapshot| snapshot.status.clone())
+            .map(|s| s.status.clone())
             .unwrap_or_default();
-        self.sync_host_package_list_state(&rows, selected_id);
         let snapshot_in_flight = self.package_snapshot_in_flight();
 
         div()
@@ -71,7 +70,12 @@ impl HostToolsEntity {
                     .border_b_1()
                     .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(self.render_host_package_search(&search_ime, tokens, i18n, cx))
-                    .child(self.render_host_package_filter_row(snapshot, tokens, i18n, cx))
+                    .child(self.render_host_package_filter_row(
+                        snapshot.as_deref(),
+                        tokens,
+                        i18n,
+                        cx,
+                    ))
                     .child(self.render_host_package_status_row(
                         rows.len(),
                         status.clone(),
@@ -80,6 +84,7 @@ impl HostToolsEntity {
                     )),
             )
             .child(self.render_host_package_list(
+                snapshot,
                 rows,
                 snapshot_in_flight,
                 status,
@@ -240,7 +245,8 @@ impl HostToolsEntity {
     #[allow(clippy::too_many_arguments)]
     fn render_host_package_list(
         &self,
-        rows: Vec<ResourcePackageEntry>,
+        snapshot: Option<Arc<ResourcePackageSnapshot>>,
+        rows: Arc<Vec<usize>>,
         loading: bool,
         status: ResourcePackageStatus,
         selected_id: &str,
@@ -307,7 +313,6 @@ impl HostToolsEntity {
             );
         }
 
-        let rows = Arc::new(rows);
         let selected_id = Arc::new(selected_id.to_string());
         let state = self.package_list_state();
         let spec = TauriVirtualListSpec::new(px(HOST_PACKAGE_LIST_ESTIMATED_ROW_HEIGHT), 8);
@@ -343,7 +348,8 @@ impl HostToolsEntity {
                                 host_tools.render_host_package_row(
                                     selected_id.as_str(),
                                     index,
-                                    rows.get(index).cloned(),
+                                    rows.get(index)
+                                        .and_then(|&i| snapshot.as_ref()?.entries.get(i)),
                                     show_context_columns,
                                     &row_tokens,
                                     &row_i18n,
@@ -433,7 +439,7 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         index: usize,
-        entry: Option<ResourcePackageEntry>,
+        entry: Option<&ResourcePackageEntry>,
         show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -459,7 +465,7 @@ impl HostToolsEntity {
         };
         let candidate = host_package_blank_dash(&entry.candidate_version);
         let manager = host_package_blank_dash(&entry.manager);
-        let service = host_package_service_label(&entry);
+        let service = host_package_service_label(entry);
 
         div()
             .id(host_tools_row_id(
@@ -571,11 +577,11 @@ impl HostToolsEntity {
                             .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
-                            .child(host_package_meta_label(i18n, &entry, show_context_columns)),
+                            .child(host_package_meta_label(i18n, entry, show_context_columns)),
                     )
                     .child(self.render_host_package_inline_actions(
                         connection_id,
-                        &entry,
+                        entry,
                         tokens,
                         i18n,
                         cx,
@@ -583,7 +589,7 @@ impl HostToolsEntity {
             )
             .when(expanded, |row| {
                 row.child(Self::render_host_package_detail(
-                    &entry,
+                    entry,
                     tokens,
                     i18n,
                     mono_font_family,
@@ -885,25 +891,6 @@ impl HostToolsEntity {
                     ))),
             )
             .into_any_element()
-    }
-
-    fn sync_host_package_list_state(&self, rows: &[ResourcePackageEntry], selected_id: &str) {
-        let expanded = self.package_expanded_index();
-        let signatures = rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                expandable_row_signature(package_row_signature(row), expanded == Some(index))
-            })
-            .collect::<Vec<_>>();
-        // Expansion changes one row's height, so it stays out of the identity:
-        // a new identity resets the list and drops the user's scroll offset.
-        let identity = format!(
-            "host-packages:{selected_id}:{}:{}",
-            self.ui.host_package_search_query,
-            self.package_filter() as u8
-        );
-        self.sync_package_list_signatures(&identity, &signatures);
     }
 
     fn open_package_uninstall_confirm(
@@ -1272,7 +1259,8 @@ mod tests {
                 self.0.update(cx, |host, cx| {
                     let snapshot = host.package_snapshot_for("alpha").unwrap();
                     host.render_host_package_list(
-                        snapshot.entries.clone(),
+                        Some(snapshot.clone()),
+                        Arc::new((0..snapshot.entries.len()).collect()),
                         host.package_snapshot_in_flight(),
                         snapshot.status.clone(),
                         "alpha",
@@ -1301,23 +1289,25 @@ mod tests {
             host.host_packages.snapshot_in_flight = true;
             let mut details = SnapshotDetails::default();
             details.ssh.channel = Some(oxideterm_ssh::SshCommandChannel::PtyShell);
+            let delivery = HostPackageSnapshotDelivery {
+                request,
+                result: Ok(HostCommandOutput {
+                    stdout: concat!(
+                        "===PACKAGES===\r\nMANAGER\tyum\ttrue\trpm\r\n",
+                        "__OXIDE_PACKAGE_ERROR__\tyum\t1\tcache_missing\r\n",
+                        "===PACKAGES_END===\r\n"
+                    )
+                    .into(),
+                    stderr: "token=synthetic".into(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+            }
+            .prepare(&mut details);
             host.reliable_delivery_tx
                 .send_observed(
                     details,
-                    HostToolsReliableDelivery::PackageSnapshot(HostPackageSnapshotDelivery {
-                        request,
-                        result: Ok(HostCommandOutput {
-                            stdout: concat!(
-                                "===PACKAGES===\r\nMANAGER\tyum\ttrue\trpm\r\n",
-                                "__OXIDE_PACKAGE_ERROR__\tyum\t1\tcache_missing\r\n",
-                                "===PACKAGES_END===\r\n"
-                            )
-                            .into(),
-                            stderr: "token=synthetic".into(),
-                            exit_code: Some(0),
-                            truncated: false,
-                        }),
-                    }),
+                    HostToolsReliableDelivery::PackageSnapshot(delivery),
                 )
                 .unwrap();
         });
@@ -1387,8 +1377,8 @@ mod tests {
                     failure_fallback: "Unable to load packages".into(),
                 };
                 host.host_packages.running = Some(request.clone());
-                host.finish_host_packages_snapshot(
-                    HostPackageSnapshotDelivery {
+                let mut details = Default::default();
+                let delivery = HostPackageSnapshotDelivery {
                         request,
                         result: Ok(HostCommandOutput {
                             stdout: format!(
@@ -1398,10 +1388,8 @@ mod tests {
                             exit_code: Some(0),
                             truncated: false,
                         }),
-                    },
-                    Default::default(),
-                    cx,
-                );
+                    }.prepare(&mut details);
+                host.finish_host_packages_snapshot(delivery, details, cx);
                 let snapshot = host.package_snapshot_for("alpha").unwrap();
                 assert_eq!(snapshot.entries[0].id, "brew:formula:installed");
                 assert_eq!(host.package_filter(), PackageFilter::Brew);

@@ -341,17 +341,6 @@ pub enum QuickCommandKeyDirection {
     Previous,
 }
 
-fn quick_command_highlighted_index(
-    visible_commands: &[CommandRow],
-    highlighted_command: Option<&str>,
-) -> Option<usize> {
-    highlighted_command.and_then(|id| {
-        visible_commands
-            .iter()
-            .position(|command| command.id.as_str() == id)
-    })
-}
-
 pub(crate) fn quick_command_row_signature(command: &QuickCommand) -> u64 {
     let mut hasher = DefaultHasher::new();
     // The command id is the row key; text fields and edit timestamps affect
@@ -788,8 +777,7 @@ impl TerminalQuickCommandsState {
         direction: QuickCommandKeyDirection,
     ) {
         let rows = self.visible_rows(target);
-        let current =
-            quick_command_highlighted_index(&rows, self.store.highlighted_command.as_deref());
+        let current = self.highlight_index(&rows);
         let last = rows.len().saturating_sub(1);
         let index = match direction {
             QuickCommandKeyDirection::Next => current.map_or(0, |i| (i + 1).min(last)),
@@ -798,8 +786,23 @@ impl TerminalQuickCommandsState {
         self.highlight_at(&rows, index);
     }
 
+    fn highlight_index(&self, rows: &[CommandRow]) -> Option<usize> {
+        let id = self.store.highlighted_command.as_deref()?;
+        let mut lists = self.store.lists.borrow_mut();
+        // A pointer hover can change the ID independently of keyboard navigation.
+        if let Some(i) = lists.highlight_hint
+            && rows.get(i).is_some_and(|row| row.id == id)
+        {
+            return Some(i);
+        }
+        lists.highlight_hint = rows.iter().position(|row| row.id == id);
+        lists.highlight_hint
+    }
+
     fn highlight_at(&mut self, rows: &[CommandRow], index: usize) {
         self.store.highlighted_command = rows.get(index).map(|row| row.id.clone());
+        self.store.lists.borrow_mut().highlight_hint =
+            self.store.highlighted_command.as_ref().map(|_| index);
         if self.store.highlighted_command.is_some() {
             self.list_state.scroll_to_reveal_item(index);
         }
@@ -813,7 +816,7 @@ impl TerminalQuickCommandsState {
     fn highlighted_row(&self, target: Option<&QuickCommandTargetContext>) -> Option<CommandRow> {
         let rows = self.visible_rows(target);
         let index = match self.store.highlighted_command.as_deref() {
-            Some(id) => quick_command_highlighted_index(&rows, Some(id))?,
+            Some(_) => self.highlight_index(&rows)?,
             None => 0,
         };
         rows.get(index).cloned()
@@ -1157,7 +1160,7 @@ impl TerminalQuickCommandsState {
         let category_counts = if executing {
             Arc::default()
         } else {
-            self.store.lists.borrow_mut().counts(&self.store.data)
+            self.store.category_counts()
         };
         QuickCommandsRenderSnapshot {
             data: self.store.data.clone(),

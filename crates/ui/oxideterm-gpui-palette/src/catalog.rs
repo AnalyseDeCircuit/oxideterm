@@ -57,19 +57,26 @@ impl Catalog<'_> {
     pub fn rank(
         &self,
         model: &CommandPaletteEntity,
-        mru: &[String],
+        settings: &std::sync::Arc<oxideterm_settings::PersistedSettings>,
         store: &ConnectionStore,
         tunnels: Option<std::sync::Arc<oxideterm_forwarding::SavedForwardStore>>,
         discovery: &[std::sync::Arc<oxideterm_discovery::CatalogEntry>],
         discovery_revision: u64,
-        plugins: &oxideterm_plugin_registry::NativePluginContributionStore,
-        bindings_revision: u64,
+        registry: &std::sync::Arc<oxideterm_plugin_registry::NativePluginRegistry>,
+        tab_revision: impl FnOnce() -> u64,
     ) -> Rc<PaletteResults<PaletteAction>> {
         let (mode, query) = parse_command_palette_query(model.query());
         let mut directory = model.provider.directory.borrow_mut();
         let locale = self.i18n.locale();
         let privacy = oxideterm_gpui_ui::privacy_mode_enabled();
         if Source::Commands.includes(mode) {
+            let bindings_revision = model.provider.bindings.get(settings, || {
+                let mut h = DefaultHasher::new();
+                for pair in &settings.keybindings.overrides {
+                    pair.hash(&mut h);
+                }
+                h.finish()
+            });
             let key = revision((
                 locale,
                 bindings_revision,
@@ -83,46 +90,52 @@ impl Catalog<'_> {
             directory.update(Source::Help, key, true, || {
                 self.command_palette_help_items()
             });
-            let mut h = DefaultHasher::new();
-            key.hash(&mut h);
-            for c in &plugins.api_commands {
-                (&c.plugin_id, &c.plugin_name, &c.command).hash(&mut h);
-            }
-            for c in &plugins.runtime_commands {
-                (
-                    &c.plugin_id,
-                    &c.plugin_name,
-                    &c.registration_id,
-                    &c.command,
-                    &c.label,
-                    &c.shortcut,
-                )
-                    .hash(&mut h);
-            }
-            for c in &plugins.runtime_keybindings {
-                (
-                    &c.plugin_id,
-                    &c.plugin_name,
-                    &c.registration_id,
-                    &c.command,
-                    &c.label,
-                    &c.keybinding,
-                    &c.normalized_keybinding,
-                )
-                    .hash(&mut h);
-            }
-            for c in &plugins.terminal_shortcuts {
-                (
-                    &c.plugin_id,
-                    &c.plugin_name,
-                    &c.definition.command,
-                    &c.definition.key,
-                )
-                    .hash(&mut h);
-            }
-            directory.update(Source::Plugins, h.finish(), true, || {
-                self.command_palette_plugin_items(plugins)
+            let plugins = registry.contributions();
+            let plugin_revision = model.provider.plugins.get(registry, || {
+                let mut h = DefaultHasher::new();
+                for c in &plugins.api_commands {
+                    (&c.plugin_id, &c.plugin_name, &c.command).hash(&mut h);
+                }
+                for c in &plugins.runtime_commands {
+                    (
+                        &c.plugin_id,
+                        &c.plugin_name,
+                        &c.registration_id,
+                        &c.command,
+                        &c.label,
+                        &c.shortcut,
+                    )
+                        .hash(&mut h);
+                }
+                for c in &plugins.runtime_keybindings {
+                    (
+                        &c.plugin_id,
+                        &c.plugin_name,
+                        &c.registration_id,
+                        &c.command,
+                        &c.label,
+                        &c.keybinding,
+                        &c.normalized_keybinding,
+                    )
+                        .hash(&mut h);
+                }
+                for c in &plugins.terminal_shortcuts {
+                    (
+                        &c.plugin_id,
+                        &c.plugin_name,
+                        &c.definition.command,
+                        &c.definition.key,
+                    )
+                        .hash(&mut h);
+                }
+                h.finish()
             });
+            directory.update(
+                Source::Plugins,
+                revision((key, plugin_revision)),
+                true,
+                || self.command_palette_plugin_items(plugins),
+            );
         }
         if Source::Quick.includes(mode) {
             let key = revision((
@@ -136,12 +149,8 @@ impl Catalog<'_> {
             });
         }
         if Source::Sessions.includes(mode) {
-            let mut h = DefaultHasher::new();
-            (self.active_tab_id, locale, privacy).hash(&mut h);
-            for tab in self.tabs {
-                (tab.id, &tab.title, std::mem::discriminant(&tab.kind)).hash(&mut h);
-            }
-            directory.update(Source::Sessions, h.finish(), true, || {
+            let key = revision((self.active_tab_id, locale, privacy, tab_revision()));
+            directory.update(Source::Sessions, key, true, || {
                 self.command_palette_session_items()
             });
         }
@@ -180,9 +189,13 @@ impl Catalog<'_> {
                 || Self::command_palette_discovery_items(discovery, search),
             );
         }
-        directory.rank(mode, &query, model.query_revision(), mru, || {
-            self.quick_connect_item(&query)
-        })
+        directory.rank(
+            mode,
+            &query,
+            model.query_revision(),
+            &settings.command_palette_mru,
+            || self.quick_connect_item(&query),
+        )
     }
 
     fn quick_connect_item(&self, query: &str) -> Option<PaletteItem> {

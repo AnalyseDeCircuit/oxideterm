@@ -66,7 +66,7 @@ pub(crate) enum HostToolsReliableDelivery {
     RedisSetValue(HostRedisSetValueDelivery),
     RedisCreateKey(HostRedisCreateKeyDelivery),
     FilesystemSnapshot(HostFilesystemSnapshotDelivery),
-    PackageSnapshot(HostPackageSnapshotDelivery),
+    PackageSnapshot(PreparedPackages),
     ScheduleSnapshot(HostScheduleSnapshotDelivery),
     ScheduleLogs(HostScheduleLogsDelivery),
     ScheduleAction(HostScheduleActionDelivery),
@@ -91,7 +91,6 @@ impl HostToolsReliableDelivery {
             TmuxSnapshot(d) => (&mut d.result, "TMUX", "__OXIDE_TMUX_ERROR__"),
             RedisSnapshot(d) => (&mut d.result, "REDIS", "__OXIDE_REDIS_ERROR__"),
             FilesystemSnapshot(d) => (&mut d.result, "FILESYSTEMS", "__OXIDE_FILESYSTEM_ERROR__"),
-            PackageSnapshot(d) => (&mut d.result, "PACKAGES", "__OXIDE_PACKAGE_ERROR__"),
             _ => return,
         };
         details.verify_inventory(output, name, error);
@@ -213,7 +212,7 @@ impl HostToolsReliableDelivery {
             PortSnapshot(d) => &mut d.result,
             RedisSnapshot(d) => &mut d.result,
             FilesystemSnapshot(d) => &mut d.result,
-            PackageSnapshot(d) => &mut d.result,
+            PackageSnapshot(_) => return true,
             ScheduleSnapshot(d) => &mut d.result,
             ScheduleLogs(d) => &mut d.result,
             // These payloads own zeroizing buffers.

@@ -49,13 +49,9 @@ impl QuickCommandsView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
-        let active_category = snapshot
-            .data
-            .categories
-            .iter()
-            .find(|category| category.id == snapshot.active_category);
-        let active_name = active_category
-            .map(|category| category.name.as_str())
+        let store = &self.state.read(cx).store;
+        let active_name = store
+            .category_name(&snapshot.active_category)
             .unwrap_or("System");
         let active_count = snapshot
             .category_counts
@@ -63,25 +59,7 @@ impl QuickCommandsView {
             .copied()
             .unwrap_or_default();
         let trigger_label = format!("{active_name} ({active_count})");
-        let labels = snapshot
-            .data
-            .categories
-            .iter()
-            .map(|category| {
-                let count = snapshot
-                    .category_counts
-                    .get(category.id.as_str())
-                    .copied()
-                    .unwrap_or_default();
-                format!("{} ({count})", category.name)
-            })
-            .collect::<Vec<_>>();
-        let trigger_width = oxideterm_gpui_ui::select::estimate_select_trigger_width(
-            &self.tokens,
-            116.0,
-            210.0,
-            labels.iter().map(String::as_str),
-        );
+        let trigger_width = store.launcher_category_width(&self.tokens);
         let anchor_slot = self.category_menu_anchor.clone();
         let category_trigger = div()
             .flex_none()
@@ -800,11 +778,7 @@ impl QuickCommandsView {
         if command_category == store.active_category {
             return None;
         }
-        store
-            .categories
-            .iter()
-            .find(|category| category.id == command_category)
-            .map(|category| category.name.clone())
+        store.category_name(command_category).map(str::to_owned)
     }
 
     fn render_quick_command_launcher_row(
