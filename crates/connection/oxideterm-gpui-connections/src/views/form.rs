@@ -729,9 +729,10 @@ impl ConnectionFormView {
                 inset: false,
             },
         ];
-        // An opaque surface keeps workspace text from bleeding through long forms.
         modal_container(&self.tokens)
-            .bg(rgb(theme.bg_elevated))
+            .when(!cfg!(target_os = "macos"), |dialog| {
+                dialog.bg(rgb(theme.bg_elevated))
+            })
             .shadow(modal_shadows)
             .overflow_hidden()
             .w(px(width))

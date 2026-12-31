@@ -1121,7 +1121,6 @@ impl ConnectionFormView {
                 self.tokens.radii.lg
             }))
             .when(modern, |card| card.clip_rounded())
-            .bg(rgb(theme.bg_elevated))
             .border_1()
             .border_color(if modern {
                 oxideterm_gpui_ui::modern_popover_border_color(&self.tokens)
@@ -1185,7 +1184,15 @@ impl ConnectionFormView {
                     )
                     .child(Scrollbar::new(&scroll).axis(ScrollbarAxis::Vertical)),
             );
-
+        let card = if cfg!(target_os = "macos") {
+            oxideterm_gpui_ui::surface::material_surface(
+                &self.tokens,
+                card,
+                oxideterm_gpui_ui::surface::MaterialRole::Popover,
+            )
+        } else {
+            card.bg(rgb(theme.bg_elevated))
+        };
         div()
             .id("composer-appearance-popover-backdrop")
             .absolute()
@@ -1194,7 +1201,19 @@ impl ConnectionFormView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x00000033))
+            .when(cfg!(target_os = "macos"), |backdrop| {
+                let effect = oxideterm_gpui_ui::modal::backdrop_effect(
+                    oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
+                );
+                backdrop
+                    .bg(effect.color)
+                    .when_some(effect.blur_px, |backdrop, blur_px| {
+                        backdrop.backdrop_blur(px(blur_px))
+                    })
+            })
+            .when(!cfg!(target_os = "macos"), |backdrop| {
+                backdrop.bg(rgba(0x00000033))
+            })
             .on_mouse_move(|_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

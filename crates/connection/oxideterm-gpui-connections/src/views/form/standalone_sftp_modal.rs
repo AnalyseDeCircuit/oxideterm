@@ -253,7 +253,9 @@ impl ConnectionFormView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(studio_layout.content_padding_x - 6.0))
-                .bg(rgb(theme.bg_elevated))
+                .when(!cfg!(target_os = "macos"), |header| {
+                    header.bg(rgb(theme.bg_elevated))
+                })
                 .border_b_1()
                 .border_color(rgba((theme.border << 8) | 0xb3))
                 .flex()
@@ -471,7 +473,9 @@ impl ConnectionFormView {
                         .h_auto()
                         .min_h(px(self.tokens.metrics.modal_footer_height))
                         .flex_wrap()
-                        .bg(rgb(theme.bg_panel))
+                        .when(!cfg!(target_os = "macos"), |footer| {
+                            footer.bg(rgb(theme.bg_panel))
+                        })
                         .px(px(studio_layout.content_padding_x))
                         .py(px(13.0))
                         .when(show_test, |footer| footer.justify_between())
