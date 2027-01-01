@@ -1091,12 +1091,15 @@ impl WorkspaceApp {
 
     pub(super) fn sync_search_editor_appearance(&self, cx: &mut Context<Self>) {
         let tokens = self.tokens;
+        let ui_font =
+            settings_ui_font_family(&self.settings_store.settings().appearance.ui_font_family)
+                .to_string();
         for search in self.search.panes.values() {
             if let Some(editor) = &search.editor {
                 editor.update(cx, |editor, cx| {
                     editor.apply_runtime_settings(
                         &tokens,
-                        tokens.metrics.font_family.to_string(),
+                        ui_font.clone(),
                         tokens.metrics.ui_text_sm,
                         1.5,
                         false,

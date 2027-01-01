@@ -348,7 +348,7 @@ pub struct UiMetrics {
 impl UiMetrics {
     pub const fn tauri_default() -> Self {
         Self {
-            font_family: "SF Pro Text",
+            font_family: ".SystemUIFont",
             traffic_light_x: 14.0,
             traffic_light_y: 8.0,
             traffic_light_diameter: 14.0,

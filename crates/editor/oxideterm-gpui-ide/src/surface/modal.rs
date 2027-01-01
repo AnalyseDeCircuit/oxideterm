@@ -75,7 +75,6 @@ impl Render for IdeModalLayer {
         });
         let tokens = self.surface.read(cx).tokens;
         div()
-            .font_family(tauri_ui_font_family(tokens.metrics.font_family))
             .text_size(px(tokens.metrics.ui_text_sm))
             .text_color(rgb(tokens.ui.text))
             .absolute()

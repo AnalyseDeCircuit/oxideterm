@@ -62,7 +62,6 @@ pub(crate) fn menu_surface_chrome(tokens: &ThemeTokens) -> Div {
         .when(modern, |surface| surface.clip_rounded())
         .border_1()
         .border_color(border_color)
-        .font_family(crate::tauri_ui_font_family(tokens.metrics.font_family))
         .text_color(rgb(tokens.ui.text));
     theme_overlay_surface_shadow(surface, tokens)
 }

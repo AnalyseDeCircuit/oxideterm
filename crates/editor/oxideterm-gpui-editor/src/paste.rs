@@ -122,7 +122,6 @@ impl PasteDraft {
             .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&tokens))
             .flex()
             .flex_col()
-            .font_family(tokens.metrics.font_family)
             .text_color(rgb(tokens.ui.text))
             .child(dialog_header(&tokens).child(dialog_title(&tokens, labels.edit_title.clone())))
             .child(

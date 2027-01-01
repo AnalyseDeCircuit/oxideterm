@@ -590,7 +590,6 @@ impl Render for ChoiceDialogView {
             ));
         div()
             .size_full()
-            .font_family(crate::tauri_ui_font_family(tokens.metrics.font_family))
             .text_size(px(tokens.metrics.ui_text_sm))
             .text_color(rgb(tokens.ui.text))
             .track_focus(&self.focus)

@@ -36,7 +36,6 @@ pub fn search_panel(tokens: &ThemeTokens) -> Div {
         .occlude()
         .text_size(px(tokens.metrics.ui_text_sm))
         .text_color(rgb(tokens.ui.text))
-        .font_family(tokens.metrics.font_family)
 }
 
 pub fn search_row() -> Div {

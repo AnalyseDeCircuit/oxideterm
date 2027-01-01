@@ -338,9 +338,6 @@ impl PaletteStyle {
             .clip_rounded()
             .border_1()
             .border_color(border_color)
-            .font_family(oxideterm_gpui_ui::tauri_ui_font_family(
-                self.tokens.metrics.font_family,
-            ))
             .text_color(rgb(self.tokens.ui.text));
             oxideterm_gpui_ui::surface::theme_overlay_surface_shadow(surface, &self.tokens)
         } else {

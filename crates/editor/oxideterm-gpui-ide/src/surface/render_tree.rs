@@ -699,6 +699,7 @@ impl IdeSurface {
                     .mr(px(SIDEBAR_RESIZE_HOTZONE_WIDTH))
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .py_1()
                     .on_mouse_down(
                         MouseButton::Left,

@@ -25,14 +25,12 @@ impl Render for IdeSurface {
             self.focus_quick_open_result_if_ready(_window, cx);
         }
         let theme = self.tokens.ui;
-        let font_family = tauri_ui_font_family(self.tokens.metrics.font_family);
         let mut root = div()
             .id("oxideterm-gpui-ide")
             .relative()
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .font_family(font_family)
             .text_size(px(self.tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text))
             .bg(if self.runtime_settings.background_active {

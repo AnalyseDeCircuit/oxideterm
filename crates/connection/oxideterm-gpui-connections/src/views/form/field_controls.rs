@@ -352,7 +352,6 @@ fn container_table_row(
                 true,
                 fits(&entry.image, metrics.small_size, false, true, metrics.image),
             )
-            .font_family(SharedString::from(tokens.metrics.font_family))
             .min_w_0()
             .flex_1(),
         );
@@ -8276,7 +8275,6 @@ impl ConnectionFormView {
             )
             .child(
                 div()
-                    .font_family(SharedString::from(self.tokens.metrics.font_family))
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(self.tokens.ui.text))
@@ -8346,7 +8344,6 @@ impl ConnectionFormView {
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
-                                .font_family(SharedString::from(self.tokens.metrics.font_family))
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .text_color(rgb(self.tokens.ui.text_muted))
                                 .child(format!("→ {target_label}")),
@@ -8408,7 +8405,6 @@ impl ConnectionFormView {
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .font_family(SharedString::from(self.tokens.metrics.font_family))
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .text_color(rgb(self.tokens.ui.text))
                 .child(value)
@@ -8497,7 +8493,6 @@ impl ConnectionFormView {
                                 .min_w_0()
                                 .flex_1()
                                 .truncate()
-                                .font_family(SharedString::from(self.tokens.metrics.font_family))
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .text_color(rgb(self.tokens.ui.text_muted))
                                 .child(format!("→ {}/{}", port.container_port, port.protocol)),

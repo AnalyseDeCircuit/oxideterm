@@ -33,13 +33,22 @@ fn render_tree_row_virtual(
     let context_menu_entity = entity.clone();
 
     let inner = div()
-        .when(modern, |row| row.flex_1().h_full().px(px(6.0)))
-        .when(!modern, |row| row.h(px(IDE_ROW_HEIGHT)).w_full().px_1())
+        .when(modern, |row| row.flex_1().min_w_0().h_full().px(px(6.0)))
+        .when(!modern, |row| {
+            row.h(px(IDE_ROW_HEIGHT))
+                .w_full()
+                .min_w_0()
+                .pl_1()
+                .pr(px(12.0))
+        })
+        .overflow_hidden()
         .flex()
         .items_center()
         .gap_1()
         .cursor_pointer()
-        .when(modern, |row| row.rounded(px(tokens.radii.modern_row())))
+        .when(modern, |row| {
+            row.rounded(px(tokens.radii.modern_row())).clip_rounded()
+        })
         .bg(row_bg)
         .text_size(px(tokens.metrics.ui_text_xs))
         .when(!selected, |row| {
@@ -76,8 +85,12 @@ fn render_tree_row_virtual(
                 });
             }
         })
-        .child(div().w(px((row.depth as f32) * IDE_TREE_INDENT_STEP)))
-        .child(if is_dir {
+        .child(
+            div()
+                .flex_none()
+                .w(px((row.depth as f32) * IDE_TREE_INDENT_STEP)),
+        )
+        .child(div().flex_none().child(if is_dir {
             tree_chevron_icon(
                 tokens,
                 tree_motion_id("chevron", &path_key),
@@ -87,8 +100,8 @@ fn render_tree_row_virtual(
             )
         } else {
             div().w(px(14.0)).into_any_element()
-        })
-        .child(if loading {
+        }))
+        .child(div().flex_none().child(if loading {
             tree_spinner_icon(
                 tokens,
                 tree_motion_id("spinner", &path_key),
@@ -104,9 +117,10 @@ fn render_tree_row_virtual(
                 },
                 tokens,
             )
-        })
+        }))
         .child(
             div()
+                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_color(rgb(if selected {
@@ -122,7 +136,9 @@ fn render_tree_row_virtual(
         div()
             .h(px(IDE_ROW_HEIGHT))
             .w_full()
-            .px(px(6.0))
+            .min_w_0()
+            .pl(px(6.0))
+            .pr(px(12.0))
             .py(px(1.0))
             .flex()
             .child(inner)

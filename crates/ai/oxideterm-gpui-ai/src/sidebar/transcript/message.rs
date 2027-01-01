@@ -343,9 +343,6 @@ impl AiAssistantSidebarView {
                                             .py(px(1.0))
                                             .rounded(px(self.tokens.radii.sm))
                                             .bg(rgba((self.tokens.ui.success << 8) | 0x1a))
-                                            .font_family(SharedString::from(
-                                                self.tokens.metrics.font_family,
-                                            ))
                                             .text_size(px(self.tokens.metrics.ui_text_2xs))
                                             .text_color(rgb(self.tokens.ui.success))
                                             .child(delta),

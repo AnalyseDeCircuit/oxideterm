@@ -156,8 +156,10 @@ impl IdeSurface {
                 .bg(if active {
                     if modern {
                         modern_active_bg
+                    } else if self.runtime_settings.background_active {
+                        oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
                     } else {
-                        self.ide_bg(self.tokens.ui.bg, 0xff)
+                        rgb(self.tokens.ui.bg)
                     }
                 } else {
                     rgba(0x00000000)

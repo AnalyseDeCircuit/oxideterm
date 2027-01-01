@@ -44,7 +44,6 @@ use oxideterm_gpui_ui::{
     },
     select::{SelectAnchorId, select_anchor_probe},
     separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome},
-    tauri_ui_font_family,
     text_input::{
         TextInputAnchor, TextInputAnchorId, TextInputView, text_input as text_input_control,
         text_input_anchor_probe,
@@ -95,7 +94,6 @@ const IDE_TREE_TOOLBAR_ICON_SIZE: f32 = 14.0;
 // bg-theme-bg/50, hover:bg-theme-bg-hover/30, border-theme-border/50,
 // and the disconnected overlay's bg-black/50.
 const IDE_BG_HALF_ALPHA: u32 = 0x80;
-const IDE_BG_ACTIVE_THEME_ALPHA: u32 = 0x66;
 const IDE_HOVER_ALPHA: u32 = 0x4d;
 const IDE_BORDER_HALF_ALPHA: u32 = 0x80;
 const IDE_OVERLAY_ALPHA: u32 = 0x80;

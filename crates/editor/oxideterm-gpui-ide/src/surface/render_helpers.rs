@@ -1,14 +1,14 @@
 impl IdeSurface {
     fn render_modal_overlay(&self, dialog: impl IntoElement) -> AnyElement {
-        dialog_backdrop()
-            .child(dialog)
-            .into_any_element()
+        dialog_backdrop().child(dialog).into_any_element()
     }
 
     fn ide_bg(&self, color: u32, fallback_alpha: u32) -> gpui::Rgba {
         if self.runtime_settings.background_active {
-            // Tauri `[data-bg-active]` remaps theme backgrounds to 40% alpha.
-            rgba((color << 8) | IDE_BG_ACTIVE_THEME_ALPHA)
+            // The enclosing `tab_canvas_surface` already owns the uniform
+            // wallpaper/glass tint; stacking a fixed alpha coat here double-tints
+            // the tree, tab strip, and status bar relative to the editor canvas.
+            rgba(0x00000000)
         } else {
             rgba((color << 8) | fallback_alpha)
         }
@@ -32,12 +32,7 @@ impl IdeSurface {
             .into_any_element()
     }
 
-    fn spinner_icon(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        size: f32,
-        color: u32,
-    ) -> AnyElement {
+    fn spinner_icon(&self, id: impl Into<gpui::ElementId>, size: f32, color: u32) -> AnyElement {
         // The shared motion helper applies the active Off, Reduced, or full-motion profile.
         oxideterm_gpui_ui::motion::animated_spinner(
             &self.tokens,

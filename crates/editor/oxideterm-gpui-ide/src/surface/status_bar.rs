@@ -98,12 +98,7 @@ impl IdeSurface {
                 )
             })
             .bg(if self.runtime_settings.background_active {
-                let surface = if modern {
-                    self.tokens.ui.bg
-                } else {
-                    self.tokens.ui.bg_panel
-                };
-                rgba((surface << 8) | IDE_BG_ACTIVE_THEME_ALPHA)
+                rgba(0x00000000)
             } else if modern {
                 rgb(self.tokens.ui.bg)
             } else {
