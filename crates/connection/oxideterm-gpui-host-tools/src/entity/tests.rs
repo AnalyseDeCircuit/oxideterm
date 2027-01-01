@@ -1628,6 +1628,7 @@ fn tmux_snapshot_action_and_confirm_are_entity_owned_and_redacted(cx: &mut TestA
     });
     let mut events = cx.events(&entity);
     let snapshot_request = HostTmuxSnapshotRequest {
+        generation: 1,
         connection_id: "connection-1".to_string(),
         target_user: None,
         feedback: HostSnapshotFeedback::Silent,

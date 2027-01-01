@@ -601,7 +601,6 @@ impl WorkspaceApp {
         node_router
             .runtime_store()
             .set_host_tool_defaults(&settings_store.settings().host_tools);
-        let host_tools_workspace = cx.weak_entity();
         let host_tools = cx.new(|cx| {
             let mut host_tools = HostToolsEntity::new(
                 profiler_update_tx,
@@ -613,7 +612,8 @@ impl WorkspaceApp {
                 .set_ssh_consumer_context(node_router.clone(), ssh_consumer_prompt_handler.clone());
             host_tools.set_sudo_credentials_bridge(std::sync::Arc::new(
                 crate::workspace::connection_monitor::HostMuxSudoCredentialsBridge {
-                    workspace: host_tools_workspace,
+                    connection_store: connection_store.clone(),
+                    node_router: node_router.clone(),
                 },
             ));
             host_tools.set_messages(host_tools_messages);
@@ -659,9 +659,10 @@ impl WorkspaceApp {
                 }
             },
         );
-        let host_tools_subscription = cx.subscribe(
+        let host_tools_subscription = cx.subscribe_in(
             &host_tools,
-            |workspace, _host_tools, event: &HostToolsEvent, cx| match event {
+            window,
+            |workspace, _host_tools, event: &HostToolsEvent, window, cx| match event {
                 HostToolsEvent::ShowNotice(notice) => {
                     workspace.push_host_tools_notice(notice.clone(), cx);
                 }
@@ -669,6 +670,19 @@ impl WorkspaceApp {
                     workspace.persist_sidebar_settings(cx);
                     workspace.clear_ime_selection();
                     workspace.ime_marked_text = None;
+                    cx.notify();
+                }
+                HostToolsEvent::FocusModalInput => {
+                    // Background sudo prompts have no click handler to focus the
+                    // window. Transfer focus to the workspace root and drop any
+                    // pending platform text commit so the old editor's input
+                    // handler cannot receive the first password character.
+                    workspace.pending_platform_text_commit = None;
+                    workspace.ime_marked_text = None;
+                    workspace.clear_ime_selection();
+                    window.focus(&workspace.focus_handle, cx);
+                    workspace.workspace_input.update(cx, |_, cx| cx.notify());
+                    workspace.host_tool_dialogs.update(cx, |_, cx| cx.notify());
                     cx.notify();
                 }
             },

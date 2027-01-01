@@ -188,32 +188,32 @@ pub fn wrap_mux_sudo_command(
             format!("env LC_MESSAGES=C sudo -S -p {MUX_SUDO_PROMPT_SENTINEL} -H")
         }
     };
-    if user != "root" {
-        command.push_str(" -u ");
-        command.push_str(&user);
-    }
+    // Pass `-u` even for root: sudoers `runas_default` may otherwise select a
+    // non-root account when the flag is omitted.
+    command.push_str(" -u ");
+    command.push_str(&user);
     let script = with_user_env_script(inner_command, &user);
     command.push_str(" -- /bin/sh -c ");
     command.push_str(&shell_quote(&script));
     Ok(command)
 }
 
-/// Interactive terminal variant: the user's own PTY shell parses the already
-/// quoted command and sudo prompts directly on the TTY. Only `sudo -H -u` is
-/// needed (`-H` already sets the target HOME); keep it single-line with no
-/// prelude scripts or nested `/bin/sh -c` wrapping in terminal scrollback.
+/// Interactive terminal variant: sudo prompts directly on the user's PTY. Keep
+/// a single-line `/bin/sh -c` wrapper that prepends the same user-local PATH
+/// directories as the background prelude (`-H` already set `$HOME`), so an
+/// attach of a binary discovered via `~/.cargo/bin` or `~/.local/bin` does not
+/// exit 127 under sudo's `secure_path`. No multi-line prelude is emitted.
 pub fn wrap_mux_sudo_terminal_command(
     target_user: &str,
     inner_command: &str,
 ) -> Result<String, String> {
     let user = validate_mux_sudo_user(target_user)?;
-    let mut command = "sudo -H".to_owned();
-    if user != "root" {
-        command.push_str(" -u ");
-        command.push_str(&user);
-    }
-    command.push_str(" -- ");
-    command.push_str(inner_command);
+    let mut command = "sudo -H -u ".to_owned();
+    command.push_str(&user);
+    command.push_str(" -- /bin/sh -c ");
+    command.push_str(&shell_quote(&format!(
+        "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; {inner_command}"
+    )));
     Ok(command)
 }
 
@@ -295,7 +295,7 @@ mod tests {
         let non_interactive =
             wrap_mux_sudo_command("root", "tmux list-sessions", MuxSudoMode::NonInteractive)
                 .unwrap();
-        assert!(non_interactive.starts_with("env LC_MESSAGES=C sudo -n -H -- /bin/sh -c "));
+        assert!(non_interactive.starts_with("env LC_MESSAGES=C sudo -n -H -u root -- /bin/sh -c "));
         assert!(non_interactive.contains("tmux list-sessions"));
         assert!(non_interactive.contains("XDG_RUNTIME_DIR"));
 
@@ -322,8 +322,14 @@ mod tests {
 
         let interactive =
             wrap_mux_sudo_terminal_command("ops", "tmux attach-session -t main").unwrap();
-        assert_eq!(interactive, "sudo -H -u ops -- tmux attach-session -t main");
+        assert_eq!(
+            interactive,
+            "sudo -H -u ops -- /bin/sh -c 'export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; tmux attach-session -t main'"
+        );
         assert!(!interactive.contains('\n'));
+        let root_interactive =
+            wrap_mux_sudo_terminal_command("root", "tmux attach-session -t main").unwrap();
+        assert!(root_interactive.starts_with("sudo -H -u root -- /bin/sh -c "));
 
         assert!(wrap_mux_sudo_command("-root", "id", MuxSudoMode::NonInteractive).is_err());
         assert!(wrap_mux_sudo_command("a;id", "id", MuxSudoMode::NonInteractive).is_err());

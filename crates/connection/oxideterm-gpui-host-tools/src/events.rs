@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 pub enum HostToolsEvent {
     ShowNotice(HostToolsNotice),
     ToolSelected,
+    FocusModalInput,
 }
 
 /// Moves a Host Tools request across GPUI's cloneable action boundary exactly once.

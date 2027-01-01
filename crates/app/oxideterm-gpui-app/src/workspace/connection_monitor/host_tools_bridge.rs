@@ -550,52 +550,96 @@ impl HostToolDialogWindow for HostToolsWindow {
 }
 
 pub(in crate::workspace) struct HostMuxSudoCredentialsBridge {
-    pub(in crate::workspace) workspace: WeakEntity<WorkspaceApp>,
+    pub(in crate::workspace) connection_store: oxideterm_connections::ConnectionStore,
+    pub(in crate::workspace) node_router: oxideterm_ssh::NodeRouter,
 }
 
 impl HostToolsSudoCredentials for HostMuxSudoCredentialsBridge {
-    fn saved_credentials(&self, cx: &App, connection_id: &str) -> Vec<MuxSudoCredentialChoice> {
-        let Some(owner) = self.workspace.upgrade() else {
+    fn saved_credentials(&self, _cx: &App, connection_id: &str) -> Vec<MuxSudoCredentialChoice> {
+        // Only independently owned store/router handles are touched here. This
+        // bridge can run inside a HostToolsEntity update or a WorkspaceApp key
+        // handler, so reading either entity through cx would re-borrow an entity
+        // that is already being updated. Filtering mirrors SFTP sudo choices.
+        let Some(node_id) = self.node_router.node_id_for_connection(connection_id) else {
             return Vec::new();
         };
-        // Callers invoke this bridge from inside a `HostToolsEntity` update
-        // (password dialog open or failure delivery). Never read `app.host_tools`
-        // here: `host_tools.read(cx)` would re-borrow the updating entity and panic.
-        let node_id = owner.read_with(cx, |app, _| {
-            let node = app.node_router.node_id_for_connection(connection_id)?;
-            (app.ssh_nodes.contains_key(&node) && app.node_allows_host_tools(&node)).then_some(node)
-        });
-        let Some(node_id) = node_id else {
+        if !self
+            .node_router
+            .available_node_ssh_tools(&node_id)
+            .is_some_and(|tools| tools.host_tools)
+            || self
+                .node_router
+                .runtime_store()
+                .discovery_origin(&node_id)
+                .is_some()
+        {
             return Vec::new();
+        }
+        let meta = self.node_router.node_metadata(&node_id);
+        let origin = meta.as_ref().map(|m| m.origin.clone());
+        let host = meta.as_ref().map(|m| m.host.as_str()).unwrap_or("");
+        let scope_id = oxideterm_gpui_terminal_tools::privilege::saved_ssh_privilege_scope_id(
+            None,
+            origin.as_ref(),
+        )
+        .filter(|id| self.connection_store.get(id).is_some());
+
+        let is_sudo_password = |cred: &oxideterm_connections::SavedPrivilegeCredential| {
+            cred.enabled
+                && cred.prompt_type == oxideterm_connections::PrivilegePromptType::Sudo
+                && cred.response_mode == oxideterm_connections::PrivilegeResponseMode::PasswordOnly
+                && cred.keychain_id.is_some()
         };
-        owner.read_with(cx, |app, _| {
-            app.saved_sudo_credentials_for_remote(&oxideterm_gpui_sftp::SftpRemoteId::Node(node_id))
-                .into_iter()
-                .map(|choice| MuxSudoCredentialChoice {
-                    scope_id: choice.scope_id,
-                    credential_id: choice.credential_id,
-                    label: choice.label,
-                    username_hint: choice.username_hint,
-                })
-                .collect()
-        })
+        let mut choices = Vec::new();
+        if let Some(scope_id) = scope_id
+            && let Ok(credentials) = self.connection_store.list_privilege_credentials(&scope_id)
+        {
+            for cred in credentials.into_iter().filter(is_sudo_password) {
+                choices.push(MuxSudoCredentialChoice {
+                    scope_id: scope_id.clone(),
+                    credential_id: cred.id,
+                    label: cred.label,
+                    username_hint: cred.username_hint,
+                });
+            }
+        }
+        if let Ok(common) = self
+            .connection_store
+            .list_privilege_credentials(oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID)
+        {
+            for cred in common.into_iter().filter(is_sudo_password) {
+                let host_matches = cred.host_patterns.is_empty()
+                    || (!host.is_empty()
+                        && cred.host_patterns.iter().any(|pattern| {
+                            oxideterm_connections::privilege_host_pattern_matches(&host, pattern)
+                        }));
+                if host_matches {
+                    choices.push(MuxSudoCredentialChoice {
+                        scope_id: oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID.to_owned(),
+                        credential_id: cred.id,
+                        label: cred.label,
+                        username_hint: cred.username_hint,
+                    });
+                }
+            }
+        }
+        choices
     }
 
     fn credential_password(
         &self,
-        cx: &App,
+        _cx: &App,
         scope_id: &str,
         credential_id: &str,
     ) -> Option<zeroize::Zeroizing<String>> {
-        let owner = self.workspace.upgrade()?;
-        owner.read_with(cx, |app, _| {
-            let secret = app
-                .connection_store
-                .get_privilege_credential_secret(scope_id, credential_id)
-                .ok()?;
-            let password = zeroize::Zeroizing::new(secret.expose_secret().to_owned());
-            drop(secret);
-            Some(password)
-        })
+        // User explicitly selected this saved credential for sudo authorization.
+        // Move the secret straight into a Zeroizing buffer with no entity borrow.
+        let secret = self
+            .connection_store
+            .get_privilege_credential_secret(scope_id, credential_id)
+            .ok()?;
+        let password = zeroize::Zeroizing::new(secret.expose_secret().to_owned());
+        drop(secret);
+        Some(password)
     }
 }

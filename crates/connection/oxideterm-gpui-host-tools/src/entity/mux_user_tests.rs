@@ -77,7 +77,10 @@ fn mux_user_switch_scopes_sudo_to_non_login_user_and_clears_password(
             Some("pw-bob-9")
         );
         let terminal = host.wrap_mux_terminal_command(&id, "tmux attach -t main".into());
-        assert_eq!(terminal, "sudo -H -u bob -- tmux attach -t main");
+        assert!(terminal.starts_with("sudo -H -u bob -- /bin/sh -c "));
+        assert!(terminal.contains(".local/bin:$HOME/.cargo/bin"));
+        assert!(terminal.contains("tmux attach -t main"));
+        assert!(!terminal.contains('\n'));
         assert!(!terminal.contains("pw-bob-9"));
         assert!(!terminal.contains("-S"));
 
@@ -180,6 +183,7 @@ fn mux_sudo_capture_decorator_uses_stdin_for_password_and_flags_stderr() {
             connection_id: "conn-1".into(),
             user: "bob".into(),
             password: None,
+            credential_generation: 0,
         }),
     );
     let plain_out = runtime.block_on(plain_target.capture_observed(
@@ -203,6 +207,7 @@ fn mux_sudo_capture_decorator_uses_stdin_for_password_and_flags_stderr() {
             connection_id: "conn-1".into(),
             user: "bob".into(),
             password: Some(Zeroizing::new("stdin-pw".to_owned())),
+            credential_generation: 4,
         }),
     );
     let pw_out = runtime.block_on(pw_target.capture_observed(
@@ -228,6 +233,7 @@ fn mux_sudo_capture_decorator_uses_stdin_for_password_and_flags_stderr() {
             connection_id: "conn-1".into(),
             user: "bob".into(),
             kind: MuxSudoFailure::PasswordRequired,
+            credential_generation: 4,
         })
     );
 }
@@ -273,6 +279,7 @@ fn mux_sudo_stale_failure_keeps_new_run_and_current_failure_opens_prompt_once(
                     connection_id: id.clone(),
                     user: "bob".into(),
                     kind: MuxSudoFailure::PasswordRequired,
+                    credential_generation: 0,
                 }),
             },
         ))
@@ -310,6 +317,7 @@ fn mux_sudo_stale_failure_keeps_new_run_and_current_failure_opens_prompt_once(
                     connection_id: id.clone(),
                     user: "bob".into(),
                     kind: MuxSudoFailure::PasswordRequired,
+                    credential_generation: 0,
                 }),
             },
         ))
@@ -345,6 +353,7 @@ fn mux_sudo_stale_failure_keeps_new_run_and_current_failure_opens_prompt_once(
                 connection_id: id.clone(),
                 user: "bob".into(),
                 kind: MuxSudoFailure::PasswordRequired,
+                credential_generation: 0,
             }),
         };
         let mut wrapped = crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(delivery);
@@ -414,6 +423,7 @@ fn host_request(id: &str) -> MuxSnapshotRequest {
 
 fn host_tmux_request(id: &str) -> HostTmuxSnapshotRequest {
     HostTmuxSnapshotRequest {
+        generation: 1,
         connection_id: id.to_owned(),
         target_user: Some("bob".into()),
         feedback: HostSnapshotFeedback::Silent,
@@ -460,5 +470,243 @@ fn switching_back_after_unavailable_user_dispatches_fresh_sudo_snapshot(
             Some(&[ContextSidebarTool::Tmux][..])
         );
         assert!(host.host_tmux.snapshot.is_none());
+    });
+}
+
+#[gpui::test]
+fn tmux_snapshot_a_to_b_to_a_ignores_older_identical_target_capture(cx: &mut gpui::TestAppContext) {
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    let sender = entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        let running = HostTmuxSnapshotRequest {
+            generation: 20,
+            ..host_tmux_request(&id)
+        };
+        host.host_tmux.snapshot_running = Some(running);
+        host.host_tmux.snapshot_in_flight = true;
+        host.reliable_delivery_tx.clone()
+    });
+
+    // A previous A capture whose connection, user, feedback and search strings
+    // all match the newer A capture, differing only in generation.
+    let stale_request = HostTmuxSnapshotRequest {
+        generation: 19,
+        ..host_tmux_request(&id)
+    };
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(
+            HostTmuxSnapshotDelivery {
+                request: stale_request,
+                result: Err(()),
+                sudo_failure: None,
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+
+    entity.read_with(cx, |host, _| {
+        assert_eq!(
+            host.host_tmux
+                .snapshot_running
+                .as_ref()
+                .map(|r| r.generation),
+            Some(20),
+            "older identical-target completion must not clear newer capture slot"
+        );
+        assert!(host.host_tmux.snapshot_in_flight);
+        assert!(host.host_tmux.snapshot.is_none());
+    });
+
+    let current_request = HostTmuxSnapshotRequest {
+        generation: 20,
+        ..host_tmux_request(&id)
+    };
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(
+            HostTmuxSnapshotDelivery {
+                request: current_request,
+                result: Err(()),
+                sudo_failure: None,
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        assert!(host.host_tmux.snapshot_running.is_none());
+        assert!(!host.host_tmux.snapshot_in_flight);
+    });
+}
+
+#[gpui::test]
+fn stale_password_failure_keeps_new_verified_password_until_current_generation_fails(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::mux_user::MuxSudoCaptureInfo;
+
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    let (sender, stale_delivery) = entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("old-pw".into()));
+        let old_spec = host.mux_sudo_spec_for(&id).expect("bob sudo spec");
+        assert_eq!(old_spec.credential_generation, 0);
+        let old_info = MuxSudoCaptureInfo {
+            connection_id: old_spec.connection_id,
+            user: old_spec.user,
+            password_supplied: true,
+            credential_generation: old_spec.credential_generation,
+        };
+
+        // While the old capture runs with old-pw, the user verifies and caches
+        // new-pw, advancing bob's credential generation to 1.
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("new-pw".into()));
+        host.host_tmux.user.bump_password_generation("bob");
+
+        let failure_output = HostCommandOutput {
+            stdout: String::new(),
+            stderr: "Sorry, try again.\nsudo: 3 incorrect password attempts\n".into(),
+            exit_code: Some(1),
+            truncated: false,
+        };
+        let stale_failure = mux_sudo_output_failure(&failure_output, &Some(old_info))
+            .expect("wrong-password stderr classifies as sudo failure");
+
+        let running = HostTmuxSnapshotRequest {
+            generation: 7,
+            ..host_tmux_request(&id)
+        };
+        host.host_tmux.snapshot_running = Some(running.clone());
+        host.host_tmux.snapshot_in_flight = true;
+        (
+            host.reliable_delivery_tx.clone(),
+            HostTmuxSnapshotDelivery {
+                request: running,
+                result: Ok(failure_output),
+                sudo_failure: Some(stale_failure),
+            },
+        )
+    });
+
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(
+            stale_delivery,
+        ))
+        .unwrap();
+    cx.run_until_parked();
+
+    entity.read_with(cx, |host, _| {
+        assert_eq!(
+            host.host_tmux
+                .user
+                .sudo_passwords
+                .get("bob")
+                .map(|p| p.as_str()),
+            Some("new-pw"),
+            "failure from superseded password must not evict newly verified password"
+        );
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert!(
+            host.host_tmux.snapshot_running.is_none(),
+            "completed old capture still releases its own matching slot"
+        );
+    });
+
+    // Control: a failure from the *current* credential generation still evicts
+    // the cached password and prompts again.
+    entity.update(cx, |host, _cx| {
+        let current_request = HostTmuxSnapshotRequest {
+            generation: 8,
+            ..host_tmux_request(&id)
+        };
+        host.host_tmux.snapshot_running = Some(current_request);
+        host.host_tmux.snapshot_in_flight = true;
+    });
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(
+            HostTmuxSnapshotDelivery {
+                request: HostTmuxSnapshotRequest {
+                    generation: 8,
+                    ..host_tmux_request(&id)
+                },
+                result: Ok(SshCommandOutput {
+                    stdout: String::new(),
+                    stderr: "sudo: a password is required\n".into(),
+                    exit_code: Some(1),
+                    truncated: false,
+                }),
+                sudo_failure: Some(MuxSudoFailureEvent {
+                    connection_id: id.clone(),
+                    user: "bob".into(),
+                    kind: MuxSudoFailure::PasswordRequired,
+                    credential_generation: 1,
+                }),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+
+    entity.read_with(cx, |host, _| {
+        assert!(!host.host_tmux.user.sudo_passwords.contains_key("bob"));
+        assert!(
+            host.ui
+                .host_mux_sudo_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.target_user == "bob")
+        );
+    });
+}
+
+#[gpui::test]
+fn switching_host_from_other_tool_clears_cached_mux_passwords(cx: &mut gpui::TestAppContext) {
+    let registry = SshConnectionRegistry::default();
+    let acquire_remote = |tag: &str| {
+        let handle = registry.acquire(
+            SshConfig {
+                host: format!("{tag}.example"),
+                ..Default::default()
+            },
+            ConnectionConsumer::NodeRouter(format!("node-{tag}")),
+        );
+        handle.set_remote_env(RemoteEnvInfo {
+            os_type: "Linux".to_owned(),
+            ..RemoteEnvInfo::unknown()
+        });
+        handle.connection_id().to_owned()
+    };
+    let id_a = acquire_remote("host-a");
+    let id_b = acquire_remote("host-b");
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, registry.clone(), cx));
+
+    entity.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Tmux, cx);
+        host.select_connection(id_a.clone(), None, cx);
+        host.sync_mux_user_host(&id_a, cx);
+        host.host_tmux.user.failed = false;
+        host.host_tmux.user.login_user = Some("alice".to_owned());
+        host.host_tmux.user.users = vec!["alice".into(), "root".into(), "bob".into()];
+        host.select_mux_user("bob", cx);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("host-a-secret".into()));
+
+        // Leave the multiplexer page before changing hosts: sync_mux_user_host
+        // will not run on the Services page, so select_host must clear secrets.
+        host.select_tool(ContextSidebarTool::Services, cx);
+        host.select_connection(id_b.clone(), None, cx);
+        assert!(host.host_tmux.user.sudo_passwords.is_empty());
+
+        host.select_connection(id_a.clone(), None, cx);
+        assert!(
+            host.host_tmux.user.sudo_passwords.is_empty(),
+            "host A password must not reappear when returning from host B"
+        );
+        assert!(!format!("{:?}", host.host_tmux.user).contains("host-a-secret"));
     });
 }

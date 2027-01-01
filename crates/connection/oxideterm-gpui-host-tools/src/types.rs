@@ -1355,6 +1355,9 @@ impl HostLogsState {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostTmuxSnapshotRequest {
+    // Uniquely identifies one capture even across A->B->A target switches whose
+    // connection, user, feedback and search strings are otherwise identical.
+    pub generation: u64,
     pub connection_id: String,
     pub target_user: Option<String>,
     pub feedback: HostSnapshotFeedback,
@@ -1824,6 +1827,9 @@ pub struct MuxSudoFailureEvent {
     pub connection_id: String,
     pub user: String,
     pub kind: oxideterm_connection_monitor::mux_user::MuxSudoFailure,
+    /// Generation of the cached password used by this action. A failure from an
+    /// older credential must not evict a newer verified password.
+    pub credential_generation: u64,
 }
 
 /// Per-host selection and session sudo cache for the multiplexer panel. Verified
@@ -1841,6 +1847,10 @@ pub struct MuxUserPanelState {
     /// Session-only verified sudo passwords per target user for this host.
     /// Never persisted; zeroized when dropped on host switch or entity drop.
     pub sudo_passwords: std::collections::HashMap<String, zeroize::Zeroizing<String>>,
+    /// Monotonic per-user credential generation (non-secret metadata). Bumped
+    /// whenever a verified password replaces an older cached one so failures
+    /// reported by captures started with the old password are ignored.
+    password_generations: std::collections::HashMap<String, u64>,
     pub prompt_dismissed: bool,
     pub sudo_error: Option<oxideterm_connection_monitor::mux_user::MuxSudoFailure>,
     pub epoch: u64,
@@ -1858,11 +1868,25 @@ impl MuxUserPanelState {
             failed: false,
             menu_open: false,
             sudo_passwords: std::collections::HashMap::new(),
+            password_generations: std::collections::HashMap::new(),
             prompt_dismissed: false,
             sudo_error: None,
             epoch: 0,
             list_epoch: 0,
         }
+    }
+
+    pub(crate) fn password_generation(&self, user: &str) -> u64 {
+        self.password_generations.get(user).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn bump_password_generation(&mut self, user: &str) -> u64 {
+        let entry = self
+            .password_generations
+            .entry(user.to_owned())
+            .or_insert(0);
+        *entry = entry.wrapping_add(1);
+        *entry
     }
 }
 
@@ -1916,6 +1940,9 @@ pub struct HostTmuxState {
     pub snapshot: Option<Arc<ResourceTmuxSnapshot>>,
     pub snapshot_running: Option<HostTmuxSnapshotRequest>,
     pub snapshot_in_flight: bool,
+    /// Never reset on host or user switch: repeating a generation would let an
+    /// earlier capture answer a newer capture of the same user again.
+    pub(crate) snapshot_generation: u64,
     pub last_error: Option<String>,
     pub pending_confirm: Option<HostToolConfirmState<HostTmuxActionRequest>>,
     pub action_running: Option<HostTmuxActionRun>,
@@ -1930,6 +1957,7 @@ impl HostTmuxState {
             snapshot: None,
             snapshot_running: None,
             snapshot_in_flight: false,
+            snapshot_generation: 0,
             last_error: None,
             pending_confirm: None,
             action_running: None,

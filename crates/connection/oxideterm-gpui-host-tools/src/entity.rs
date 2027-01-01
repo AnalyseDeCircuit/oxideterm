@@ -1726,6 +1726,9 @@ impl HostToolsEntity {
                 }
             }
             self.host_tmux.mux.clear_host();
+            // Session sudo passwords belong to one host context even when the
+            // host changes while another tool page is active.
+            self.reset_mux_user_state();
             self.resume_read = None;
             self.resumed_read = false;
             #[cfg(not(target_family = "wasm"))]

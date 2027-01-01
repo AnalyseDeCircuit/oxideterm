@@ -226,7 +226,9 @@ impl HostToolsEntity {
         };
         let command = build_tmux_snapshot_command(&os_type);
         let target_user = self.mux_selected_sudo_user(&connection_id);
+        self.host_tmux.snapshot_generation = self.host_tmux.snapshot_generation.wrapping_add(1);
         let request = HostTmuxSnapshotRequest {
+            generation: self.host_tmux.snapshot_generation,
             connection_id,
             target_user,
             feedback,

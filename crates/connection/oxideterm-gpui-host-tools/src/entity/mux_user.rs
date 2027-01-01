@@ -17,12 +17,14 @@ pub(crate) struct MuxSudoSpec {
     pub connection_id: String,
     pub user: String,
     pub password: Option<Zeroizing<String>>,
+    pub credential_generation: u64,
 }
 
 pub(crate) struct MuxSudoCaptureInfo {
     pub connection_id: String,
     pub user: String,
     pub password_supplied: bool,
+    pub credential_generation: u64,
 }
 
 pub(crate) fn wrap_mux_sudo_target(
@@ -36,6 +38,7 @@ pub(crate) fn wrap_mux_sudo_target(
         connection_id: spec.connection_id,
         user: spec.user.clone(),
         password_supplied: spec.password.is_some(),
+        credential_generation: spec.credential_generation,
     };
     #[cfg(not(target_family = "wasm"))]
     let target: HostCaptureTarget = std::sync::Arc::new(MuxSudoCapture {
@@ -68,6 +71,7 @@ pub(crate) fn mux_sudo_output_failure(
         connection_id: info.connection_id.clone(),
         user: info.user.clone(),
         kind,
+        credential_generation: info.credential_generation,
     })
 }
 
@@ -229,7 +233,7 @@ impl HostToolsEntity {
     }
 
     // Drops session secrets and bumps the epoch so late task callbacks are ignored.
-    fn reset_mux_user_state(&mut self) {
+    pub(super) fn reset_mux_user_state(&mut self) {
         let mut fresh = MuxUserPanelState::new();
         fresh.epoch = self.host_tmux.user.epoch.wrapping_add(1);
         fresh.list_epoch = self.host_tmux.user.list_epoch.wrapping_add(1);
@@ -286,10 +290,12 @@ impl HostToolsEntity {
             .sudo_passwords
             .get(&user)
             .map(|password| Zeroizing::new(password.as_str().to_owned()));
+        let credential_generation = self.host_tmux.user.password_generation(&user);
         Some(MuxSudoSpec {
-            connection_id: connection_id.to_owned(),
+            connection_id: connection_id.to_string(),
             user,
             password,
+            credential_generation,
         })
     }
 
@@ -506,10 +512,14 @@ impl HostToolsEntity {
         if validate_mux_sudo_user(target_user).is_err() {
             return;
         }
+        // Pane-read and other modal dialogs must never sit above or keep input
+        // ownership away from an opened sudo password prompt.
+        self.dismiss_mux_read_dialog(cx);
         if self.ui.host_mux_sudo_dialog.as_ref().is_some_and(|dialog| {
             dialog.connection_id == connection_id && dialog.target_user == target_user
         }) {
             self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
+            cx.emit(HostToolsEvent::FocusModalInput);
             cx.notify();
             return;
         }
@@ -533,6 +543,7 @@ impl HostToolsEntity {
             credentials,
         });
         self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
+        cx.emit(HostToolsEvent::FocusModalInput);
         cx.notify();
     }
 
@@ -749,6 +760,7 @@ impl HostToolsEntity {
                     .user
                     .sudo_passwords
                     .insert(target_user.to_owned(), password);
+                self.host_tmux.user.bump_password_generation(target_user);
                 self.host_tmux.user.prompt_dismissed = false;
                 self.host_tmux.user.sudo_error = None;
                 if let Some(mut dialog) = self.ui.host_mux_sudo_dialog.take() {
@@ -929,6 +941,15 @@ impl HostToolsEntity {
     fn handle_mux_sudo_failure(&mut self, failure: MuxSudoFailureEvent, cx: &mut Context<Self>) {
         match failure.kind {
             MuxSudoFailure::PasswordRequired | MuxSudoFailure::AuthFailed => {
+                if self.host_tmux.user.password_generation(&failure.user)
+                    != failure.credential_generation
+                {
+                    // An older capture ran with a superseded password. Its
+                    // failure must neither evict the newer verified password
+                    // nor re-open a prompt the user already answered.
+                    cx.notify();
+                    return;
+                }
                 self.host_tmux.user.sudo_passwords.remove(&failure.user);
                 let dialog_open = self
                     .ui
