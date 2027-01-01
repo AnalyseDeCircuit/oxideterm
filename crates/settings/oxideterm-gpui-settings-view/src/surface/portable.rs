@@ -101,7 +101,8 @@ mod browser_tests {
                 sections,
                 [
                     SettingsSectionId::AiPageSwitcher,
-                    SettingsSectionId::AiProvidersSettings
+                    SettingsSectionId::AiProvidersSettings,
+                    SettingsSectionId::KnowledgeEmbeddingConfig
                 ]
             );
             for tab in [
