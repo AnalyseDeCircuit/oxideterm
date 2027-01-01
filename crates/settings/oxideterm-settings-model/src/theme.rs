@@ -956,10 +956,31 @@ fn slugify_import_theme_name(name: &str) -> String {
 }
 
 pub fn theme_display_name(id: &str) -> String {
-    // Preserve product capitalization that title-casing an identifier cannot infer.
+    // Preserve product capitalization and curated theme titles that title-casing
+    // a persisted slug cannot express.
     if let Some(display_name) = match id {
         "github-dark" => Some("GitHub Dark"),
         "github-light" => Some("GitHub Light"),
+        "shrine-vermilion" => Some("Hakurei Vermilion"),
+        "nether-cherry" => Some("Perfect Blossom"),
+        "moon-bamboo" => Some("Imperishable Bamboo"),
+        "scarlet-mist" => Some("Scarlet Mansion"),
+        "starlight-forest" => Some("Ordinary Spark"),
+        "lotus-night" => Some("Ghostly Lotus"),
+        "retro-future" => Some("Strange Century"),
+        "celestial-deck" => Some("Celestial Magic"),
+        "old-tavern" => Some("Old Adam"),
+        "autumn-shrine" => Some("Faith Mountain"),
+        "sunflower-garden" => Some("Flower Phantasm"),
+        "cloud-pagoda" => Some("Lotus Ark"),
+        "lunar-sea" => Some("Lunatic Sea"),
+        "jade-mausoleum" => Some("Desire Mausoleum"),
+        "four-seasons" => Some("Hidden Seasons"),
+        "rainbow-cavern" => Some("Rainbow Market"),
+        "brocade-capital" => Some("Brocade Wonder"),
+        "inverted-castle" => Some("Shining Needle"),
+        "obsidian-beast" => Some("Beast Realm"),
+        "baka" => Some("Baka ⑨"),
         _ => None,
     } {
         return display_name.to_string();
