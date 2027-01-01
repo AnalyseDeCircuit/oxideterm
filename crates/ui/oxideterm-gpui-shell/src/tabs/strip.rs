@@ -83,6 +83,17 @@ impl TabVisual {
         })
     }
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TabStripPlacement {
+    /// Merged into the top Modern titlebar row over transparent matte chrome.
+    Titlebar,
+    /// Standalone top window chrome row (Zen mode or hidden-titlebar fallback),
+    /// flanked by traffic lights and sidebar toggles on the same matte surface.
+    WindowChrome,
+    /// Mounted inside the rounded Modern workbench sheet (e.g. split tab groups).
+    Sheet,
+}
+
 pub struct TabStripFrame {
     pub tokens: ThemeTokens,
     pub layout: TabStripLayout,
@@ -95,9 +106,7 @@ pub struct TabStripFrame {
     pub active_background: Rgba,
     pub idle_background: Rgba,
     pub translucent: bool,
-    /// True when the Modern shell merges this strip directly into the top
-    /// titlebar row so the strip blends transparently onto the matte chrome.
-    pub in_titlebar: bool,
+    pub placement: TabStripPlacement,
     pub leading_margin: f32,
     pub filler: Option<AnyElement>,
     pub quick_actions: Option<AnyElement>,
@@ -475,13 +484,13 @@ impl Render for MeasuredTabStrip {
         let tokens = frame.tokens;
         let theme = tokens.ui;
         let modern = tokens.is_modern_shell();
-        let in_titlebar = modern && frame.in_titlebar;
+        let in_titlebar = modern && frame.placement == TabStripPlacement::Titlebar;
+        let in_window_chrome = modern && frame.placement == TabStripPlacement::WindowChrome;
+        let joins_canvas = in_titlebar || in_window_chrome;
         let sheet_radius = oxideterm_gpui_ui::surface::modern_workspace_sheet_radius(&tokens);
-        let sheet_header_radius =
-            oxideterm_gpui_ui::modal::rounded_shell_child_radius(sheet_radius);
         let bar_background = if in_titlebar {
             rgba(0x00000000)
-        } else if !modern {
+        } else if !modern || in_window_chrome {
             frame.background
         } else if frame.translucent {
             rgba((theme.bg_panel << 8) | if theme.is_light() { 0x72 } else { 0x5c })
@@ -499,18 +508,15 @@ impl Render for MeasuredTabStrip {
             .items_center()
             .relative()
             .overflow_hidden()
-            .when(modern && !in_titlebar, |bar| {
-                bar.rounded_t(px(sheet_header_radius))
-            })
             .when_some(
-                (!in_titlebar)
+                (!joins_canvas)
                     .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
                     .flatten(),
                 |bar, radius| bar.backdrop_blur(radius),
             )
             .bg(bar_background)
             // Keep a quiet hairline below sheet-mounted tabs, or the chrome seam
-            // beneath classic full-height tabs; omit when merged into the titlebar.
+            // beneath classic / Zen / fallback chrome tabs; omit when merged into the titlebar.
             .when(!in_titlebar, |bar| {
                 bar.child(
                     div()
@@ -519,7 +525,7 @@ impl Render for MeasuredTabStrip {
                         .left_0()
                         .right_0()
                         .h(px(1.0))
-                        .bg(if modern {
+                        .bg(if modern && !in_window_chrome {
                             oxideterm_gpui_ui::hairline_divider_color(&tokens, frame.translucent)
                         } else {
                             frame.divider
@@ -542,7 +548,7 @@ impl Render for MeasuredTabStrip {
             .flex()
             .flex_row()
             .items_center()
-            .pl(px(if modern && !in_titlebar {
+            .pl(px(if modern && !joins_canvas {
                 tokens.metrics.tabbar_leading_offset.max(10.0)
             } else {
                 tokens.metrics.tabbar_leading_offset
@@ -617,7 +623,7 @@ impl Render for MeasuredTabStrip {
                 let bg = if exiting.was_active {
                     if !modern || frame.translucent {
                         frame.active_background
-                    } else if in_titlebar {
+                    } else if joins_canvas {
                         rgb(theme.bg)
                     } else if theme.is_light() {
                         rgb(theme.bg_card)
@@ -677,12 +683,12 @@ impl Render for MeasuredTabStrip {
             let a11y_select = self.dispatch.clone();
             let tab_group = gpui::SharedString::from(format!("workspace-tab-group-{}", tab_id.0));
             let next_tab_active = next_is_active[item_index];
-            let modern_tab_radius = if in_titlebar {
+            let modern_tab_radius = if joins_canvas {
                 tokens.radii.modern_row()
             } else {
                 (sheet_radius - 4.0).max(8.0)
             };
-            let modern_tab_bg = if in_titlebar {
+            let modern_tab_bg = if joins_canvas {
                 rgb(theme.bg)
             } else if theme.is_light() {
                 rgb(theme.bg_card)
@@ -691,7 +697,7 @@ impl Render for MeasuredTabStrip {
             };
             let modern_tab_border = if show_reconnect_progress {
                 rgb(theme.warning)
-            } else if in_titlebar {
+            } else if joins_canvas {
                 crate::frame::modern_sheet_border_and_seam(&tokens, !frame.translucent).0
             } else {
                 rgba((theme.border_strong << 8) | if theme.is_light() { 0x48 } else { 0x28 })
@@ -1102,7 +1108,7 @@ impl Render for MeasuredTabStrip {
             .child(self.scrollbar(&tokens, trailing, cx))
             .children(frame.quick_actions)
             .into_any_element();
-        if frame.translucent && !in_titlebar {
+        if frame.translucent && !joins_canvas {
             oxideterm_gpui_ui::surface::tab_surface(&tokens, bar)
         } else {
             bar

@@ -275,23 +275,39 @@ impl Workspace {
             return (None, 0.0);
         }
         let size = self.tokens.metrics.tabbar_height;
+        let icon_size = if self.tokens.is_modern_shell() {
+            16.0
+        } else {
+            self.tokens.metrics.sidebar_action_icon_size
+        };
         (
-            Some(self.bind_button(
-                icon_button(
-                    &self.tokens,
-                    glyph(
-                        LucideIcon::Eye,
-                        self.tokens.metrics.sidebar_action_icon_size,
-                        self.tokens.ui.text_muted,
-                    ),
-                    IconButtonOptions::opaque_toolbar(size, ButtonRadius::Md),
-                ),
-                "zen_mode.exit",
-                self.i18n.t("zen_mode.exit"),
-                self.shortcut("app.zenMode", cx),
-                cx,
-                |h, w, cx| h.action(Action::Zen, w, cx),
-            )),
+            Some(
+                div()
+                    .flex_none()
+                    .w(px(size))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(self.bind_button(
+                        icon_button(
+                            &self.tokens,
+                            glyph(LucideIcon::Eye, icon_size, self.tokens.ui.text_muted),
+                            IconButtonOptions {
+                                radius: ButtonRadius::Md,
+                                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
+                                idle_opacity: 1.0,
+                                ..IconButtonOptions::compact(self.tokens.metrics.activity_icon_size)
+                            },
+                        ),
+                        "zen_mode.exit",
+                        self.i18n.t("zen_mode.exit"),
+                        self.shortcut("app.zenMode", cx),
+                        cx,
+                        |h, w, cx| h.action(Action::Zen, w, cx),
+                    ))
+                    .into_any_element(),
+            ),
             size,
         )
     }
