@@ -846,12 +846,18 @@ impl ConnectionFormView {
                                         } else {
                                             self.tokens.metrics.modal_section_gap
                                         }))
-                                        .when(et_mode && show_general_page, |content| {
-                                            content.child(self.render_et_plugin_status(cx))
-                                        })
-                                        .when(mosh_mode && show_general_page, |content| {
-                                            content.child(self.render_mosh_plugin_status(cx))
-                                        })
+                                        .when_some(
+                                            (et_mode && show_general_page)
+                                                .then(|| self.render_et_plugin_status(cx))
+                                                .flatten(),
+                                            |content, banner| content.child(banner),
+                                        )
+                                        .when_some(
+                                            (mosh_mode && show_general_page)
+                                                .then(|| self.render_mosh_plugin_status(cx))
+                                                .flatten(),
+                                            |content, banner| content.child(banner),
+                                        )
                                         .when(local_terminal_mode, |content| {
                                             content.child(self.render_local_terminal_form_branch(
                                                 form.active_drawer,
@@ -2064,7 +2070,66 @@ impl ConnectionFormView {
                     } else {
                         form.error.clone()
                     };
-                    let has_left_cluster = show_test_button || footer_feedback.is_some();
+                    let footer_plugin_status = (batch.is_none()
+                        && !form.discovery
+                        && !reauthentication_mode
+                        && !prompt_mode
+                        && !drill_down_mode
+                        && !show_test_button
+                        && footer_feedback.is_none())
+                    .then(|| {
+                        if let Some(protocol) = remote_desktop_protocol {
+                            let status = match protocol {
+                                oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => {
+                                    self.environment.rdp_plugin_status
+                                }
+                                oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
+                                    self.environment.vnc_plugin_status
+                                }
+                                oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                                    self.environment.spice_plugin_status
+                                }
+                            };
+                            (status == RemoteDesktopPluginStatus::Ready).then(|| {
+                                let chip_id = match protocol {
+                                    oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => {
+                                        "footer-rdp-plugin-status"
+                                    }
+                                    oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
+                                        "footer-vnc-plugin-status"
+                                    }
+                                    oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                                        "footer-spice-plugin-status"
+                                    }
+                                };
+                                self.render_footer_plugin_status_chip(
+                                    chip_id,
+                                    protocol.provider_id().to_uppercase(),
+                                    move || FormAction::OpenRemoteDesktopPlugin(protocol),
+                                    cx,
+                                )
+                            })
+                        } else if mosh_mode && self.environment.mosh_available {
+                            Some(self.render_footer_plugin_status_chip(
+                                "footer-mosh-plugin-status",
+                                "Mosh".to_string(),
+                                || FormAction::OpenMoshPlugin,
+                                cx,
+                            ))
+                        } else if et_mode && self.environment.et_available {
+                            Some(self.render_footer_plugin_status_chip(
+                                "footer-et-plugin-status",
+                                self.i18n.t("terminal.typeEt"),
+                                || FormAction::OpenEtPlugin,
+                                cx,
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten();
+                    let has_left_cluster =
+                        show_test_button || footer_feedback.is_some() || footer_plugin_status.is_some();
                     let left_cluster = has_left_cluster.then(|| {
                         div()
                             .when(footer_feedback.is_some(), |left| {
@@ -2083,6 +2148,7 @@ impl ConnectionFormView {
                                     cx,
                                 ))
                             })
+                            .when_some(footer_plugin_status, |left, chip| left.child(chip))
                             .when_some(footer_feedback, |left, error| {
                                 let feedback_color = if form.feedback_success {
                                     theme.success

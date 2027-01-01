@@ -1162,6 +1162,7 @@
     "license_label": "授權條款：{{license}}",
     "install_required": "尚未安裝 {{name}} 外掛。請前往外掛市集安裝後重試。",
     "enable_required": "已安裝的 {{name}} 外掛目前無法使用。請在外掛管理員中啟用或更新後重試。",
+    "enabled_badge": "{{name}} 外掛已啟用",
     "license_not_declared": "未聲明",
     "view_license": "查看授權條款",
     "third_party_licenses": "第三方授權",

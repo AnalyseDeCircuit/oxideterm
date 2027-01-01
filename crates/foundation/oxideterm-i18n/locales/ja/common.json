@@ -1162,6 +1162,7 @@
     "license_label": "ライセンス：{{license}}",
     "install_required": "{{name}} プラグインがインストールされていません。プラグインマーケットからインストールして、もう一度お試しください。",
     "enable_required": "インストール済みの {{name}} プラグインは現在利用できません。プラグインマネージャーで有効化または更新して、もう一度お試しください。",
+    "enabled_badge": "{{name}} プラグイン有効",
     "license_not_declared": "未指定",
     "view_license": "ライセンスを表示",
     "third_party_licenses": "サードパーティのライセンス",

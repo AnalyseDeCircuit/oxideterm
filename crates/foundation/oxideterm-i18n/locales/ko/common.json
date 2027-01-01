@@ -1162,6 +1162,7 @@
     "license_label": "라이선스: {{license}}",
     "install_required": "{{name}} 플러그인이 설치되지 않았습니다. 플러그인 마켓에서 설치한 후 다시 시도하세요.",
     "enable_required": "설치된 {{name}} 플러그인을 사용할 수 없습니다. 플러그인 관리자에서 활성화하거나 업데이트한 후 다시 시도하세요.",
+    "enabled_badge": "{{name}} 플러그인 활성화됨",
     "license_not_declared": "명시되지 않음",
     "view_license": "라이선스 보기",
     "third_party_licenses": "타사 라이선스",

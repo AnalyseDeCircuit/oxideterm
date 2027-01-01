@@ -1175,6 +1175,7 @@
     "license_label": "Licencia: {{license}}",
     "install_required": "El complemento {{name}} no está instalado. Instálalo desde el mercado de complementos y vuelve a intentarlo.",
     "enable_required": "El complemento {{name}} instalado no está disponible. Actívalo o actualízalo en el administrador de complementos y vuelve a intentarlo.",
+    "enabled_badge": "Complemento {{name}} activado",
     "license_not_declared": "Sin declarar",
     "view_license": "Ver licencia",
     "third_party_licenses": "Licencias de terceros",

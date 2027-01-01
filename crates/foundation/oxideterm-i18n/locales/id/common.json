@@ -1162,6 +1162,7 @@
     "license_label": "Lisensi: {{license}}",
     "install_required": "Plugin {{name}} belum terpasang. Pasang dari marketplace plugin, lalu coba lagi.",
     "enable_required": "Plugin {{name}} yang terpasang tidak tersedia. Aktifkan atau perbarui di Pengelola Plugin, lalu coba lagi.",
+    "enabled_badge": "Plugin {{name}} aktif",
     "license_not_declared": "Tidak dinyatakan",
     "view_license": "Lihat lisensi",
     "third_party_licenses": "Lisensi pihak ketiga",

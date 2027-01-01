@@ -4254,52 +4254,168 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
-    pub(super) fn render_mosh_plugin_status(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_mosh_plugin_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_terminal_plugin_status(
             self.environment.mosh_available,
-            "mosh_plugin.ready",
-            self.plugin_requirement_message("com.oxideterm.terminal.mosh", "Mosh", cx),
+            "com.oxideterm.terminal.mosh",
+            "Mosh",
             || FormAction::OpenMoshPlugin,
             cx,
         )
     }
 
-    fn render_terminal_plugin_status(
+    pub(super) fn render_terminal_plugin_status(
         &self,
         available: bool,
-        ready_key: &'static str,
-        required_message: String,
+        plugin_id: &str,
+        plugin_name: &str,
+        open_plugin: impl Fn() -> FormAction + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if available {
+            return None;
+        }
+        let installed = self.environment.installed_plugins.contains(plugin_id);
+        let badge_label = self.i18n.t(if installed {
+            "remote_desktop.plugin_status_unavailable"
+        } else {
+            "remote_desktop.plugin_status_not_installed"
+        });
+        let button_label = self.i18n.t(if installed {
+            "remote_desktop.manage_plugin"
+        } else {
+            "remote_desktop.install_plugin"
+        });
+        Some(self.render_plugin_unavailable_banner(
+            badge_label,
+            self.plugin_requirement_message(plugin_id, plugin_name, cx),
+            button_label,
+            open_plugin,
+            cx,
+        ))
+    }
+
+    pub(super) fn render_plugin_unavailable_banner(
+        &self,
+        badge_label: String,
+        message: String,
+        button_label: String,
         open_plugin: impl Fn() -> FormAction + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let warning = self.tokens.ui.warning;
+        let radius = if self.tokens.is_modern_shell() {
+            self.tokens.radii.md
+        } else {
+            self.tokens.radii.sm
+        };
         div()
+            .rounded(px(radius))
+            .border_1()
+            .border_color(rgba((warning << 8) | TAURI_PROMPT_FEEDBACK_BORDER_ALPHA))
+            .bg(rgba((warning << 8) | TAURI_PROMPT_FEEDBACK_ALPHA))
+            .px(px(self.tokens.spacing.three))
+            .py(px(self.tokens.spacing.two))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
-            .child(self.render_connection_hint_with_color(
-                if available {
-                    self.i18n.t(ready_key)
-                } else {
-                    required_message
-                },
-                if available {
-                    self.tokens.ui.success
-                } else {
-                    self.tokens.ui.warning
-                },
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(oxideterm_gpui_ui::status_pill(
+                        &self.tokens,
+                        badge_label,
+                        oxideterm_gpui_ui::StatusPillOptions::new(
+                            oxideterm_gpui_ui::StatusTone::Warning,
+                        )
+                        .compact(),
+                    ))
+                    .child(self.render_connection_hint_with_color(message, self.tokens.ui.text)),
+            )
+            .child(self.workspace_toolbar_action_button(
+                button_label,
+                None,
+                ToolbarButtonOptions::default(),
+                cx.listener(move |this, _event, window, cx| {
+                    this.close_new_connection_form(window, cx);
+                    this.request(open_plugin(), Some(window), cx);
+                }),
             ))
-            .when(!available, |row| {
-                row.child(self.workspace_toolbar_action_button(
-                    self.i18n.t("remote_desktop.manage_plugin"),
-                    None,
-                    ToolbarButtonOptions::default(),
-                    cx.listener(move |this, _event, window, cx| {
-                        this.close_new_connection_form(window, cx);
-                        this.request(open_plugin(), Some(window), cx);
-                    }),
-                ))
+            .into_any_element()
+    }
+
+    pub(super) fn render_footer_plugin_status_chip(
+        &self,
+        id: &'static str,
+        plugin_name: String,
+        open_plugin: impl Fn() -> FormAction + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let tokens = self.tokens;
+        let modern = self.tokens.is_modern_shell();
+        let label = self
+            .i18n
+            .t("plugin.enabled_badge")
+            .replace("{{name}}", &plugin_name);
+        let manage_tip = self.i18n.t("remote_desktop.manage_plugin");
+
+        div()
+            .id(id)
+            .flex_none()
+            .max_w(px(240.0))
+            .h(px(26.0))
+            .px(px(8.0))
+            .when(modern, |chip| chip.rounded_full())
+            .when(!modern, |chip| chip.rounded(px(self.tokens.radii.sm)))
+            .border_1()
+            .border_color(rgba(0x0000_0000))
+            .cursor_pointer()
+            .role(gpui::Role::Button)
+            .aria_label(manage_tip.clone())
+            .tooltip(move |_, cx| {
+                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, manage_tip.clone(), None, cx)
             })
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text_secondary))
+            .hover(move |style| {
+                style
+                    .bg(rgba((theme.bg_hover << 8) | 0xb8))
+                    .border_color(rgba((theme.border << 8) | 0x90))
+                    .text_color(rgb(theme.text))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(rgb(theme.success)),
+            )
+            .child(div().min_w_0().truncate().child(label))
+            .child(Self::render_lucide_icon(
+                LucideIcon::ChevronRight,
+                11.0,
+                rgb(theme.text_muted),
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, window, cx| {
+                    this.close_new_connection_form(window, cx);
+                    this.request(open_plugin(), Some(window), cx);
+                    cx.stop_propagation();
+                }),
+            )
             .into_any_element()
     }
 
@@ -4905,101 +5021,60 @@ impl ConnectionFormView {
             self.i18n.t("ssh.form.ssh_algorithms_default")
         };
 
+        let plugin_unavailable_banner = active_drawer
+            .is_none()
+            .then(|| {
+                let status = match protocol {
+                    oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => {
+                        self.environment.rdp_plugin_status
+                    }
+                    oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
+                        self.environment.vnc_plugin_status
+                    }
+                    oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                        self.environment.spice_plugin_status
+                    }
+                };
+                let protocol_name = protocol.provider_id().to_uppercase();
+                let (badge_label, message, button_label) = match status {
+                    RemoteDesktopPluginStatus::Ready => return None,
+                    RemoteDesktopPluginStatus::NotInstalled => (
+                        self.i18n.t("remote_desktop.plugin_status_not_installed"),
+                        self.i18n
+                            .t("plugin.install_required")
+                            .replace("{{name}}", &protocol_name),
+                        self.i18n.t("remote_desktop.install_plugin"),
+                    ),
+                    RemoteDesktopPluginStatus::Disabled => (
+                        self.i18n.t("remote_desktop.plugin_status_disabled"),
+                        self.i18n
+                            .t("remote_desktop.plugin_disabled")
+                            .replace("{{name}}", &protocol_name),
+                        self.i18n.t("remote_desktop.enable_plugin"),
+                    ),
+                    RemoteDesktopPluginStatus::Unavailable => (
+                        self.i18n.t("remote_desktop.plugin_status_unavailable"),
+                        self.i18n
+                            .t("plugin.enable_required")
+                            .replace("{{name}}", &protocol_name),
+                        self.i18n.t("remote_desktop.manage_plugin"),
+                    ),
+                };
+                Some(self.render_plugin_unavailable_banner(
+                    badge_label,
+                    message,
+                    button_label,
+                    move || FormAction::OpenRemoteDesktopPlugin(protocol),
+                    cx,
+                ))
+            })
+            .flatten();
+
         div()
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .when(active_drawer.is_none(), |col| {
-                col.child({
-                    let status = match protocol {
-                        oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => {
-                            self.environment.rdp_plugin_status
-                        }
-                        oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
-                            self.environment.vnc_plugin_status
-                        }
-                        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
-                            self.environment.spice_plugin_status
-                        }
-                    };
-                    let protocol_name = protocol.provider_id().to_uppercase();
-                    let (badge_label, message, button_label) = match status {
-                        RemoteDesktopPluginStatus::Ready => {
-                            (None, self.i18n.t("remote_desktop.plugin_ready"), None)
-                        }
-                        RemoteDesktopPluginStatus::NotInstalled => (
-                            Some(self.i18n.t("remote_desktop.plugin_status_not_installed")),
-                            self.i18n
-                                .t("plugin.install_required")
-                                .replace("{{name}}", &protocol_name),
-                            Some(self.i18n.t("remote_desktop.install_plugin")),
-                        ),
-                        RemoteDesktopPluginStatus::Disabled => (
-                            Some(self.i18n.t("remote_desktop.plugin_status_disabled")),
-                            self.i18n
-                                .t("remote_desktop.plugin_disabled")
-                                .replace("{{name}}", &protocol_name),
-                            Some(self.i18n.t("remote_desktop.enable_plugin")),
-                        ),
-                        RemoteDesktopPluginStatus::Unavailable => (
-                            Some(self.i18n.t("remote_desktop.plugin_status_unavailable")),
-                            self.i18n
-                                .t("plugin.enable_required")
-                                .replace("{{name}}", &protocol_name),
-                            Some(self.i18n.t("remote_desktop.manage_plugin")),
-                        ),
-                    };
-                    let ready = status == RemoteDesktopPluginStatus::Ready;
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .when_some(badge_label, |row, label| {
-                                    row.child(oxideterm_gpui_ui::status_pill(
-                                        &self.tokens,
-                                        label,
-                                        oxideterm_gpui_ui::StatusPillOptions::new(
-                                            oxideterm_gpui_ui::StatusTone::Warning,
-                                        )
-                                        .compact(),
-                                    ))
-                                })
-                                .child(self.render_connection_hint_with_color(
-                                    message,
-                                    if ready {
-                                        self.tokens.ui.success
-                                    } else {
-                                        self.tokens.ui.warning
-                                    },
-                                )),
-                        )
-                        .when_some(button_label, |row, label| {
-                            row.child(self.workspace_toolbar_action_button(
-                                label,
-                                None,
-                                ToolbarButtonOptions::default(),
-                                cx.listener(move |this, _event, window, cx| {
-                                    this.close_new_connection_form(window, cx);
-                                    this.request(
-                                        FormAction::OpenRemoteDesktopPlugin(protocol),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }),
-                            ))
-                        })
-                })
-            })
+            .when_some(plugin_unavailable_banner, |col, banner| col.child(banner))
             .child({
                 use crate::form_state::ConnectionFormDrawer;
                 match active_drawer {
