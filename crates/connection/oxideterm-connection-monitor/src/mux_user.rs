@@ -145,6 +145,11 @@ fn user_rank(user: &str, login_user: &str) -> u8 {
     }
 }
 
+/// Socket lookup environment shared by background captures and interactive
+/// terminal attach so both address the same tmux socket and Zellij runtime
+/// directory. Single line and free of single quotes for terminal quoting.
+const MUX_SOCKET_ENV_SCRIPT: &str = "r=\"/run/user/$(id -u)\"; if [ -d \"$r/zellij\" ] && [ -w \"$r\" ]; then export XDG_RUNTIME_DIR=\"$r\"; else unset XDG_RUNTIME_DIR; fi; unset ZELLIJ_SOCKET_DIR ZELLIJ_SESSION_NAME ZELLIJ_SESSION_ID ZELLIJ_PANE_ID ZELLIJ TMPDIR;";
+
 /// Normalizes per-user environment inside the sudo child shell (where `id -u`
 /// is already the target uid), not through sudo's `env_keep`/`setenv` which may
 /// be restricted or may keep the invoking user's `XDG_RUNTIME_DIR`.
@@ -158,14 +163,13 @@ fn sudo_user_env_prelude(user: &str) -> String {
     script.push_str(&shell_quote(user));
     script.push_str(
         "; export USER=\"$u\" LOGNAME=\"$u\"; \
-         unset ZELLIJ_SOCKET_DIR ZELLIJ_SESSION_NAME ZELLIJ_SESSION_ID ZELLIJ_PANE_ID ZELLIJ; \
          h=$(getent passwd \"$u\" 2>/dev/null | awk -F: -v u=\"$u\" '$1 == u { print $6; exit }'); \
          if [ -z \"$h\" ]; then h=$(awk -F: -v u=\"$u\" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null); fi; \
          if [ -n \"$h\" ]; then export HOME=\"$h\"; fi; \
-         r=\"/run/user/$(id -u)\"; if [ -d \"$r/zellij\" ] && [ -w \"$r\" ]; then export XDG_RUNTIME_DIR=\"$r\"; else unset XDG_RUNTIME_DIR; fi; \
-         unset TMPDIR; \
-         export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"\n",
+         ",
     );
+    script.push_str(MUX_SOCKET_ENV_SCRIPT);
+    script.push_str(" export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"\n");
     script
 }
 
@@ -203,10 +207,11 @@ pub fn wrap_mux_sudo_command(
 }
 
 /// Interactive terminal variant: sudo prompts directly on the user's PTY. Keep
-/// a single-line `/bin/sh -c` wrapper that prepends the same user-local PATH
-/// directories as the background prelude (`-H` already set `$HOME`), so an
-/// attach of a binary discovered via `~/.cargo/bin` or `~/.local/bin` does not
-/// exit 127 under sudo's `secure_path`. No multi-line prelude is emitted.
+/// a single-line `/bin/sh -c` wrapper that aligns socket lookup environment and
+/// user-local PATH with the background prelude (`-H` already set `$HOME`), so an
+/// attach finds the exact session the list showed instead of looking in a
+/// different runtime or `/tmp` socket directory. Stdin stays open for the PTY
+/// (no `</dev/null` here) and no multi-line prelude is emitted.
 pub fn wrap_mux_sudo_terminal_command(
     target_user: &str,
     inner_command: &str,
@@ -216,7 +221,7 @@ pub fn wrap_mux_sudo_terminal_command(
     command.push_str(&user);
     command.push_str(" -- /bin/sh -c ");
     command.push_str(&shell_quote(&format!(
-        "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; {inner_command}"
+        "{MUX_SOCKET_ENV_SCRIPT} export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; exec {inner_command}"
     )));
     Ok(command)
 }
@@ -326,10 +331,13 @@ mod tests {
 
         let interactive =
             wrap_mux_sudo_terminal_command("ops", "tmux attach-session -t main").unwrap();
-        assert_eq!(
-            interactive,
-            "sudo -H -u ops -- /bin/sh -c 'export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; tmux attach-session -t main'"
-        );
+        assert!(interactive.starts_with("sudo -H -u ops -- /bin/sh -c '"));
+        assert!(interactive.ends_with("exec tmux attach-session -t main'"));
+        assert!(interactive.contains("export XDG_RUNTIME_DIR=\"$r\""));
+        assert!(interactive.contains("unset ZELLIJ_SOCKET_DIR"));
+        assert!(interactive.contains("TMPDIR"));
+        assert!(interactive.contains("$HOME/.local/bin:$HOME/.cargo/bin"));
+        assert!(!interactive.contains("</dev/null"));
         assert!(!interactive.contains('\n'));
         let root_interactive =
             wrap_mux_sudo_terminal_command("root", "tmux attach-session -t main").unwrap();
@@ -734,6 +742,86 @@ exit 0
             "",
             "target command must read /dev/null, never leftover sudo stdin"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_and_capture_wrappers_resolve_identical_socket_env() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let dir = std::env::temp_dir().join(format!(
+            "oxide-mux-env-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sudo_path = dir.join("sudo");
+        std::fs::write(
+            &sudo_path,
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -n|-S|-H) shift ;; -p|-u) shift 2 ;; --) shift; break ;; *) break ;; esac; done\nexec \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&sudo_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let zellij_path = dir.join("zellij-probe");
+        std::fs::write(
+            &zellij_path,
+            "#!/bin/sh\n             printf 'XDG=%s\\n' \"${XDG_RUNTIME_DIR-unset}\"\n             printf 'TMPDIR=%s\\n' \"${TMPDIR-unset}\"\n             printf 'ZELLIJ=%s\\n' \"${ZELLIJ-unset}\"\n             printf 'ZELLIJ_SOCK=%s\\n' \"${ZELLIJ_SOCKET_DIR-unset}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&zellij_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let run_wrapped = |command: &str| {
+            let old_path = std::env::var("PATH").unwrap_or_default();
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(command)
+                .env("PATH", format!("{}:{}", dir.display(), old_path))
+                .env("XDG_RUNTIME_DIR", "/caller-xdg-wrong")
+                .env("TMPDIR", "/caller-tmp-wrong")
+                .env("ZELLIJ", "caller-pane")
+                .env("ZELLIJ_SOCKET_DIR", "/caller-socket-wrong")
+                .output()
+                .unwrap()
+        };
+
+        let probe = zellij_path.display();
+        let capture = wrap_mux_sudo_command(
+            &current_user_name(),
+            &format!("'{probe}'"),
+            MuxSudoMode::NonInteractive,
+        )
+        .unwrap();
+        let terminal =
+            wrap_mux_sudo_terminal_command(&current_user_name(), &format!("'{probe}' attach demo"))
+                .unwrap();
+
+        let capture_out = run_wrapped(&capture);
+        let terminal_out = run_wrapped(&terminal);
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(capture_out.status.success());
+        assert!(terminal_out.status.success());
+        let capture_env = String::from_utf8(capture_out.stdout).unwrap();
+        let terminal_env = String::from_utf8(terminal_out.stdout).unwrap();
+        assert_eq!(capture_env, terminal_env);
+        let lines: Vec<&str> = capture_env.lines().collect();
+        assert_eq!(lines.len(), 4);
+        let expected_uid = current_uid();
+        let runtime_dir = format!("/run/user/{expected_uid}");
+        let expected_xdg = if std::path::Path::new(&format!("{runtime_dir}/zellij")).is_dir() {
+            format!("XDG={runtime_dir}")
+        } else {
+            "XDG=unset".to_owned()
+        };
+        assert_eq!(lines[0], expected_xdg);
+        assert_eq!(lines[1], "TMPDIR=unset");
+        assert_eq!(lines[2], "ZELLIJ=unset");
+        assert_eq!(lines[3], "ZELLIJ_SOCK=unset");
     }
 
     #[cfg(unix)]
