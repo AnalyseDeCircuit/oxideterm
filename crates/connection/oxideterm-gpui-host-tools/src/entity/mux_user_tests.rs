@@ -220,11 +220,7 @@ fn mux_sudo_capture_decorator_uses_stdin_for_password_and_flags_stderr() {
     {
         let secret_calls = inner_recorder.secret_calls.lock().unwrap();
         assert_eq!(secret_calls.len(), 1);
-        assert!(
-            secret_calls[0]
-                .0
-                .starts_with("env LC_MESSAGES=C sudo -S -p ")
-        );
+        assert!(secret_calls[0].0.starts_with("env LC_ALL=C sudo -S -p "));
         assert_eq!(secret_calls[0].1, b"stdin-pw\n");
     }
     assert_eq!(

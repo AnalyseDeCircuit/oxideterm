@@ -162,7 +162,7 @@ fn sudo_user_env_prelude(user: &str) -> String {
     let mut script = String::from("u=");
     script.push_str(&shell_quote(user));
     script.push_str(
-        "; export USER=\"$u\" LOGNAME=\"$u\"; \
+        "; unset LC_ALL; export USER=\"$u\" LOGNAME=\"$u\"; \
          h=$(getent passwd \"$u\" 2>/dev/null | awk -F: -v u=\"$u\" '$1 == u { print $6; exit }'); \
          if [ -z \"$h\" ]; then h=$(awk -F: -v u=\"$u\" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null); fi; \
          if [ -n \"$h\" ]; then export HOME=\"$h\"; fi; \
@@ -190,17 +190,27 @@ pub fn wrap_mux_sudo_command(
     mode: MuxSudoMode,
 ) -> Result<String, String> {
     let user = validate_mux_sudo_user(target_user)?;
+    // LC_ALL=C overrides any inherited non-English LC_ALL so sudo diagnostics
+    // stay English for stderr classification (LC_MESSAGES alone loses to LC_ALL).
+    // Prelude unsets LC_ALL so inner tmux/zellij do not inherit C locale (tmux
+    // 3.8 rewrites tab separators to '_' specifically when LC_ALL=C is set).
     let mut command = match mode {
-        MuxSudoMode::NonInteractive => "env LC_MESSAGES=C sudo -n -H".to_owned(),
+        MuxSudoMode::NonInteractive => "env LC_ALL=C sudo -n -H".to_owned(),
         MuxSudoMode::PasswordStdin => {
-            format!("env LC_MESSAGES=C sudo -S -p {MUX_SUDO_PROMPT_SENTINEL} -H")
+            format!("env LC_ALL=C sudo -S -p {MUX_SUDO_PROMPT_SENTINEL} -H")
         }
     };
     // Pass `-u` even for root: sudoers `runas_default` may otherwise select a
     // non-root account when the flag is omitted.
     command.push_str(" -u ");
     command.push_str(&user);
-    let script = with_user_env_script(inner_command, &user);
+    let mut script = with_user_env_script(inner_command, &user);
+    if mode == MuxSudoMode::PasswordStdin {
+        // sudo finishes reading the password before spawning this shell. Close
+        // stdin for the whole prelude (getent/awk/id) so helpers cannot read any
+        // unread password bytes left in the pipe.
+        script.insert_str(0, "exec </dev/null\n");
+    }
     command.push_str(" -- /bin/sh -c ");
     command.push_str(&shell_quote(&script));
     Ok(command)
@@ -304,7 +314,7 @@ mod tests {
         let non_interactive =
             wrap_mux_sudo_command("root", "tmux list-sessions", MuxSudoMode::NonInteractive)
                 .unwrap();
-        assert!(non_interactive.starts_with("env LC_MESSAGES=C sudo -n -H -u root -- /bin/sh -c "));
+        assert!(non_interactive.starts_with("env LC_ALL=C sudo -n -H -u root -- /bin/sh -c "));
         assert!(non_interactive.contains("tmux list-sessions"));
         assert!(non_interactive.contains("XDG_RUNTIME_DIR"));
 
@@ -313,7 +323,7 @@ mod tests {
         let password_prefix = password.split(" -- ").next().unwrap();
         assert_eq!(
             password_prefix,
-            format!("env LC_MESSAGES=C sudo -S -p {MUX_SUDO_PROMPT_SENTINEL} -H -u ops")
+            format!("env LC_ALL=C sudo -S -p {MUX_SUDO_PROMPT_SENTINEL} -H -u ops")
         );
         assert!(password.contains("tmux list-sessions"));
 
@@ -323,7 +333,7 @@ mod tests {
             MuxSudoMode::NonInteractive,
         )
         .unwrap();
-        assert!(quoted.starts_with("env LC_MESSAGES=C sudo -n -H -u ops -- /bin/sh -c '"));
+        assert!(quoted.starts_with("env LC_ALL=C sudo -n -H -u ops -- /bin/sh -c '"));
         assert!(
             quoted.contains("'\"'\"'"),
             "inner single quotes must be POSIX-escaped: {quoted}"
@@ -385,13 +395,14 @@ mod tests {
     fn sudo_user_env_prelude_executes_and_resolves_current_user_home() {
         let user = current_user_name();
         let script = with_user_env_script(
-            "printf '%s|%s|%s' \"$HOME\" \"$USER\" \"${XDG_RUNTIME_DIR-unset}\"",
+            "printf '%s|%s|%s|%s' \"$HOME\" \"$USER\" \"${XDG_RUNTIME_DIR-unset}\" \"${LC_ALL-unset}\"",
             &user,
         );
         let output = std::process::Command::new("/bin/sh")
             .arg("-c")
             .arg(&script)
             .env("XDG_RUNTIME_DIR", "/nonexistent-xdg-for-test")
+            .env("LC_ALL", "C")
             .output()
             .expect("run sh");
         assert!(
@@ -406,6 +417,11 @@ mod tests {
         let xdg = parts.next().unwrap_or("");
         assert!(!home.is_empty() && home.starts_with('/'));
         assert_eq!(name, user);
+        assert_eq!(
+            parts.next(),
+            Some("unset"),
+            "inner command must not inherit LC_ALL=C"
+        );
         let expected_xdg = format!("/run/user/{}", current_uid());
         if std::path::Path::new(&expected_xdg).join("zellij").is_dir() {
             assert_eq!(xdg, expected_xdg);
@@ -547,12 +563,11 @@ mod tests {
         let tmux_path = dir.join("tmux");
         // Emit one session/window/pane in tmux's -F format requested by the caller.
         let tmux_body = r#"#!/bin/sh
-for last; do :; done
 case "$*" in
   *" -V"*) echo "tmux 3.3a" ;;
-  *list-sessions*) printf 's1\tmain\t1\t1\t2\t100\n' ;;
-  *list-windows*) printf 'w1\t1\tmain\t2\t1\tlayout\n' ;;
-  *list-panes*) printf '%%1\t1\t1\tzsh\t/home/t\t\t\t123\t80\t24\n' ;;
+  *list-sessions*) printf 'SESSION\t|\t$0\t|\tdev-sess\t|\t1\t|\t0\t|\t100\t|\t100\n' ;;
+  *list-windows*) printf 'WINDOW\t|\t$0\t|\t@1\t|\t2\t|\teditor\t|\t1\t|\t1\t|\tlayout\t|\t100\n' ;;
+  *list-panes*) printf 'PANE\t|\t$0\t|\t@1\t|\t%%1\t|\t0\t|\tzsh\t|\t/home/dev\t|\t1\t|\t4242\t|\t120x40\n' ;;
 esac
 exit 0
 "#;
@@ -595,6 +610,23 @@ exit 0
             None,
             "stderr={stderr}"
         );
+        let snap = crate::tmux::tmux_capture_snapshot(&stdout, &stderr, out.status.code());
+        assert!(
+            matches!(
+                snap.status,
+                crate::tmux::ResourceTmuxStatus::Available { .. }
+            ),
+            "stderr={stderr} stdout={stdout}"
+        );
+        assert_eq!(snap.sessions.len(), 1, "stdout={stdout}");
+        assert_eq!(snap.sessions[0].id, "$0");
+        assert_eq!(snap.sessions[0].name, "dev-sess");
+        assert_eq!(snap.windows.len(), 1);
+        assert_eq!(snap.windows[0].name, "editor");
+        assert_eq!(snap.windows[0].index, 2);
+        assert_eq!(snap.panes.len(), 1);
+        assert_eq!(snap.panes[0].command, "zsh");
+        assert_eq!(snap.panes[0].size, "120x40");
     }
 
     #[cfg(unix)]
@@ -714,6 +746,16 @@ exit 0
              exec \"$@\"\n";
         std::fs::write(&sudo_path, sudo_body).unwrap();
         std::fs::set_permissions(&sudo_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let getent_path = dir.join("getent");
+        std::fs::write(
+            &getent_path,
+            format!(
+                "#!/bin/sh\nIFS= read -r line || true\nprintf '%s' \"$line\" > '{}'/getent_stdin.txt\nexit 0\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&getent_path, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let wrapped =
             wrap_mux_sudo_command("targetuser", "cat", MuxSudoMode::PasswordStdin).unwrap();
@@ -734,6 +776,7 @@ exit 0
             .write_all(b"login-sudo-secret-9\n")
             .unwrap();
         let out = child.wait_with_output().unwrap();
+        let getent_read = std::fs::read_to_string(dir.join("getent_stdin.txt")).unwrap_or_default();
         std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(out.status.code(), Some(0));
@@ -741,6 +784,10 @@ exit 0
             String::from_utf8_lossy(&out.stdout),
             "",
             "target command must read /dev/null, never leftover sudo stdin"
+        );
+        assert_eq!(
+            getent_read, "",
+            "prelude helpers must not read leftover password stdin"
         );
     }
 
