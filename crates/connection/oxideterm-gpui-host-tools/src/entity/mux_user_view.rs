@@ -102,7 +102,8 @@ impl HostToolsEntity {
             .id("host-mux-user-dropdown")
             .w_full();
 
-        if user.loading && user.users.is_empty() {
+        let loading = user.list_task.is_some();
+        if loading && user.users.is_empty() {
             popup = popup.child(
                 div()
                     .px_2()
@@ -179,8 +180,8 @@ impl HostToolsEntity {
                         false,
                         false,
                     ),
-                    user.loading,
-                    user.loading,
+                    loading,
+                    loading,
                     cx.listener(|this, _event, _window, cx| {
                         this.host_tmux.user.menu_open = false;
                         this.refresh_mux_user_list(cx);

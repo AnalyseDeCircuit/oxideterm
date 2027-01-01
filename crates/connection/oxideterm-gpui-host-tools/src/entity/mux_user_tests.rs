@@ -762,7 +762,11 @@ fn mux_verify_caches_only_passwords_sudo_actually_challenged() {
 fn mux_prompt_cancel_and_transport_change_clear_sudo_dialog_and_passwords(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (entity, _id) = fixture_entity_with_remote(cx, "Linux");
+    // Keep both workers queued until the transport has been replaced.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
     entity.update(cx, |host, cx| {
         host.select_mux_user("bob", cx);
         host.host_tmux
@@ -786,6 +790,21 @@ fn mux_prompt_cancel_and_transport_change_clear_sudo_dialog_and_passwords(
             .user
             .sudo_passwords
             .insert("bob".into(), Zeroizing::new("second-pw".into()));
+        host.lifecycle_runtime = Some(runtime.handle().clone());
+        host.refresh_mux_user_list(cx);
+        assert!(host.host_tmux.user.list_task.is_some());
+        let list_epoch = host.host_tmux.user.list_epoch;
+        host.open_mux_sudo_dialog_inner("bob", None, cx);
+        host.ui.host_mux_sudo_dialog.as_mut().unwrap().password = Zeroizing::new("pending".into());
+        host.submit_mux_sudo_password(cx);
+        assert!(
+            host.ui
+                .host_mux_sudo_dialog
+                .as_ref()
+                .unwrap()
+                .verify_task
+                .is_some()
+        );
         let epoch_before = host.host_tmux.user.epoch;
         host.invalidate_mux_sudo_for_transport_change(cx);
         assert!(host.host_tmux.user.sudo_passwords.is_empty());
@@ -793,6 +812,21 @@ fn mux_prompt_cancel_and_transport_change_clear_sudo_dialog_and_passwords(
         assert!(host.ui.host_mux_sudo_dialog.is_none());
         assert!(!host.host_tmux.user.prompt_dismissed);
         assert_eq!(host.host_tmux.user.selected_user.as_deref(), Some("bob"));
+        assert!(host.host_tmux.user.list_task.is_none());
+        assert_ne!(host.host_tmux.user.list_epoch, list_epoch);
+        host.refresh_mux_user_list(cx);
+        assert!(host.host_tmux.user.list_task.is_some());
+        host.finish_mux_sudo_verify(
+            &id,
+            "bob",
+            epoch_before,
+            None,
+            Some((Zeroizing::new("old-transport".into()), Ok(true))),
+            cx,
+        );
+        assert!(!host.host_tmux.user.sudo_passwords.contains_key("bob"));
+        host.pause_page_reads(cx);
+        assert!(host.host_tmux.user.list_task.is_none());
     });
 }
 

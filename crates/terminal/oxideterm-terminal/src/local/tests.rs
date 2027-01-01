@@ -69,15 +69,7 @@ mod tests {
                 if text.contains(expected) {
                     break;
                 }
-                // Activity notifications coalesce in a 1-slot channel and can be
-                // consumed before their frame lands in the shared snapshot; a
-                // short fallback re-read avoids hanging on a dropped edge while
-                // still waking immediately on normal notifications.
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(50),
-                    activity.notified(),
-                )
-                .await;
+                assert!(activity.notified().await);
             }
         })
         .await

@@ -123,6 +123,7 @@ impl HostToolsEntity {
             self.dismiss_service_logs_dialog(cx);
         }
         if clear(Tmux) {
+            self.cancel_mux_user_list();
             self.host_tmux.snapshot_running = None;
             self.host_tmux.snapshot_in_flight = false;
             crate::multiplexer::MuxPanel::cancel(&mut self.host_tmux.mux.snapshot_task);

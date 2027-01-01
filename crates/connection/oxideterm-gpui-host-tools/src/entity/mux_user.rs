@@ -5,6 +5,8 @@ use oxideterm_connection_monitor::mux_user::{
     classify_mux_sudo_stderr, mux_sudo_stdin_payload, parse_mux_user_directory,
     validate_mux_sudo_user, wrap_mux_sudo_command, wrap_mux_sudo_terminal_command,
 };
+#[cfg(not(target_family = "wasm"))]
+use tokio_util::task::AbortOnDropHandle;
 use zeroize::{Zeroize, Zeroizing};
 
 const MUX_USER_LIST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -237,6 +239,10 @@ impl HostToolsEntity {
             return;
         }
         if self.host_tmux.user.host.as_deref() == Some(connection_id) {
+            // Resume an interrupted initial lookup, not a failed request.
+            if self.host_tmux.user.login_user.is_none() && !self.host_tmux.user.failed {
+                self.ensure_mux_user_list(false, cx);
+            }
             return;
         }
         let switching_away = self.host_tmux.user.host.is_some();
@@ -270,6 +276,7 @@ impl HostToolsEntity {
     /// sudo secrets and open dialogs belong to the old transport. Keep the user
     /// list and selected user so the next refresh re-authorizes cleanly.
     pub(super) fn invalidate_mux_sudo_for_transport_change(&mut self, cx: &mut Context<Self>) {
+        self.cancel_mux_user_list();
         self.host_tmux.user.epoch = self.host_tmux.user.epoch.wrapping_add(1);
         self.host_tmux.user.sudo_passwords.clear();
         self.host_tmux.user.sudo_error = None;
@@ -446,6 +453,14 @@ impl HostToolsEntity {
         self.ensure_mux_user_list(true, cx);
     }
 
+    pub(super) fn cancel_mux_user_list(&mut self) {
+        let user = &mut self.host_tmux.user;
+        if user.list_task.take().is_some() {
+            // A result already queued for this connection belongs to the old transport.
+            user.list_epoch = user.list_epoch.wrapping_add(1);
+        }
+    }
+
     pub(crate) fn ensure_mux_user_list(&mut self, force: bool, cx: &mut Context<Self>) {
         #[cfg(target_family = "wasm")]
         {
@@ -458,7 +473,9 @@ impl HostToolsEntity {
             let Some(connection_id) = self.host_tmux.user.host.clone() else {
                 return;
             };
-            if !self.mux_user_selector_supported(&connection_id) || self.host_tmux.user.loading {
+            if !self.mux_user_selector_supported(&connection_id)
+                || self.host_tmux.user.list_task.is_some()
+            {
                 return;
             }
             if !force && self.host_tmux.user.login_user.is_some() {
@@ -478,10 +495,10 @@ impl HostToolsEntity {
             };
             let list_epoch = self.host_tmux.user.list_epoch.wrapping_add(1);
             self.host_tmux.user.list_epoch = list_epoch;
-            self.host_tmux.user.loading = true;
             self.host_tmux.user.failed = false;
             let command = build_mux_user_list_command();
-            let join = runtime.spawn(async move {
+            // Dropping the foreground task must also stop the underlying SSH read.
+            let join = AbortOnDropHandle::new(runtime.spawn(async move {
                 let mut details = SnapshotDetails::default();
                 target
                     .capture_observed(
@@ -491,14 +508,13 @@ impl HostToolsEntity {
                         &mut details.ssh,
                     )
                     .await
-            });
-            cx.spawn(async move |weak, cx| {
+            }));
+            self.host_tmux.user.list_task = Some(cx.spawn(async move |weak, cx| {
                 let result = join.await.ok();
                 let _ = weak.update(cx, |entity, cx| {
                     entity.finish_mux_user_list(&connection_id, list_epoch, result, cx);
                 });
-            })
-            .detach();
+            }));
             cx.notify();
         }
     }
@@ -518,7 +534,7 @@ impl HostToolsEntity {
             }
             return;
         }
-        self.host_tmux.user.loading = false;
+        self.host_tmux.user.list_task = None;
         match result {
             Some(Ok(mut output)) if !output.truncated && output.exit_code == Some(0) => {
                 let parsed = parse_mux_user_directory(&output.stdout);
@@ -583,6 +599,8 @@ impl HostToolsEntity {
             password: Zeroizing::new(String::new()),
             error,
             submitting: false,
+            #[cfg(not(target_family = "wasm"))]
+            verify_task: None,
             selected_credential: None,
             credentials,
         });
@@ -754,7 +772,10 @@ impl HostToolsEntity {
 
             self.host_tmux.user.epoch = self.host_tmux.user.epoch.wrapping_add(1);
             let epoch = self.host_tmux.user.epoch;
-            let join = runtime.spawn(async move {
+            let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut() else {
+                return true;
+            };
+            let join = AbortOnDropHandle::new(runtime.spawn(async move {
                 let mut report = oxideterm_ssh::SshSnapshotDiagnostics::default();
                 let captured = inner
                     .capture_input_observed(
@@ -778,8 +799,8 @@ impl HostToolsEntity {
                     Err(_) => Err(MuxSudoFailure::PasswordRequired),
                 };
                 (password, outcome)
-            });
-            cx.spawn(async move |weak, cx| {
+            }));
+            dialog.verify_task = Some(cx.spawn(async move |weak, cx| {
                 let result = join.await.ok();
                 let _ = weak.update(cx, |entity, cx| {
                     entity.finish_mux_sudo_verify(
@@ -791,8 +812,7 @@ impl HostToolsEntity {
                         cx,
                     );
                 });
-            })
-            .detach();
+            }));
             cx.notify();
             true
         }
@@ -815,28 +835,26 @@ impl HostToolsEntity {
             && self.host_tmux.user.host.as_deref() == Some(connection_id)
             && self.host_tmux.user.selected_user.as_deref() == Some(target_user)
             && current_transport == verify_transport;
+        let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut() else {
+            return;
+        };
+        if !current
+            || !dialog.submitting
+            || dialog.connection_id != connection_id
+            || dialog.target_user != target_user
+        {
+            return;
+        }
+        dialog.verify_task = None;
+        dialog.submitting = false;
+        dialog.password.zeroize();
         let Some((password, outcome)) = result else {
-            if current {
-                // Verification worker panicked or was cancelled: release the
-                // still-current dialog for a retry instead of leaving Submit
-                // disabled. Stale join failures must not touch newer dialogs.
-                if let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut()
-                    && dialog.target_user == target_user
-                {
-                    dialog.password.zeroize();
-                    dialog.submitting = false;
-                    dialog.error = Some(MuxSudoFailure::PasswordRequired);
-                    self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
-                }
-            }
+            // Only the dialog that owned the failed worker can be retried.
+            dialog.error = Some(MuxSudoFailure::PasswordRequired);
+            self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
             cx.notify();
             return;
         };
-        if !current {
-            // `password` is Zeroizing and wipes on drop here.
-            drop(password);
-            return;
-        }
         match outcome {
             Ok(password_challenged) => {
                 if password_challenged {
@@ -852,9 +870,7 @@ impl HostToolsEntity {
                 }
                 self.host_tmux.user.prompt_dismissed = false;
                 self.host_tmux.user.sudo_error = None;
-                if let Some(mut dialog) = self.ui.host_mux_sudo_dialog.take() {
-                    dialog.password.zeroize();
-                }
+                self.ui.host_mux_sudo_dialog = None;
                 if self
                     .ui
                     .input_is_focused(HostToolsTextInput::MuxSudoPassword)
@@ -867,21 +883,8 @@ impl HostToolsEntity {
                 drop(password);
                 self.host_tmux.user.sudo_passwords.remove(target_user);
                 self.host_tmux.user.sudo_error = Some(kind);
-                if let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut()
-                    && dialog.target_user == target_user
-                {
-                    dialog.password.zeroize();
-                    dialog.submitting = false;
-                    dialog.error = Some(kind);
-                    self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
-                } else if !self.host_tmux.user.prompt_dismissed
-                    && matches!(
-                        kind,
-                        MuxSudoFailure::PasswordRequired | MuxSudoFailure::AuthFailed
-                    )
-                {
-                    self.open_mux_sudo_dialog_inner(target_user, Some(kind), cx);
-                }
+                dialog.error = Some(kind);
+                self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
             }
         }
         cx.notify();
@@ -1077,6 +1080,10 @@ impl HostToolsEntity {
                 {
                     dialog.error = Some(failure.kind);
                     dialog.submitting = false;
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        dialog.verify_task = None;
+                    }
                 }
             }
         }

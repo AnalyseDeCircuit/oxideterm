@@ -1841,7 +1841,7 @@ pub struct MuxUserPanelState {
     pub login_user: Option<String>,
     pub users: Vec<String>,
     pub selected_user: Option<String>,
-    pub loading: bool,
+    pub(crate) list_task: Option<gpui::Task<()>>,
     pub failed: bool,
     pub menu_open: bool,
     /// Session-only verified sudo passwords per target user for this host.
@@ -1864,7 +1864,7 @@ impl MuxUserPanelState {
             login_user: None,
             users: Vec::new(),
             selected_user: None,
-            loading: false,
+            list_task: None,
             failed: false,
             menu_open: false,
             sudo_passwords: std::collections::HashMap::new(),
@@ -1897,7 +1897,7 @@ impl std::fmt::Debug for MuxUserPanelState {
             .field("login_user", &self.login_user)
             .field("users", &self.users)
             .field("selected_user", &self.selected_user)
-            .field("loading", &self.loading)
+            .field("loading", &self.list_task.is_some())
             .field("failed", &self.failed)
             .field("menu_open", &self.menu_open)
             .field("cached_sudo_users", &self.sudo_passwords.len())
@@ -1915,6 +1915,8 @@ pub struct MuxSudoDialog {
     pub password: zeroize::Zeroizing<String>,
     pub error: Option<oxideterm_connection_monitor::mux_user::MuxSudoFailure>,
     pub submitting: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) verify_task: Option<gpui::Task<()>>,
     pub selected_credential: Option<usize>,
     pub credentials: Vec<MuxSudoCredentialChoice>,
 }
