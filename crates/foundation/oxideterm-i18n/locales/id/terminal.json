@@ -807,10 +807,18 @@
       "emulation_submenu": "Mode terminal",
       "emulation_live_section": "Emulasi lokal (langsung)",
       "term_reconnect_section": "TERM (sambung ulang berikutnya)",
-      "term_reconnect_apply": "Hubungkan ulang untuk menerapkan TERM"
+      "term_reconnect_apply": "Hubungkan ulang untuk menerapkan TERM",
+      "command_outline": "Kerangka perintah"
     },
     "encoding_hint": {
       "detected": "Keluaran non-UTF-8 terdeteksi"
+    },
+    "outline": {
+      "title": "Kerangka perintah",
+      "filter_all": "Semua",
+      "filter_failed": "Gagal",
+      "filter_running": "Berjalan",
+      "empty_command": "(Perintah)"
     }
   },
   "search": {

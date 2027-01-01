@@ -1,6 +1,86 @@
 use super::{content, records::*, *};
+use crate::{
+    ConversationSearchHit, ConversationSearchQuery, conversation_workbench::ConversationMatch,
+};
 
 impl ConversationStore {
+    pub fn search_conversations(
+        &self,
+        query: &ConversationSearchQuery,
+    ) -> Result<Vec<ConversationSearchHit>> {
+        let guard = self.db.read();
+        let tx = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("History database is unavailable"))?
+            .begin_read()?;
+        let heads = tx.open_table(HEADS)?;
+        let mut candidates = Vec::new();
+        let mut collect = |bytes: &[u8]| -> Result<()> {
+            let head: ConversationHead = rmp_serde::from_slice(bytes)?;
+            if query.includes(&head.conversation) {
+                candidates.push(head);
+            }
+            Ok(())
+        };
+        if let Some(archived) = query.archived {
+            let group = u8::from(archived);
+            let index = tx.open_table(ARCHIVED_UPDATED)?;
+            for row in index.range((group, i64::MIN, "")..(group + 1, i64::MIN, ""))? {
+                if let Some(value) = heads.get(row?.0.value().2)? {
+                    collect(value.value())?;
+                }
+            }
+        } else {
+            for row in heads.iter()? {
+                collect(row?.1.value())?;
+            }
+        }
+        candidates.sort_unstable_by(|a, b| {
+            let a = &a.conversation;
+            let b = &b.conversation;
+            (b.pinned, b.updated_at_ms, &b.id).cmp(&(a.pinned, a.updated_at_ms, &a.id))
+        });
+        let terms = query.terms();
+        let limit = query.result_limit();
+        if terms.is_empty() {
+            candidates.truncate(limit);
+        }
+        let mut hits = Vec::new();
+        for head in candidates {
+            let mut candidate = ConversationMatch::new(head, &terms);
+            if let Some(head) = candidate.needs_body() {
+                let id = head.conversation.id.clone();
+                let rows = super::store::range_descriptors(
+                    &tx,
+                    &id,
+                    &head.active_branch,
+                    0,
+                    u64::MAX,
+                    200,
+                    true,
+                )?;
+                for row in rows {
+                    // A missing body should not hide older matches or unrelated conversations.
+                    let Ok(text) = self.read_message_content(&tx, &id, &row.storage_id) else {
+                        continue;
+                    };
+                    candidate.check_message(&row.id, &text);
+                    if candidate.needs_body().is_none() {
+                        break;
+                    }
+                }
+            }
+            if let Some(hit) = candidate.finish() {
+                hits.push(hit);
+            }
+        }
+        if !terms.is_empty() {
+            ConversationSearchHit::sort(&mut hits);
+            hits.truncate(limit);
+        }
+        Ok(hits)
+    }
+
     /// Export expands all messages and archive references, independently of UI and model budgets.
     pub fn export_conversation(&self, conversation: &str, branch: &str) -> Result<AiConversation> {
         let guard = self.db.read();

@@ -48,7 +48,7 @@ fn leading_edge_notifies_after_wheel_and_scrollbar_updates_release_the_strip(
                     active_background: rgb(0),
                     idle_background: rgb(0),
                     translucent: true,
-                    in_titlebar: true,
+                    placement: TabStripPlacement::Titlebar,
                     leading_margin: 0.,
                     filler: None,
                     quick_actions: None,

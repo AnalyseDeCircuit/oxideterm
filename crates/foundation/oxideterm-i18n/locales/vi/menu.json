@@ -8,6 +8,8 @@
     "hide_main_window": "Ẩn cửa sổ chính",
     "quit": "Thoát OxideTerm",
     "confirm_quit": "Thoát OxideTerm? Tất cả phiên terminal và kết nối đang hoạt động sẽ bị đóng.",
+    "confirm_quit_restore_layout": "Bố cục thẻ sẽ được khôi phục ở lần mở tiếp theo.",
+    "confirm_quit_restore_reconnect": "Thẻ sẽ được khôi phục và tự kết nối lại khi mở lại.",
     "unlock_to_finish_quit": "Mở khóa để lưu hoặc hủy các thay đổi trước khi thoát.",
     "edit": "Chỉnh sửa",
     "cut": "Cắt",

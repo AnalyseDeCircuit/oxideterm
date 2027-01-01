@@ -1536,6 +1536,7 @@ impl Workspace {
             ));
         ShellContent::Frame(ShellFrameSlots {
             root,
+            workbench_tint: None,
             background: self
                 .window_wallpaper()
                 .and_then(|bg| self.wallpaper_layer(bg)),
@@ -2027,8 +2028,13 @@ impl Workspace {
                 rgb(t.ui.shell_bg())
             },
             translucent: self.window_wallpaper().is_some(),
-            in_titlebar: t.is_modern_shell()
-                && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode,
+            placement: if t.is_modern_shell()
+                && !self.settings.read(cx).settings(cx).sidebar_ui.zen_mode
+            {
+                TabStripPlacement::Titlebar
+            } else {
+                TabStripPlacement::WindowChrome
+            },
             leading_margin: 0.,
             filler: None,
             quick_actions,

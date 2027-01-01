@@ -892,7 +892,11 @@ impl BackgroundPage<'_> {
         let thumbnails = visible_paths
             .into_iter()
             .map(|image_path| {
-                self.background_thumbnail(image_path, current == Some(image_path), cx)
+                self.background_thumbnail(
+                    image_path,
+                    style.enabled && current == Some(image_path),
+                    cx,
+                )
             })
             .collect();
 
@@ -1047,7 +1051,10 @@ impl BackgroundPage<'_> {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                self.edit(move |style| style.image = Some(image_path.clone())),
+                self.edit(move |style| {
+                    style.image = Some(image_path.clone());
+                    style.enabled = true;
+                }),
             )
             .into_any_element()
     }

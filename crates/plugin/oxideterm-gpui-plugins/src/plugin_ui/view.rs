@@ -76,7 +76,7 @@ impl RenderOnce for ControlSurface {
     }
 }
 
-struct ControlPanel(ControlSurface);
+pub(super) struct ControlPanel(ControlSurface);
 impl std::ops::Deref for ControlPanel {
     type Target = ControlSurface;
     fn deref(&self) -> &Self::Target {
@@ -89,13 +89,13 @@ impl Render for ControlPanel {
     }
 }
 impl ControlPanel {
-    fn plugin_ui_state<'a>(&self, cx: &'a App) -> &'a NativePluginUiState {
+    pub(super) fn plugin_ui_state<'a>(&self, cx: &'a App) -> &'a NativePluginUiState {
         // IME and render adapters access the Entity-owned control state without
         // keeping a second workspace copy of secret-bearing drafts.
         self.plugin_entity.read(cx).ui_state()
     }
 
-    fn update_plugin_ui_state<R>(
+    pub(super) fn update_plugin_ui_state<R>(
         &self,
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut NativePluginUiState) -> R,
@@ -160,18 +160,58 @@ impl ControlPanel {
         self.update_plugin_ui_state(cx, |ui| {
             ui.finish_surface_render(plugin_id, surface_kind, surface_id, render_generation);
         });
-        body.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _event, _window, cx| {
-                this.host.blur(cx);
-                this.update_plugin_ui_state(cx, |ui| ui.open_select = None);
-                this.host.refresh(cx);
-            }),
-        )
-        .into_any_element()
+        let split_drag_cursor = self.plugin_ui_state(cx).is_dragging_split();
+        let active_menu = self.render_active_menu_overlay(cx);
+        body.relative()
+            .when_some(split_drag_cursor, |el, vertical| {
+                el.cursor(if vertical {
+                    CursorStyle::ResizeRow
+                } else {
+                    CursorStyle::ResizeColumn
+                })
+            })
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if this
+                    .update_plugin_ui_state(cx, |ui| ui.update_split_drag(event.position))
+                    .is_some()
+                {
+                    this.host.refresh(cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    if let Some((ctx, size)) =
+                        this.update_plugin_ui_state(cx, |ui| ui.finish_split_drag())
+                    {
+                        if let Some(ctx) = ctx {
+                            this.host.dispatch(
+                                ctx,
+                                "resize",
+                                serde_json::json!({ "size": size }),
+                                cx,
+                            );
+                        }
+                        this.host.refresh(cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    this.host.blur(cx);
+                    this.update_plugin_ui_state(cx, |ui| {
+                        ui.open_select = None;
+                        ui.close_menu_overlay();
+                    });
+                    this.host.refresh(cx);
+                }),
+            )
+            .children(active_menu)
+            .into_any_element()
     }
 
-    fn render_nested_controls(
+    pub(super) fn render_nested_controls(
         &self,
         plugin_id: &str,
         surface_kind: &'static str,
@@ -199,7 +239,7 @@ impl ControlPanel {
         .render_controls(section_id, controls)
     }
 
-    fn render_nested_control(
+    pub(super) fn render_nested_control(
         &self,
         plugin_id: &str,
         surface_kind: &'static str,
@@ -266,6 +306,63 @@ impl ControlPanel {
                 )
                 .map(|view| div().w_full().min_w_0().child(view).into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
+            "split" => self.render_native_plugin_resizable_split(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "scroll" => self.render_native_plugin_scroll_container(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "menuButton" | "menu-button" => self.render_native_plugin_menu_button(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "contextMenu" | "context-menu" => self.render_native_plugin_context_menu(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                cx,
+            ),
+            "modal" => self.render_native_plugin_modal_or_drawer(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                false,
+                cx,
+            ),
+            "drawer" => self.render_native_plugin_modal_or_drawer(
+                plugin_id,
+                surface_kind,
+                surface_id,
+                section_id,
+                control,
+                render_generation,
+                true,
+                cx,
+            ),
+            "chart" => self.render_native_plugin_chart(control),
             "button" | "iconButton" | "icon-button" => self.render_native_plugin_button_control(
                 plugin_id,
                 surface_kind,
@@ -426,7 +523,7 @@ impl ControlPanel {
 
                 let (key, state, rows, selected) = self.plugin_entity.update(cx, |entity, cx| {
                     entity.ui_state_mut().native_plugin_data_view(
-                        context,
+                        context.clone(),
                         &self.schema,
                         control,
                         render_generation,
@@ -441,13 +538,56 @@ impl ControlPanel {
                         this.set_native_plugin_ui_control_value(key, value, cx)
                     });
                 });
+                let activate_owner = cx.weak_entity();
+                let activate_context = context.clone();
+                let on_activate = Rc::new(move |value, cx: &mut App| {
+                    let _ = activate_owner.update(cx, |this, cx| {
+                        this.host
+                            .dispatch(activate_context.clone(), "activate", value, cx);
+                    });
+                });
+                let on_context_menu = control
+                    .menu_items
+                    .as_ref()
+                    .filter(|items| !items.is_empty() && !control.disabled)
+                    .zip(key)
+                    .map(|(items, key)| {
+                        let menu_owner = cx.weak_entity();
+                        let menu_context = context;
+                        let menu_items = items.clone();
+                        Rc::new(
+                            move |row_key: serde_json::Value,
+                                  position: Point<Pixels>,
+                                  cx: &mut App| {
+                                let _ = menu_owner.update(cx, |this, cx| {
+                                    this.update_plugin_ui_state(cx, |ui| {
+                                        ui.open_menu_overlay(PluginOpenMenu {
+                                            control_key: key,
+                                            context: menu_context.clone(),
+                                            event_name: "contextAction",
+                                            row_key: Some(row_key),
+                                            position,
+                                            items: menu_items.clone(),
+                                        });
+                                    });
+                                    this.host.refresh(cx);
+                                });
+                            },
+                        )
+                            as Rc<dyn Fn(serde_json::Value, Point<Pixels>, &mut App)>
+                    });
+                let callbacks = super::controls::PluginRowCallbacks {
+                    on_select,
+                    on_activate,
+                    on_context_menu,
+                };
                 if control.kind == "table" {
                     style.render_native_plugin_table_control(
-                        control, key, state, rows, selected, focus, on_select,
+                        control, key, state, rows, selected, focus, callbacks,
                     )
                 } else {
                     style.render_native_plugin_list_control(
-                        control, key, state, rows, selected, focus, on_select,
+                        control, key, state, rows, selected, focus, callbacks,
                     )
                 }
             }

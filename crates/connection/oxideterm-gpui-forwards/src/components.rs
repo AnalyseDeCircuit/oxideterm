@@ -634,7 +634,11 @@ impl ForwardsView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                                .when(!self.tokens.is_modern_shell(), |el| {
+                                    el.rounded_b(px(rounded_shell_child_radius(
+                                        self.tokens.radii.lg,
+                                    )))
+                                })
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .text_color(rgb(theme.text_muted))
                                 .child(if forwarding_view.port_scan_pending {
@@ -938,18 +942,21 @@ impl ForwardsView {
         bg: gpui::Rgba,
         corners: ForwardRowCorners,
     ) -> gpui::Div {
+        let modern = self.tokens.is_modern_shell();
         div()
             .h(px(height))
             .w_full()
             .flex()
             .items_center()
             .bg(bg)
-            .when(matches!(corners, ForwardRowCorners::Top), |row| {
-                row.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
-            })
-            .when(matches!(corners, ForwardRowCorners::Bottom), |row| {
-                row.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
-            })
+            .when(
+                !modern && matches!(corners, ForwardRowCorners::Top),
+                |row| row.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg))),
+            )
+            .when(
+                !modern && matches!(corners, ForwardRowCorners::Bottom),
+                |row| row.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg))),
+            )
     }
 
     pub(super) fn forward_cell(&self, flex: f32, text: String) -> AnyElement {

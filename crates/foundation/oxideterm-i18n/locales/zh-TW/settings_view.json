@@ -1058,7 +1058,8 @@
       "font_group_builtin": "內建字體",
       "font_group_system": "系統字體",
       "font_search_placeholder": "搜尋字體...",
-      "font_no_matches": "找不到符合的字體"
+      "font_no_matches": "找不到符合的字體",
+      "command_marks_outline": "顯示命令大綱"
     },
     "appearance": {
       "mode": "外觀模式",
@@ -1157,6 +1158,7 @@
       "frosted_glass_native_hint": "可用時使用系統原生毛玻璃",
       "frosted_glass_effective_mode": "實際生效：",
       "frosted_glass_status_active": "原生毛玻璃已啟用。",
+      "frosted_glass_status_transparent": "背景已設為透明，模糊效果取決於系統支援和目前設定。",
       "frosted_glass_status_fallback": "原生毛玻璃不可用，正在使用應用程式內降級效果。",
       "frosted_glass_status_unsupported": "原生毛玻璃不可用，正在使用純色降級。",
       "frosted_glass_status_profile_disabled": "目前渲染配置已停用毛玻璃效果。",
@@ -1956,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "讀取目前對話壓縮前的歷史原文",
       "tool_policy_read_other_conversation": "檢索並讀取其他歷史對話",
       "tool_policy_send_conversation_message": "向其他對話傳送訊息",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "顯示對話大綱"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 連線時自動開啟 SFTP",

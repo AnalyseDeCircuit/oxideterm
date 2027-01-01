@@ -8,6 +8,8 @@
     "hide_main_window": "Ana Pencereyi Gizle",
     "quit": "OxideTerm'den Çık",
     "confirm_quit": "OxideTerm'den çıkılsın mı? Tüm etkin terminal oturumları ve bağlantılar kapatılacak.",
+    "confirm_quit_restore_layout": "Sekme düzeni bir sonraki açılışta geri yüklenir.",
+    "confirm_quit_restore_reconnect": "Sekmeler bir sonraki açılışta geri yüklenip yeniden bağlanır.",
     "unlock_to_finish_quit": "Çıkmadan önce değişikliklerinizi kaydetmek veya atmak için kilidi açın.",
     "edit": "Düzenle",
     "cut": "Kes",

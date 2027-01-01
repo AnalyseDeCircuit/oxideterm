@@ -322,10 +322,11 @@ impl Render for ShortcutView {
                         .border_t_1()
                         .border_color(rgb(self.tokens.ui.border))
                         .bg(rgb(self.tokens.ui.bg_panel))
-                        // This footer paints against the shared DialogContent
-                        // bottom edge, so it must own the same clipped inner
-                        // corners as Tauri's rounded dialog shell.
-                        .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                        // Modern `dialog_content` clips via `.clip_rounded()`; keep manual
+                        // bottom rounding only for classic mode.
+                        .when(!self.tokens.is_modern_shell(), |footer| {
+                            footer.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                        })
                         .text_size(px(11.0))
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(self.i18n.t("shortcuts_modal.footer_hint"))

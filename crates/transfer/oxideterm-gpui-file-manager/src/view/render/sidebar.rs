@@ -360,7 +360,7 @@ impl FileManagerView {
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(4.0))
+            .gap(px(3.5))
             .rounded(px(if modern {
                 self.tokens.radii.md
             } else {
@@ -407,15 +407,6 @@ impl FileManagerView {
                                 rgb(theme.text)
                             })
                             .child(drive.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                            .text_size(px(10.5))
-                            .text_color(rgb(theme.text_muted))
-                            .child(avail_text),
                     ),
             )
             .child(
@@ -434,6 +425,18 @@ impl FileManagerView {
                             .rounded_full()
                             .bg(rgb(bar_color)),
                     ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .truncate()
+                    .font_family(self.mono_font_family.clone())
+                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                    .text_size(px(9.5))
+                    .line_height(px(12.0))
+                    .text_color(rgb(theme.text_muted))
+                    .child(avail_text),
             )
             .on_mouse_down(
                 MouseButton::Left,

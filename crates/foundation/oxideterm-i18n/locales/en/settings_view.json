@@ -1060,7 +1060,8 @@
       "font_group_builtin": "Built-in",
       "font_group_system": "System fonts",
       "font_search_placeholder": "Search fonts...",
-      "font_no_matches": "No matching fonts"
+      "font_no_matches": "No matching fonts",
+      "command_marks_outline": "Show command outline"
     },
     "appearance": {
       "mode": "Appearance mode",
@@ -1159,6 +1160,7 @@
       "frosted_glass_native_hint": "Use the system's native glass effect when available",
       "frosted_glass_effective_mode": "Effective:",
       "frosted_glass_status_active": "Native glass is active.",
+      "frosted_glass_status_transparent": "The background is transparent. Blur depends on system support and your settings.",
       "frosted_glass_status_fallback": "Native glass is unavailable; using the in-app fallback effect.",
       "frosted_glass_status_unsupported": "Native glass is unavailable; using a solid fallback.",
       "frosted_glass_status_profile_disabled": "Frosted glass is disabled by the active render profile.",
@@ -1979,7 +1981,8 @@
       "tool_policy_read_conversation_transcript": "Read compacted history of current conversation",
       "tool_policy_read_other_conversation": "List and read other conversations",
       "tool_policy_send_conversation_message": "Send messages to other conversations",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Show conversation outline"
     },
     "sftp": {
       "auto_open_on_connect": "Auto-open SFTP on SSH connect",

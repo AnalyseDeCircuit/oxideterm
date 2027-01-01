@@ -319,9 +319,11 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
                     .py(px(THEME_EDITOR_HEADER_PADDING_Y))
                     .border_b_1()
                     .border_color(seam)
-                    // Tauri's DialogContent clips this painted header through
-                    // the modal radius; mirror that edge ownership in GPUI.
-                    .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                    // Modern theme editor clips via `.clip_rounded()`; keep manual
+                    // top rounding only for classic mode.
+                    .when(!modern, |header| {
+                        header.rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                    })
                     .bg(rgb(self.tokens.ui.bg_panel))
                     .flex()
                     .flex_col()
@@ -370,9 +372,11 @@ impl<S: ThemeEditorOwner> ThemeEditorBody<'_, S> {
                     .py(px(THEME_EDITOR_HEADER_PADDING_Y))
                     .border_t_1()
                     .border_color(seam)
-                    // The footer background sits on the shell edge, so it must
-                    // own the bottom corners instead of relying on rectangular clipping.
-                    .rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                    // Modern theme editor clips via `.clip_rounded()`; keep manual
+                    // bottom rounding only for classic mode.
+                    .when(!modern, |footer| {
+                        footer.rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                    })
                     .flex()
                     .flex_row()
                     .items_center()

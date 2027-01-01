@@ -41,6 +41,7 @@ impl WorkspaceApp {
         let acp_owner = owner.clone();
         let text_owner = owner.clone();
         let rename_target = super::super::ime::WorkspaceImeTarget::AiConversationRename;
+        let search_target = super::super::ime::WorkspaceImeTarget::AiConversationSearch;
         let anchor_owner = owner.clone();
         let mermaid_owner = owner.clone();
         let bindings = AiTranscriptBindings {
@@ -82,10 +83,22 @@ impl WorkspaceApp {
                         active_offset: app.ime_active_offset_for_target(rename_target, cx),
                         caret_visible: app.input_caret.visible(),
                     },
+                    AiRenameFrame {
+                        field: None,
+                        anchor: search_target.anchor_id(),
+                        viewport: app.text_input_anchors.viewport(search_target.anchor_id()),
+                        marked: app
+                            .marked_text_for_target(search_target, cx)
+                            .map(str::to_owned),
+                        selected_range: app.ime_selected_range_for_target(search_target, cx),
+                        active_offset: app.ime_active_offset_for_target(search_target, cx),
+                        caret_visible: app.input_caret.visible(),
+                    },
                     app.standard_confirm_focus(),
                 );
                 Some(AiTranscriptFrame {
                     can_insert_command: app.active_pane(cx).is_some(),
+                    current_session_scope: app.active_ai_session_scope(cx),
                     composer,
                     overlay,
                     agent_models,
@@ -104,6 +117,7 @@ impl WorkspaceApp {
                     window_background: app.window_background_preferences().is_some(),
                     thinking_style: settings.ai.thinking_style,
                     thinking_default_expanded: settings.ai.thinking_default_expanded,
+                    show_conversation_outline: settings.ai.show_conversation_outline,
                     markdown: app.localized_markdown_options(),
                     selectable_text: Rc::new(move |fragment| {
                         let role = match fragment.role {
@@ -160,8 +174,44 @@ impl WorkspaceApp {
                             }
                         }
                         AiTranscriptRequest::SaveRename => app.save_ai_conversation_rename(cx),
+                        AiTranscriptRequest::FocusConversationSearch => {
+                            if let Some(window) = window {
+                                app.ime_marked_text = None;
+                                window.focus(&app.focus_handle, cx);
+                            }
+                            cx.notify();
+                        }
+                        AiTranscriptRequest::ConversationSearchPointer(event) => {
+                            if let Some(window) = window {
+                                app.ime_marked_text = None;
+                                window.focus(&app.focus_handle, cx);
+                                app.begin_ime_selection_from_mouse_down(
+                                    search_target,
+                                    &event,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                        AiTranscriptRequest::ConversationSearchDrag(event) => {
+                            if let Some(window) = window {
+                                app.update_ime_selection_drag_from_mouse_move(&event, window, cx);
+                            }
+                        }
+                        AiTranscriptRequest::ClearConversationSearch => {
+                            app.clear_ai_conversation_search(cx);
+                        }
+                        AiTranscriptRequest::ConversationSearchSync => {
+                            app.sync_ai_conversation_search(cx);
+                        }
                         AiTranscriptRequest::DeleteConversation(id) => {
                             app.delete_ai_conversation(&id, cx)
+                        }
+                        AiTranscriptRequest::BatchDeleteConversations(ids) => {
+                            app.batch_delete_ai_conversations(ids, cx);
+                        }
+                        AiTranscriptRequest::ExportConversationMarkdown(id) => {
+                            app.export_ai_conversation_markdown(id, cx);
                         }
                         AiTranscriptRequest::SafetyDefault => app.set_ai_safety_mode_default(cx),
                         AiTranscriptRequest::SafetyReadOnly => app.set_ai_safety_mode_read_only(cx),
@@ -193,6 +243,15 @@ impl WorkspaceApp {
                             if let Some(window) = window {
                                 app.open_ai_settings(window, cx);
                             }
+                        }
+                        AiTranscriptRequest::ToggleConversationOutline => {
+                            app.edit_settings(
+                                |settings| {
+                                    settings.ai.show_conversation_outline =
+                                        !settings.ai.show_conversation_outline;
+                                },
+                                cx,
+                            );
                         }
                         AiTranscriptRequest::ClosePopovers => {
                             app.close_ai_sidebar_popovers(cx);

@@ -12,6 +12,7 @@ pub enum NativeVibrancyMode {
 #[allow(dead_code)]
 pub enum VibrancySupport {
     Supported,
+    Transparent,
     Fallback { reason: &'static str },
     Unsupported { reason: &'static str },
 }
@@ -20,6 +21,89 @@ pub const STANDARD_NATIVE_BLUR_RADIUS: f32 = 20.0;
 
 pub fn available_modes() -> &'static [NativeVibrancyMode] {
     imp::AVAILABLE_MODES
+}
+
+/// GPUI handles Wayland blur protocols, but on X11 it only enables the alpha surface.
+/// Keep the round trips off the UI thread and cancel stale requests with the window.
+#[cfg(target_os = "linux")]
+pub fn request_x11_backdrop(
+    window: &Window,
+    cx: &gpui::App,
+    mode: NativeVibrancyMode,
+    blur_radius: f32,
+    unavailable: impl FnOnce(&mut gpui::App) + 'static,
+) -> Option<gpui::Task<()>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode},
+        wrapper::ConnectionExt as _,
+    };
+
+    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
+    let xid = handle.window.get();
+    let enabled = mode != NativeVibrancyMode::Off;
+    let blur = enabled && blur_radius > 0.0;
+    let probe = cx.background_executor().spawn(async move {
+        let (connection, _) = x11rb::connect(None)?;
+        let atom = connection.intern_atom(true, b"_KDE_NET_WM_BLUR_BEHIND_REGION")?;
+        let geometry = enabled.then(|| connection.get_geometry(xid)).transpose()?;
+        let atom = atom.reply()?.atom;
+        let mut composited = false;
+        let mut advertised = false;
+        if let Some(geometry) = geometry.map(|cookie| cookie.reply()).transpose()? {
+            // Without an ARGB visual and a compositing manager, painting with
+            // alpha would blend the theme against black instead of the desktop.
+            let screen = connection
+                .setup()
+                .roots
+                .iter()
+                .position(|s| s.root == geometry.root)
+                .ok_or_else(|| anyhow::anyhow!("X11 window has no matching screen"))?;
+            let name = format!("_NET_WM_CM_S{screen}");
+            let selection = connection.intern_atom(true, name.as_bytes())?.reply()?.atom;
+            composited = geometry.depth == 32
+                && selection != x11rb::NONE
+                && connection.get_selection_owner(selection)?.reply()?.owner != x11rb::NONE;
+            advertised = blur
+                && composited
+                && atom != x11rb::NONE
+                && connection
+                    .list_properties(geometry.root)?
+                    .reply()?
+                    .atoms
+                    .contains(&atom);
+        }
+        Ok::<_, anyhow::Error>((connection, atom, composited, advertised))
+    });
+    Some(window.spawn(cx, async move |cx| {
+        // A failed optional probe cannot establish that transparency is unavailable.
+        let Ok((connection, atom, composited, advertised)) = probe.await else {
+            return;
+        };
+        // Only a live window may touch the XID. An empty CARDINAL region follows
+        // the whole window through resizes without a resize observer.
+        let _ = cx.update(|window, cx| {
+            if enabled && !composited {
+                imp::apply_window_vibrancy(window, NativeVibrancyMode::Off, 0.0);
+                unavailable(cx);
+            }
+            if atom == x11rb::NONE {
+                return;
+            }
+            let request = if advertised {
+                connection.change_property32(PropMode::REPLACE, xid, atom, AtomEnum::CARDINAL, &[])
+            } else {
+                connection.delete_property(xid, atom)
+            };
+            if let Ok(cookie) = request {
+                cookie.ignore_error();
+                let _ = connection.flush();
+            }
+        });
+    }))
 }
 
 /// Maps 0..1 blur strength onto native window backdrop blur radius in points.
@@ -193,15 +277,14 @@ mod imp {
     use raw_window_handle::RawWindowHandle;
     use windows::Win32::{
         Foundation::HWND,
-        Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute},
+        Graphics::Dwm::{
+            DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+            DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
+        },
+        UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongW, WS_EX_NOREDIRECTIONBITMAP},
     };
 
     use super::*;
-
-    const DWMWA_SYSTEMBACKDROP_TYPE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(38);
-    const DWMSBT_AUTO: i32 = 0;
-    const DWMSBT_MAINWINDOW: i32 = 2;
-    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
 
     pub(super) const AVAILABLE_MODES: &[NativeVibrancyMode] = &[
         NativeVibrancyMode::Off,
@@ -213,46 +296,43 @@ mod imp {
     pub(super) fn apply_window_vibrancy(
         window: &mut Window,
         mode: NativeVibrancyMode,
-        _blur_radius: f32,
+        blur_radius: f32,
     ) -> VibrancySupport {
-        match mode {
-            NativeVibrancyMode::Off => {
-                let _ = set_system_backdrop(window, DWMSBT_AUTO);
-                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        let hwnd = match window_hwnd(window) {
+            Ok(hwnd) => hwnd,
+            Err(reason) => return VibrancySupport::Unsupported { reason },
+        };
+        // GPUI's non-DirectComposition swap chain ignores per-pixel alpha.
+        let composited =
+            unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } & WS_EX_NOREDIRECTIONBITMAP.0 as i32 != 0;
+        if mode == NativeVibrancyMode::Off || !composited {
+            let _ = set_system_backdrop(hwnd, DWMSBT_NONE);
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            return if mode == NativeVibrancyMode::Off {
                 VibrancySupport::Supported
-            }
-            NativeVibrancyMode::Acrylic => {
-                if set_system_backdrop(window, DWMSBT_TRANSIENTWINDOW).is_err() {
-                    window.set_background_appearance(WindowBackgroundAppearance::Blurred);
-                    VibrancySupport::Fallback {
-                        reason: "DWM acrylic backdrop is unavailable",
-                    }
-                } else {
-                    window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-                    VibrancySupport::Supported
+            } else {
+                VibrancySupport::Unsupported {
+                    reason: "DirectComposition is disabled",
                 }
-            }
-            NativeVibrancyMode::System | NativeVibrancyMode::Mica => {
-                let backdrop = match mode {
-                    NativeVibrancyMode::System => DWMSBT_MAINWINDOW,
-                    NativeVibrancyMode::Mica => DWMSBT_MAINWINDOW,
-                    _ => unreachable!(),
-                };
-                match set_system_backdrop(window, backdrop) {
-                    Ok(()) => {
-                        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-                        VibrancySupport::Supported
-                    }
-                    Err(reason) => {
-                        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
-                        VibrancySupport::Unsupported { reason }
-                    }
-                }
-            }
+            };
         }
+
+        // Set the swap-chain clear mode first: GPUI also updates the Win32 accent.
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        let backdrop = if mode == NativeVibrancyMode::Mica {
+            DWMSBT_MAINWINDOW
+        } else {
+            // Acrylic samples the desktop behind the window; Mica samples wallpaper.
+            DWMSBT_TRANSIENTWINDOW
+        };
+        if blur_radius > 0.0 && set_system_backdrop(hwnd, backdrop).is_ok() {
+            return VibrancySupport::Supported;
+        }
+        let _ = set_system_backdrop(hwnd, DWMSBT_NONE);
+        VibrancySupport::Transparent
     }
 
-    fn set_system_backdrop(window: &Window, backdrop: i32) -> Result<(), &'static str> {
+    fn window_hwnd(window: &Window) -> Result<HWND, &'static str> {
         // GPUI's Window has its own window_handle() → AnyWindowHandle, which
         // shadows the raw-window-handle trait.  Use UFCS to call the trait.
         let handle = raw_window_handle::HasWindowHandle::window_handle(window)
@@ -260,15 +340,20 @@ mod imp {
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return Err("window is not a Win32 window");
         };
-        let hwnd = HWND(handle.hwnd.get() as *mut c_void);
+        Ok(HWND(handle.hwnd.get() as *mut c_void))
+    }
+
+    fn set_system_backdrop(
+        hwnd: HWND,
+        backdrop: DWM_SYSTEMBACKDROP_TYPE,
+    ) -> windows::core::Result<()> {
         unsafe {
             DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,
-                &backdrop as *const i32 as *const c_void,
-                mem::size_of::<i32>() as u32,
+                (&raw const backdrop).cast(),
+                mem::size_of_val(&backdrop) as u32,
             )
-            .map_err(|_| "DWM system backdrop is unavailable")
         }
     }
 }
@@ -277,13 +362,27 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub(super) const AVAILABLE_MODES: &[NativeVibrancyMode] = &[NativeVibrancyMode::Off];
+    pub(super) const AVAILABLE_MODES: &[NativeVibrancyMode] = &[
+        NativeVibrancyMode::Off,
+        #[cfg(target_os = "linux")]
+        NativeVibrancyMode::System,
+    ];
 
     pub(super) fn apply_window_vibrancy(
         window: &mut Window,
         mode: NativeVibrancyMode,
-        _blur_radius: f32,
+        blur_radius: f32,
     ) -> VibrancySupport {
+        if cfg!(target_os = "linux") && mode != NativeVibrancyMode::Off {
+            // Wayland negotiates ext-background-effect or KDE blur in GPUI.
+            // Both backends retain per-pixel alpha without a blur provider.
+            window.set_background_appearance(if blur_radius > 0.0 {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Transparent
+            });
+            return VibrancySupport::Transparent;
+        }
         // Only the frame is transparent; this does not enable native blur.
         let background = if cfg!(target_os = "linux")
             && matches!(

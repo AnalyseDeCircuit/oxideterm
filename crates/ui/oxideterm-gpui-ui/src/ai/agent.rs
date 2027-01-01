@@ -362,6 +362,7 @@ pub fn ai_agent_collapsible_panel(tokens: &ThemeTokens) -> Div {
         } else {
             tokens.radii.lg
         }))
+        .when(modern, |panel| panel.clip_rounded())
         .border_1()
         .border_color(if modern {
             crate::surface::hairline_divider_color(tokens, false)
@@ -378,11 +379,6 @@ pub fn ai_agent_panel_header(
     icon: impl IntoElement,
 ) -> Div {
     let modern = tokens.is_modern_shell();
-    let outer_radius = if modern {
-        tokens.radii.modern_menu()
-    } else {
-        tokens.radii.lg
-    };
     let hover_bg = if modern {
         crate::surface::control_soft_hover_color(tokens)
     } else {
@@ -393,9 +389,11 @@ pub fn ai_agent_panel_header(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.two))
-        // Browser disclosure panels clip the painted header into the parent
-        // radius. Keep the native header from leaving square corner pixels.
-        .rounded_t(px(rounded_shell_child_radius(outer_radius)))
+        // Modern `ai_agent_collapsible_panel` clips via `.clip_rounded()`; keep
+        // manual top rounding only for classic mode.
+        .when(!modern, |header| {
+            header.rounded_t(px(rounded_shell_child_radius(tokens.radii.lg)))
+        })
         .bg(if modern {
             crate::surface::control_soft_fill_color(tokens)
         } else {

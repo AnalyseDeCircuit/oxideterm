@@ -1175,6 +1175,7 @@
     "license_label": "License: {{license}}",
     "install_required": "The {{name}} plugin is not installed. Install it from the plugin marketplace, then retry.",
     "enable_required": "The installed {{name}} plugin is unavailable. Enable or update it in Plugin Manager, then retry.",
+    "enabled_badge": "{{name}} plugin enabled",
     "license_not_declared": "Not declared",
     "view_license": "View license",
     "third_party_licenses": "Third-party licenses",

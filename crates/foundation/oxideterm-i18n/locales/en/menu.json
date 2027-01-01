@@ -8,6 +8,8 @@
     "hide_main_window": "Hide Main Window",
     "quit": "Quit OxideTerm",
     "confirm_quit": "Quit OxideTerm? All active terminal sessions and connections will be closed.",
+    "confirm_quit_restore_layout": "Tab layout will be restored on next launch.",
+    "confirm_quit_restore_reconnect": "Tab layout will restore and auto-reconnect on next launch.",
     "unlock_to_finish_quit": "Unlock to save or discard your changes before quitting.",
     "edit": "Edit",
     "cut": "Cut",

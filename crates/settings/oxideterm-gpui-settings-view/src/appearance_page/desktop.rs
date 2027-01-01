@@ -232,6 +232,10 @@ impl AppearancePage<'_> {
                     "settings_view.appearance.frosted_glass_status_active",
                     self.tokens.ui.success,
                 ),
+                VibrancySupport::Transparent => (
+                    "settings_view.appearance.frosted_glass_status_transparent",
+                    self.tokens.ui.text_muted,
+                ),
                 VibrancySupport::Fallback { .. } => (
                     "settings_view.appearance.frosted_glass_status_fallback",
                     self.tokens.ui.warning,

@@ -137,17 +137,6 @@ pub(in crate::workspace) fn native_vibrancy_mode(mode: FrostedGlassMode) -> Nati
     }
 }
 
-pub(in crate::workspace) fn effective_vibrancy_mode(
-    settings: &PersistedSettings,
-    policy: &EffectiveRenderPolicy,
-) -> NativeVibrancyMode {
-    if policy.allow_vibrancy {
-        native_vibrancy_mode(settings.appearance.frosted_glass)
-    } else {
-        NativeVibrancyMode::Off
-    }
-}
-
 pub(crate) fn render_profile_from_env() -> Option<RenderProfile> {
     let value = std::env::var(crate::RENDER_PROFILE_ENV).ok()?;
     let normalized = value.trim().to_ascii_lowercase().replace('_', "-");
@@ -162,25 +151,18 @@ pub(crate) fn render_profile_from_env() -> Option<RenderProfile> {
 
 pub(in crate::workspace) fn workspace_background(
     tokens: &ThemeTokens,
-    mode: NativeVibrancyMode,
+    native_backdrop: bool,
+    tinted_surfaces: bool,
     has_window_background: bool,
 ) -> Rgba {
-    // A window-scoped image may have its own opacity, but it must blend with an
-    // opaque app color instead of sampling the macOS desktop through the window.
-    if has_window_background {
-        return rgb(tokens.ui.bg);
-    }
-    match mode {
-        NativeVibrancyMode::Off => rgb(tokens.ui.bg),
-        NativeVibrancyMode::System | NativeVibrancyMode::Mica | NativeVibrancyMode::Acrylic => {
-            if cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-                // Panels and the settings canvas own their own glass tint over the native
-                // material on macOS; an extra root tint would stack alpha and hide the blur.
-                rgba(0x00000000)
-            } else {
-                rgba((tokens.ui.bg << 8) | alpha_byte(tokens.metrics.window_vibrancy_tint_alpha))
-            }
-        }
+    if has_window_background || !native_backdrop {
+        // Custom wallpapers always blend against the theme, never the desktop.
+        rgb(tokens.ui.bg)
+    } else if tinted_surfaces {
+        // Pane and chrome backgrounds own their tint, not their text or children.
+        rgba(0x00000000)
+    } else {
+        rgba((tokens.ui.bg << 8) | alpha_byte(tokens.metrics.window_vibrancy_tint_alpha))
     }
 }
 

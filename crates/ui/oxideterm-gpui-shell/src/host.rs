@@ -47,6 +47,7 @@ pub struct ShellFrameSlots {
     pub environment: ShellEnvironment,
     pub root: Stateful<Div>,
     pub background: Option<AnyElement>,
+    pub workbench_tint: Option<Rgba>,
     pub title_row: Option<AnyElement>,
     pub left_rail: Option<AnyElement>,
     pub left_panel: RailElements,

@@ -807,10 +807,18 @@
       "emulation_submenu": "터미널 모드",
       "emulation_live_section": "로컬 에뮬레이션(즉시 적용)",
       "term_reconnect_section": "TERM(다음 재연결 시 적용)",
-      "term_reconnect_apply": "재연결하여 TERM 적용"
+      "term_reconnect_apply": "재연결하여 TERM 적용",
+      "command_outline": "명령 개요"
     },
     "encoding_hint": {
       "detected": "UTF-8이 아닌 출력이 감지되었습니다"
+    },
+    "outline": {
+      "title": "명령 개요",
+      "filter_all": "전체",
+      "filter_failed": "실패",
+      "filter_running": "실행 중",
+      "empty_command": "(명령)"
     }
   },
   "search": {

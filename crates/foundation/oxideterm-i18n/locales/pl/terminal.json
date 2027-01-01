@@ -815,10 +815,18 @@
       "emulation_submenu": "Tryb terminala",
       "emulation_live_section": "Lokalna emulacja (na żywo)",
       "term_reconnect_section": "TERM (po ponownym połączeniu)",
-      "term_reconnect_apply": "Połącz ponownie, aby zastosować TERM"
+      "term_reconnect_apply": "Połącz ponownie, aby zastosować TERM",
+      "command_outline": "Konspekt poleceń"
     },
     "encoding_hint": {
       "detected": "Wykryto wyjście inne niż UTF-8"
+    },
+    "outline": {
+      "title": "Konspekt poleceń",
+      "filter_all": "Wszystkie",
+      "filter_failed": "Błędy",
+      "filter_running": "W toku",
+      "empty_command": "(Polecenie)"
     }
   },
   "search": {

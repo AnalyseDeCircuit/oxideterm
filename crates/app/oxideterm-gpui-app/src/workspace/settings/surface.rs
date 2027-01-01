@@ -442,6 +442,9 @@ impl WorkspaceApp {
         if settings.ai != previous.ai {
             self.settings_workspace.update(cx, |_, cx| cx.notify());
             self.settings_views.ai_mcp.update(cx, |_, cx| cx.notify());
+            if previous.ai.show_conversation_outline != settings.ai.show_conversation_outline {
+                App::notify(cx, self.ai.transcript.entity_id());
+            }
         }
     }
 }

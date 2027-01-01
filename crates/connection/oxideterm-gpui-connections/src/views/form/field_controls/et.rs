@@ -13,28 +13,15 @@ impl ConnectionFormView {
     pub(in crate::views::form) fn render_et_plugin_status(
         &self,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         const PLUGIN_ID: &str = "com.oxideterm.terminal.et";
-        let required = if self.environment.installed_plugins.contains(PLUGIN_ID) {
-            self.plugin_requirement_message(PLUGIN_ID, &self.i18n.t("terminal.typeEt"), cx)
-        } else {
-            self.i18n.t("et_plugin.required")
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.two))
-            .child(self.render_terminal_plugin_status(
-                self.environment.et_available,
-                "et_plugin.ready",
-                required,
-                || FormAction::OpenEtPlugin,
-                cx,
-            ))
-            .when(self.environment.et_available, |content| {
-                content.child(self.render_connection_hint(self.i18n.t("et.form.capability_hint")))
-            })
-            .into_any_element()
+        self.render_terminal_plugin_status(
+            self.environment.et_available,
+            PLUGIN_ID,
+            &self.i18n.t("terminal.typeEt"),
+            || FormAction::OpenEtPlugin,
+            cx,
+        )
     }
 
     pub(in crate::views::form) fn render_et_route(

@@ -71,6 +71,28 @@ pub fn ai_conversation_turn_count(messages: &[AiChatMessage]) -> usize {
     turns
 }
 
+impl AiConversation {
+    /// History heads and journal metadata must never copy live turns or attachments.
+    pub fn metadata_only(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            messages: Vec::new(),
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
+            origin: self.origin.clone(),
+            profile_id: self.profile_id.clone(),
+            message_count: self.message_count,
+            turn_count: self.turn_count,
+            session_id: self.session_id.clone(),
+            session_metadata: self.session_metadata.clone(),
+            messages_loaded: false,
+            archived: self.archived,
+            pinned: self.pinned,
+        }
+    }
+}
+
 impl AiChatState {
     pub fn create_conversation(
         &mut self,
@@ -93,6 +115,7 @@ impl AiChatState {
             .unwrap_or_else(|| "New Chat".to_string());
         let conversation = AiConversation {
             archived: false,
+            pinned: false,
             id: id.clone(),
             title,
             messages: Vec::new(),

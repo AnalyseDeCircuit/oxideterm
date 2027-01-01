@@ -85,14 +85,23 @@ impl ConversationStore {
         if description.revision != revision {
             return Err(anyhow!("History content cursor expired"));
         }
+        self.read_message_content(&tx, conversation, storage_id)
+    }
+
+    pub(super) fn read_message_content(
+        &self,
+        tx: &redb::ReadTransaction,
+        conversation: &str,
+        storage_id: &str,
+    ) -> Result<String> {
         let root: StoredValue = rmp_serde::from_slice(
             tx.open_table(MESSAGES)?
                 .get((conversation, storage_id))?
                 .ok_or_else(|| anyhow!("History message is missing"))?
                 .value(),
         )?;
-        let value = resolve(&tx, conversation, root, &["content".into()])?;
-        match super::content::load_value(&tx, conversation, value, &self.cache)? {
+        let value = resolve(tx, conversation, root, &["content".into()])?;
+        match super::content::load_value(tx, conversation, value, &self.cache)? {
             Value::String(text) => Ok(text),
             _ => Err(anyhow!("History text is invalid")),
         }

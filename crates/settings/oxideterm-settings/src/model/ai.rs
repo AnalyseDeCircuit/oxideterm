@@ -29,6 +29,10 @@ fn default_ai_skills_enabled() -> bool {
     true
 }
 
+fn default_ai_conversation_outline() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSkillsSettings {
@@ -374,6 +378,8 @@ pub struct AiSettings {
     pub reasoning_provider_overrides: Map<String, Value>,
     pub reasoning_model_overrides: Map<String, Value>,
     pub thinking_default_expanded: bool,
+    #[serde(default = "default_ai_conversation_outline")]
+    pub show_conversation_outline: bool,
     #[serde(default)]
     pub model_context_windows: Map<String, Value>,
     #[serde(default)]
@@ -419,6 +425,7 @@ impl Default for AiSettings {
             reasoning_provider_overrides: Map::new(),
             reasoning_model_overrides: Map::new(),
             thinking_default_expanded: false,
+            show_conversation_outline: true,
             model_context_windows: Map::new(),
             user_context_windows: Map::new(),
             model_catalog_sync_enabled: false,

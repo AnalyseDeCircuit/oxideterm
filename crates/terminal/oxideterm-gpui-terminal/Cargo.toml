@@ -34,6 +34,7 @@ oxideterm-ssh.workspace = true
 oxideterm-ble.workspace = true
 oxideterm-i18n.workspace = true
 oxideterm-terminal.workspace = true
+oxideterm-terminal-tools.workspace = true
 oxideterm-terminal-recording.workspace = true
 oxideterm-terminal-triggers.workspace = true
 oxideterm-terminal-semantic = { workspace = true, default-features = true, features = ["shell-syntax"] }

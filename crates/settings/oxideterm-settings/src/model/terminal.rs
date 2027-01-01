@@ -269,6 +269,10 @@ fn default_command_bar_show_command_sender() -> bool {
     true
 }
 
+fn default_command_marks_show_outline() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCommandMarksSettings {
@@ -280,6 +284,8 @@ pub struct TerminalCommandMarksSettings {
     pub user_input_observed: bool,
     pub heuristic_detection: bool,
     pub show_hover_actions: bool,
+    #[serde(default = "default_command_marks_show_outline")]
+    pub show_command_outline: bool,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -293,6 +299,7 @@ impl Default for TerminalCommandMarksSettings {
             user_input_observed: false,
             heuristic_detection: false,
             show_hover_actions: true,
+            show_command_outline: default_command_marks_show_outline(),
             extra: ExtraFields::new(),
         }
     }

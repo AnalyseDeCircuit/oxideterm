@@ -73,6 +73,8 @@ pub(super) struct CommandFolding {
     pub(super) select_all: bool,
     valid_line_counts: Range<usize>,
     snapshot: Option<TerminalSnapshot>,
+    // A deferred frame can outlive its source grid during resize or reflow.
+    source_history: usize,
     pub(super) deferred: bool,
     fold_epochs: HashMap<String, u64>,
     next_epoch: u64,
@@ -89,6 +91,10 @@ impl CommandFolding {
 
     pub(super) fn snapshot(&self) -> Option<&TerminalSnapshot> {
         self.snapshot.as_ref()
+    }
+
+    pub(super) fn line_number_origin(&self) -> Option<usize> {
+        self.snapshot.as_ref().map(|_| self.source_history)
     }
 
     pub(super) fn invalidate_labels(&mut self) {
@@ -632,6 +638,7 @@ impl TerminalPane {
             if previous.is_some() {
                 self.mapping_changed();
             }
+            self.command_folding.source_history = self.snapshot.scrollback_lines;
             self.command_folding.snapshot = Some(frame);
         } else {
             // History reads can miss the parser lock even after reflow.
@@ -795,7 +802,9 @@ impl TerminalPane {
                     source_id: 0,
                     wrapped: false,
                     active_input: false,
-                    absolute_line: (top + result.lines.len()) as i64 - history as i64,
+                    // Like the surviving rows, use the original grid coordinate.
+                    // The summary occupies the first hidden output line.
+                    absolute_line: physical as i64 - self.snapshot.scrollback_lines as i64,
                     hints: Default::default(),
                     signature: 0,
                     timestamp_signature: None,
@@ -922,7 +931,6 @@ impl TerminalPane {
     }
 
     pub(super) fn physical_selection(&self, mut selection: TerminalSelection) -> TerminalSelection {
-        let history = self.visible_scroll_history() as i64;
         if let Some(view) = self.logical_viewport() {
             let offset = self.displayed_snapshot().display_offset as i32;
             let lines = selection.mode == TerminalSelectionMode::Lines;
@@ -942,6 +950,8 @@ impl TerminalPane {
             }
             return selection;
         }
+        // Selection points refer to the painted frame, which can be retained during reflow.
+        let history = self.painted_viewport().0.scrollback_lines as i64;
         for point in [&mut selection.anchor, &mut selection.head] {
             let visible = (history + i64::from(point.line)).max(0) as usize;
             point.line = self.command_folding.physical_line(visible) as i32
@@ -960,7 +970,8 @@ impl TerminalPane {
 
     fn displayed_grid_line(&self, line: i32) -> i32 {
         let physical = (self.snapshot.scrollback_lines as i64 + i64::from(line)).max(0) as usize;
-        self.command_folding.visible_line(physical) as i32 - self.visible_scroll_history() as i32
+        self.command_folding.visible_line(physical) as i32
+            - self.displayed_snapshot().scrollback_lines as i32
     }
 
     pub(super) fn folded_search_hits(
@@ -1585,6 +1596,13 @@ pub(super) mod tests {
             pane.toggle_command_fold("cmd-long", cx);
             assert!(pane.command_folding.collapsed.contains("cmd-long"));
             assert_eq!(pane.displayed_absolute_line(0), 5);
+            // The header, first hidden row and next visible row keep their physical positions.
+            let origin = pane.command_folding.line_number_origin().unwrap() as i64;
+            let rows = &pane.displayed_snapshot().lines;
+            assert_eq!(
+                [0_usize, 1, 2].map(|i| origin + rows[i].absolute_line),
+                [5, 6, 40]
+            );
         });
     }
 }

@@ -8,6 +8,8 @@
     "hide_main_window": "メインウィンドウを非表示",
     "quit": "OxideTerm を終了",
     "confirm_quit": "OxideTerm を終了しますか？すべてのアクティブなターミナルセッションと接続が閉じられます。",
+    "confirm_quit_restore_layout": "次回起動時にタブレイアウトが復元されます。",
+    "confirm_quit_restore_reconnect": "次回起動時にタブを復元し自動で再接続します。",
     "unlock_to_finish_quit": "終了する前にロックを解除し、変更を保存するか破棄してください。",
     "edit": "編集",
     "cut": "切り取り",

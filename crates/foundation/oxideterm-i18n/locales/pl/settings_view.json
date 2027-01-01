@@ -1062,7 +1062,8 @@
       "font_group_builtin": "Wbudowane",
       "font_group_system": "Czcionki systemowe",
       "font_search_placeholder": "Szukaj czcionek...",
-      "font_no_matches": "Brak pasujących czcionek"
+      "font_no_matches": "Brak pasujących czcionek",
+      "command_marks_outline": "Pokaż konspekt poleceń"
     },
     "appearance": {
       "mode": "Tryb wyglądu",
@@ -1161,6 +1162,7 @@
       "frosted_glass_native_hint": "Używaj natywnego efektu szkła systemu, gdy jest dostępny",
       "frosted_glass_effective_mode": "Aktywny tryb:",
       "frosted_glass_status_active": "Natywne szkło jest aktywne.",
+      "frosted_glass_status_transparent": "Tło jest przezroczyste. Rozmycie zależy od możliwości systemu i ustawień.",
       "frosted_glass_status_fallback": "Natywne szkło jest niedostępne; używany jest zastępczy efekt w aplikacji.",
       "frosted_glass_status_unsupported": "Natywne szkło jest niedostępne; używane jest jednolite tło zastępcze.",
       "frosted_glass_status_profile_disabled": "Efekt matowego szkła jest wyłączony przez aktywny profil renderowania.",
@@ -2002,7 +2004,8 @@
       "tool_policy_read_conversation_transcript": "Odczytuj skompresowaną historię bieżącej rozmowy",
       "tool_policy_read_other_conversation": "Wyświetlaj i odczytuj inne rozmowy",
       "tool_policy_send_conversation_message": "Wysyłaj wiadomości do innych rozmów",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Pokaż konspekt rozmowy"
     },
     "sftp": {
       "auto_open_on_connect": "Automatycznie otwieraj SFTP po połączeniu SSH",

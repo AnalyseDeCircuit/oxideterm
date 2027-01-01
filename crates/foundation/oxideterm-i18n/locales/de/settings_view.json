@@ -1060,7 +1060,8 @@
       "font_group_builtin": "Integriert",
       "font_group_system": "Systemschriften",
       "font_search_placeholder": "Schriften suchen...",
-      "font_no_matches": "Keine passenden Schriften"
+      "font_no_matches": "Keine passenden Schriften",
+      "command_marks_outline": "Befehlsübersicht anzeigen"
     },
     "appearance": {
       "mode": "Darstellungsmodus",
@@ -1159,6 +1160,7 @@
       "frosted_glass_native_hint": "Verwendet nach Möglichkeit den nativen Glaseffekt des Systems",
       "frosted_glass_effective_mode": "Aktiv:",
       "frosted_glass_status_active": "Nativer Glaseffekt ist aktiv.",
+      "frosted_glass_status_transparent": "Der Hintergrund ist transparent. Die Unschärfe hängt von der Systemunterstützung und Ihren Einstellungen ab.",
       "frosted_glass_status_fallback": "Nativer Glaseffekt ist nicht verfügbar; der App-Fallback wird verwendet.",
       "frosted_glass_status_unsupported": "Nativer Glaseffekt ist nicht verfügbar; ein Vollfarben-Fallback wird verwendet.",
       "frosted_glass_status_profile_disabled": "Der Milchglas-Effekt ist durch das aktive Renderprofil deaktiviert.",
@@ -1979,7 +1981,8 @@
       "tool_policy_read_conversation_transcript": "Komprimierten Verlauf des aktuellen Gesprächs lesen",
       "tool_policy_read_other_conversation": "Andere Gespräche auflisten und lesen",
       "tool_policy_send_conversation_message": "Nachrichten an andere Gespräche senden",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Gesprächsübersicht anzeigen"
     },
     "sftp": {
       "auto_open_on_connect": "SFTP bei SSH-Verbindung automatisch öffnen",

@@ -1058,7 +1058,8 @@
       "font_group_builtin": "内蔵フォント",
       "font_group_system": "システムフォント",
       "font_search_placeholder": "フォントを検索...",
-      "font_no_matches": "一致するフォントがありません"
+      "font_no_matches": "一致するフォントがありません",
+      "command_marks_outline": "コマンドアウトラインを表示"
     },
     "appearance": {
       "mode": "外観モード",
@@ -1157,6 +1158,7 @@
       "frosted_glass_native_hint": "利用可能な場合はシステム標準のガラス効果を使用",
       "frosted_glass_effective_mode": "実際の状態:",
       "frosted_glass_status_active": "ネイティブガラスが有効です。",
+      "frosted_glass_status_transparent": "背景は透明です。ぼかしはシステムの対応状況と設定によって異なります。",
       "frosted_glass_status_fallback": "ネイティブガラスを利用できないため、アプリ内フォールバック効果を使用しています。",
       "frosted_glass_status_unsupported": "ネイティブガラスを利用できないため、単色フォールバックを使用しています。",
       "frosted_glass_status_profile_disabled": "現在のレンダリング構成により、すりガラス効果は無効です。",
@@ -1956,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "現在の会話の圧縮前履歴を読む",
       "tool_policy_read_other_conversation": "他の会話を検索・閲覧する",
       "tool_policy_send_conversation_message": "他の会話にメッセージを送信する",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "会話アウトラインを表示"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 接続時に SFTP を自動で開く",

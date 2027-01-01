@@ -196,6 +196,7 @@ pub struct AiRenameFrame {
 
 pub struct AiOverlayFrame {
     pub rename: AiRenameFrame,
+    pub conversation_search: AiRenameFrame,
     pub reasoning: Option<(AiProviderView, String, AiReasoningLevel)>,
     pub breakdown: Option<AiContextTokenBreakdown>,
     pub confirm_focus: Option<ConfirmDialogAction>,
@@ -203,6 +204,7 @@ pub struct AiOverlayFrame {
 
 pub struct AiTranscriptFrame {
     pub can_insert_command: bool,
+    pub current_session_scope: Option<oxideterm_ai::AiConversationSessionScope>,
     pub overlay: AiOverlayFrame,
 
     pub composer: AiComposerFrame,
@@ -217,6 +219,7 @@ pub struct AiTranscriptFrame {
     pub window_background: bool,
     pub thinking_style: AiThinkingStyle,
     pub thinking_default_expanded: bool,
+    pub show_conversation_outline: bool,
     pub agent_models: Vec<AgentModel>,
     pub markdown: MarkdownOptions,
     pub selectable_text: TextRenderer,
@@ -237,7 +240,14 @@ pub enum AiTranscriptRequest {
     RenamePointer(MouseDownEvent),
     RenameDrag(gpui::MouseMoveEvent),
     SaveRename,
+    FocusConversationSearch,
+    ConversationSearchPointer(MouseDownEvent),
+    ConversationSearchDrag(gpui::MouseMoveEvent),
+    ClearConversationSearch,
+    ConversationSearchSync,
     DeleteConversation(String),
+    BatchDeleteConversations(Vec<String>),
+    ExportConversationMarkdown(String),
     SafetyDefault,
     SafetyReadOnly,
     SafetyAuto,
@@ -250,6 +260,7 @@ pub enum AiTranscriptRequest {
     SelectReasoning(String, String, String, AiReasoningLevel),
 
     OpenSettings,
+    ToggleConversationOutline,
     ClosePopovers,
     NewConversation,
     Stop,
@@ -358,7 +369,12 @@ pub struct AiAssistantSidebarView {
     tokens: ThemeTokens,
     i18n: I18n,
     disclosure_motions: DisclosureMotions,
-    conversation_scroll: gpui::UniformListScrollHandle,
+    workbench_scroll: ScrollHandle,
+    outline_open: bool,
+    outline_rail_hovered: bool,
+    outline_popover_hovered: bool,
+    outline_hover_generation: u64,
+    outline_scroll: ScrollHandle,
     tool_scrolls: RefCell<HashMap<String, ToolScrolls>>,
 }
 
@@ -415,7 +431,12 @@ impl AiAssistantSidebarView {
             tokens,
             i18n,
             disclosure_motions: DisclosureMotions::default(),
-            conversation_scroll: gpui::UniformListScrollHandle::new(),
+            workbench_scroll: ScrollHandle::new(),
+            outline_open: false,
+            outline_rail_hovered: false,
+            outline_popover_hovered: false,
+            outline_hover_generation: 0,
+            outline_scroll: ScrollHandle::new(),
             tool_scrolls: RefCell::default(),
         }
     }
@@ -433,16 +454,29 @@ impl AiAssistantSidebarView {
         self.state.read(cx).active_conversation_safety_mode()
     }
 
-    fn refresh_frame(&mut self, cx: &App) -> bool {
+    fn refresh_frame(&mut self, cx: &mut App) -> bool {
         let Some(frame) = (self.bindings.frame)(cx) else {
             return false;
         };
+        let outline_changed = self
+            .frame
+            .as_ref()
+            .is_some_and(|prev| prev.show_conversation_outline != frame.show_conversation_outline);
         self.tokens = frame.tokens;
         self.i18n = frame.i18n.clone();
         if !self.tokens.motion.enabled {
             self.disclosure_motions.clear();
         }
+        if !frame.show_conversation_outline {
+            self.outline_open = false;
+            self.outline_rail_hovered = false;
+            self.outline_popover_hovered = false;
+            self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
+        }
         self.frame = Some(frame);
+        if outline_changed {
+            self.body.update(cx, |_, cx| cx.notify());
+        }
         true
     }
 
@@ -933,6 +967,7 @@ include!("transcript/list.rs");
 include!("transcript/message.rs");
 include!("transcript/agents.rs");
 include!("transcript/sticky_prompt.rs");
+include!("transcript/outline.rs");
 include!("transcript/images.rs");
 include!("transcript/markdown.rs");
 
@@ -940,7 +975,6 @@ include!("transcript/composer.rs");
 include!("transcript/shell.rs");
 
 pub enum AiSidebarLayerKind {
-    Conversations(f32),
     ChatMenu,
     Reasoning,
     Safety,
@@ -975,9 +1009,6 @@ impl gpui::RenderOnce for AiSidebarLayer {
                 return div().into_any_element();
             }
             match self.kind {
-                AiSidebarLayerKind::Conversations(width) => {
-                    view.render_ai_conversation_dropdown(width, cx)
-                }
                 AiSidebarLayerKind::ChatMenu => view.render_ai_chat_menu(cx),
                 AiSidebarLayerKind::Reasoning => view
                     .render_ai_reasoning_menu(cx)
@@ -1000,9 +1031,11 @@ impl gpui::RenderOnce for AiSidebarLayer {
 }
 
 include!("transcript/overlays.rs");
+include!("transcript/workbench.rs");
 include!("transcript/placement.rs");
 
 impl AiTranscriptPolicy {
+    #[allow(clippy::too_many_arguments)]
     pub fn compose(
         settings: &oxideterm_settings::AiSettings,
         ai: &AiWorkspaceEntity,
@@ -1013,6 +1046,7 @@ impl AiTranscriptPolicy {
         tools: (bool, usize),
         auth_methods: Option<Vec<oxideterm_ai::AcpAuthMethod>>,
         rename: AiRenameFrame,
+        conversation_search: AiRenameFrame,
         confirm_focus: Option<oxideterm_gpui_ui::confirm::ConfirmDialogAction>,
     ) -> (AiComposerFrame, AiOverlayFrame, Vec<AgentModel>) {
         let policy = Self::from_settings(settings, ai, config);
@@ -1033,6 +1067,7 @@ impl AiTranscriptPolicy {
             },
             AiOverlayFrame {
                 rename,
+                conversation_search,
                 confirm_focus,
                 reasoning: policy.reasoning,
                 breakdown: ai.chat_ui().context_popover_open.then(token_breakdown),

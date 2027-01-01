@@ -284,9 +284,14 @@ impl SftpDialogView {
                                 })
                                 // Only edge-owned shells (preview/editor/diff) paint their own
                                 // header band; compact dialogs share one unified outer surface.
+                                // Modern shells already clip via `.clip_rounded()`.
                                 .when(edge_owned_dialog, |header| {
                                     header
-                                        .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                                        .when(!modern, |header| {
+                                            header.rounded_t(px(rounded_shell_child_radius(
+                                                shell_radius,
+                                            )))
+                                        })
                                         .bg(rgb(theme.bg_panel))
                                 })
                             .child(
@@ -521,9 +526,12 @@ impl SftpDialogView {
             })
             // Only edge-owned shells paint a separate opaque footer strip; compact
             // dialogs stay on one unified dialog material surface.
+            // Modern shells already clip via `.clip_rounded()`.
             .when(edge_owned_dialog, |footer| {
                 footer
-                    .rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                    .when(!modern, |footer| {
+                        footer.rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                    })
                     .bg(rgb(theme.bg_panel))
             })
             .flex()

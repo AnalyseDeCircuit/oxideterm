@@ -2461,6 +2461,144 @@ fn conversation_archive_survives_reopen_and_preserves_messages() {
 }
 
 #[test]
+fn pinned_metadata_preserves_scope_and_legacy_positional_heads_default_to_unpinned() {
+    let legacy = (
+        "history",
+        "Original",
+        Vec::<AiChatMessage>::new(),
+        1,
+        2,
+        "sidebar",
+        None::<String>,
+        0,
+        "old-session",
+        serde_json::json!({"acp":{"agentId":"a"}, "origin":"sidebar"}),
+        false,
+        0,
+        true,
+    );
+    let bytes = rmp_serde::to_vec(&(legacy, 1, 1, 1, 1, "main")).unwrap();
+    let head: ConversationHead = rmp_serde::from_slice(&bytes).unwrap();
+    let mut conversation = head.conversation;
+    assert!(conversation.archived && !conversation.pinned);
+    let scope = crate::AiConversationSessionScope {
+        session_id: Some("new-session".into()),
+        host_key: Some("ssh:prod".into()),
+        host_label: Some("Production".into()),
+    };
+    conversation.pinned = true;
+    crate::store_ai_conversation_session_scope(&mut conversation, &scope);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConversationStore::open(dir.path().join("pinned.redb")).unwrap();
+    store
+        .apply(vec![
+            HistoryMutation::Create {
+                conversation: empty_conversation(),
+                revision: 1,
+            },
+            HistoryMutation::Metadata {
+                conversation,
+                revision: 2,
+            },
+        ])
+        .unwrap();
+    let saved = store
+        .conversation_head("history")
+        .unwrap()
+        .unwrap()
+        .conversation;
+    assert!(saved.pinned && saved.archived);
+    assert_eq!(crate::ai_conversation_session_scope(&saved), scope);
+    assert_eq!(saved.session_metadata.unwrap()["acp"]["agentId"], "a");
+}
+
+#[test]
+fn search_ranks_title_and_older_unicode_body_matches_and_filters_reconnected_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConversationStore::open(dir.path().join("search.redb")).unwrap();
+    let mut operations = Vec::new();
+    for (id, title, pinned, archived, host, time) in [
+        ("history", "Deploy", true, false, "prod", 9),
+        ("title", "Deploy 结果", true, false, "other", 2),
+        ("recent", "Deploy 结果", false, false, "prod", 12),
+        ("old", "Deploy 结果", true, true, "prod", 4),
+        ("partial", "Deploy", true, false, "prod", 20),
+    ] {
+        let mut conversation = empty_conversation();
+        conversation.id = id.into();
+        conversation.title = title.into();
+        conversation.pinned = pinned;
+        conversation.archived = archived;
+        conversation.updated_at_ms = time;
+        conversation.session_id = Some("before".into());
+        conversation.session_metadata = Some(serde_json::json!({"hostKey": host}));
+        operations.push(HistoryMutation::Create {
+            conversation,
+            revision: 1,
+        });
+    }
+    let mut older = message(1);
+    older.content = format!("{}结果\n  成功{}", "🦀".repeat(90), "文".repeat(100));
+    operations.push(HistoryMutation::PutMessage {
+        conversation_id: "history".into(),
+        branch_id: "main".into(),
+        message: older,
+        revision: 2,
+    });
+    operations.push(put(2, 3));
+    store.apply(operations).unwrap();
+    let mut query = crate::ConversationSearchQuery {
+        text: "dEPLOY  结果".into(),
+        archived: Some(false),
+        ..Default::default()
+    };
+    let hits = store.search_conversations(&query).unwrap();
+    assert_eq!(
+        hits.iter()
+            .map(|h| h.head.conversation.id.as_str())
+            .collect::<Vec<_>>(),
+        ["title", "history", "recent"]
+    );
+    assert!(hits[0].matched_title && !hits[1].matched_title);
+    assert_eq!(hits[1].matched_message_id.as_deref(), Some("message-1"));
+    let snippet = hits[1].snippet.as_deref().unwrap();
+    assert!(snippet.contains("🦀结果 成功文") && snippet.chars().count() <= 120);
+    query.pinned_only = true;
+    query.session_scope = Some(crate::AiConversationSessionScope {
+        session_id: Some("after".into()),
+        host_key: Some("prod".into()),
+        host_label: None,
+    });
+    let filtered = store.search_conversations(&query).unwrap();
+    assert_eq!(filtered, [hits[1].clone()]);
+    query.archived = Some(true);
+    let archived = store.search_conversations(&query).unwrap();
+    assert_eq!(archived[0].head.conversation.id, "old");
+}
+
+#[test]
+fn markdown_export_keeps_visible_turns_and_redacts_sensitive_content() {
+    let mut conversation = empty_conversation();
+    conversation.session_metadata = Some(serde_json::json!({"hostLabel":"Production"}));
+    for (role, content) in [
+        (AiChatRole::System, "private instructions"),
+        (AiChatRole::User, "  inspect  "),
+        (AiChatRole::Assistant, "  "),
+        (AiChatRole::Tool, "tool context"),
+        (AiChatRole::Assistant, "API_KEY=synthetic-secret"),
+    ] {
+        let mut turn = message(conversation.messages.len());
+        turn.role = role;
+        turn.content = content.into();
+        conversation.messages.push(turn);
+    }
+    assert_eq!(
+        crate::format_conversation_markdown(&conversation),
+        "# Original\n\nOxideTerm · Production\n\n## User\n\ninspect\n\n## Assistant\n\nAPI_KEY=[REDACTED]\n"
+    );
+}
+
+#[test]
 fn conversation_list_pages_filter_before_loading_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let store = ConversationStore::open(dir.path().join("lists.redb")).unwrap();

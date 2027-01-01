@@ -1062,7 +1062,8 @@
       "font_group_builtin": "Вбудовані",
       "font_group_system": "Системні шрифти",
       "font_search_placeholder": "Пошук шрифтів...",
-      "font_no_matches": "Шрифти не знайдено"
+      "font_no_matches": "Шрифти не знайдено",
+      "command_marks_outline": "Показувати структуру команд"
     },
     "appearance": {
       "mode": "Режим вигляду",
@@ -1161,6 +1162,7 @@
       "frosted_glass_native_hint": "Використовувати системний ефект матового скла, коли він доступний",
       "frosted_glass_effective_mode": "Активно:",
       "frosted_glass_status_active": "Системне матове скло активне.",
+      "frosted_glass_status_transparent": "Тло прозоре. Розмиття залежить від можливостей системи й ваших налаштувань.",
       "frosted_glass_status_fallback": "Системне матове скло недоступне; використовується резервний ефект застосунку.",
       "frosted_glass_status_unsupported": "Системне матове скло недоступне; використовується суцільне тло.",
       "frosted_glass_status_profile_disabled": "Матове скло вимкнено активним профілем рендерингу.",
@@ -2002,7 +2004,8 @@
       "tool_policy_read_conversation_transcript": "Читати стиснену історію поточної розмови",
       "tool_policy_read_other_conversation": "Переглядати та читати інші розмови",
       "tool_policy_send_conversation_message": "Надсилати повідомлення до інших розмов",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Показувати структуру діалогу"
     },
     "sftp": {
       "auto_open_on_connect": "Автоматично відкривати SFTP під час SSH-підключення",

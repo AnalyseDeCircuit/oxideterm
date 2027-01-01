@@ -1162,6 +1162,7 @@
     "license_label": "Lisans: {{license}}",
     "install_required": "{{name}} eklentisi yüklü değil. Eklenti mağazasından yükleyin, ardından yeniden deneyin.",
     "enable_required": "Yüklü {{name}} eklentisi kullanılamıyor. Eklenti Yöneticisi'nden etkinleştirin veya güncelleyin, ardından yeniden deneyin.",
+    "enabled_badge": "{{name}} eklentisi etkin",
     "license_not_declared": "Belirtilmemiş",
     "view_license": "Lisansı görüntüle",
     "third_party_licenses": "Üçüncü taraf lisansları",

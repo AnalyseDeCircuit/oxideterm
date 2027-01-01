@@ -1463,9 +1463,11 @@ pub(crate) fn render_mermaid_header(
         .border_b_1()
         .border_color(style::code_block_header_border_color(tokens))
         .bg(style::code_block_header_bg_color(tokens, opts))
-        // Mermaid uses the same painted shell as code blocks; the header owns
-        // its top radius so GPUI cannot leak rectangular child backgrounds.
-        .rounded_t(px(tokens.radii.md))
+        // Modern Mermaid blocks clip via `.clip_rounded()`; keep manual top rounding
+        // only for classic mode where overflow clipping is rectangular.
+        .when(!tokens.is_modern_shell(), |header| {
+            header.rounded_t(px(tokens.radii.md))
+        })
         .child(
             div()
                 .text_size(style::code_label_font_size(opts))
@@ -1680,11 +1682,13 @@ fn render_code_block_header(
             style::code_block_header_border_color(tokens)
         })
         .bg(style::code_block_header_bg_color(tokens, opts))
-        // GPUI does not always clip child backgrounds to the parent radius;
-        // inset by border width so the header fill stays inside the 1px frame.
-        .rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-            block_radius,
-        )))
+        // Modern code blocks clip via `.clip_rounded()`; keep manual top rounding
+        // only for classic mode where overflow clipping is rectangular.
+        .when(!modern, |header| {
+            header.rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+                block_radius,
+            )))
+        })
         .child(
             div()
                 .text_size(style::code_label_font_size(opts))
@@ -2194,12 +2198,13 @@ fn render_selectable_table(
     // Both rendering paths share minimum widths so selection does not alter table layout.
     let modern = tokens.is_modern_shell();
     let has_body_rows = !rows.is_empty();
-    let table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-        if modern {
-            tokens.radii.lg
-        } else {
-            tokens.radii.md
-        },
+    let outer_table_radius = px(if modern {
+        tokens.radii.lg
+    } else {
+        tokens.radii.md
+    });
+    let classic_inner_table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+        tokens.radii.md,
     ));
     let cell_divider = style::table_cell_divider_color(tokens);
     let zebra_bg = style::table_zebra_bg(tokens, opts);
@@ -2214,10 +2219,14 @@ fn render_selectable_table(
         .bg(style::table_header_bg(tokens))
         .border_b_1()
         .border_color(style::table_border_color(tokens))
-        // Selectable table rows need their own corner radii for the same
-        // reason as normal tables: selection text is not the clipping owner.
-        .rounded_t(table_radius)
-        .when(!has_body_rows, |row| row.rounded_b(table_radius))
+        // Modern tables clip via `.clip_rounded()`; keep manual row corner radii
+        // only for classic mode where overflow clipping is rectangular.
+        .when(!modern, |row| {
+            row.rounded_t(classic_inner_table_radius)
+                .when(!has_body_rows, |row| {
+                    row.rounded_b(classic_inner_table_radius)
+                })
+        })
         .children((0..col_count).map(|ci| {
             let cell: &[Block] = headers.get(ci).map(|v| v.as_slice()).unwrap_or(&[]);
             div()
@@ -2272,7 +2281,9 @@ fn render_selectable_table(
                 row.border_b_1()
                     .border_color(style::table_border_color(tokens))
             })
-            .when(ri + 1 == rows.len(), |row| row.rounded_b(table_radius))
+            .when(!modern && ri + 1 == rows.len(), |row| {
+                row.rounded_b(classic_inner_table_radius)
+            })
             .children((0..col_count).map(|ci| {
                 let cell: &[Block] = row.get(ci).map(|v| v.as_slice()).unwrap_or(&[]);
                 div()
@@ -2330,7 +2341,7 @@ fn render_selectable_table(
                 } else {
                     style::table_border_color(tokens)
                 })
-                .rounded(table_radius)
+                .rounded(outer_table_radius)
                 .when(modern, |table| table.clip_rounded())
                 .overflow_hidden()
                 .child(header_row)

@@ -1060,7 +1060,8 @@
       "font_group_builtin": "Integrati",
       "font_group_system": "Font di sistema",
       "font_search_placeholder": "Cerca font...",
-      "font_no_matches": "Nessun font corrispondente"
+      "font_no_matches": "Nessun font corrispondente",
+      "command_marks_outline": "Mostra struttura comandi"
     },
     "appearance": {
       "mode": "Modalità aspetto",
@@ -1159,6 +1160,7 @@
       "frosted_glass_native_hint": "Usa l’effetto vetro nativo del sistema quando disponibile",
       "frosted_glass_effective_mode": "Effettivo:",
       "frosted_glass_status_active": "Il vetro nativo è attivo.",
+      "frosted_glass_status_transparent": "Lo sfondo è trasparente. La sfocatura dipende dal supporto del sistema e dalle impostazioni.",
       "frosted_glass_status_fallback": "Il vetro nativo non è disponibile; viene usato l’effetto di fallback interno.",
       "frosted_glass_status_unsupported": "Il vetro nativo non è disponibile; viene usato un fallback a colore pieno.",
       "frosted_glass_status_profile_disabled": "L’effetto vetro smerigliato è disattivato dal profilo di rendering attivo.",
@@ -1979,7 +1981,8 @@
       "tool_policy_read_conversation_transcript": "Leggi cronologia compattata della conversazione corrente",
       "tool_policy_read_other_conversation": "Elenca e leggi altre conversazioni",
       "tool_policy_send_conversation_message": "Invia messaggi ad altre conversazioni",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Mostra struttura conversazione"
     },
     "sftp": {
       "auto_open_on_connect": "Apri SFTP automaticamente alla connessione SSH",

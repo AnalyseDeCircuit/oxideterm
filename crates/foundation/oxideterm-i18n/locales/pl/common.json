@@ -1188,6 +1188,7 @@
     "license_label": "Licencja: {{license}}",
     "install_required": "Wtyczka {{name}} nie jest zainstalowana. Zainstaluj ją z rynku wtyczek, a następnie ponów próbę.",
     "enable_required": "Zainstalowana wtyczka {{name}} jest niedostępna. Włącz ją lub zaktualizuj w Menedżerze wtyczek, a następnie ponów próbę.",
+    "enabled_badge": "Wtyczka {{name}} włączona",
     "license_not_declared": "Nie zadeklarowano",
     "view_license": "Zobacz licencję",
     "third_party_licenses": "Licencje firm trzecich",

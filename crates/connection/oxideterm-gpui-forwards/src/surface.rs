@@ -536,7 +536,9 @@ impl ForwardsView {
                                 .items_center()
                                 .justify_center()
                                 .gap(px(12.0))
-                                .rounded_b(px(rounded_shell_child_radius(card_radius)))
+                                .when(!modern, |el| {
+                                    el.rounded_b(px(rounded_shell_child_radius(card_radius)))
+                                })
                                 .text_size(px(self.tokens.metrics.ui_text_sm))
                                 .text_color(rgb(theme.text_muted))
                                 .child(Self::render_lucide_icon(

@@ -60,6 +60,7 @@ pub(crate) const TERMINAL_DELETE_SEQUENCE: TerminalDeleteSequence =
 pub(crate) const TERMINAL_BIDI_ENABLED: bool = true;
 pub(crate) const TERMINAL_COMMAND_MARKS_ENABLED: bool = true;
 pub(crate) const TERMINAL_COMMAND_MARKS_SHOW_HOVER_ACTIONS: bool = true;
+pub(crate) const TERMINAL_COMMAND_MARKS_SHOW_OUTLINE: bool = true;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TerminalBellStyle {
@@ -210,6 +211,7 @@ pub struct TerminalUiPreferences {
     pub command_marks_user_input_observed: bool,
     pub auto_detect_command_boundaries: bool,
     pub command_marks_show_hover_actions: bool,
+    pub command_marks_show_outline: bool,
     pub command_history: SharedTerminalCommandHistory,
     pub terminal_encoding: TerminalEncoding,
     pub emulation_mode: oxideterm_terminal::TerminalEmulationMode,
@@ -381,6 +383,7 @@ impl Default for TerminalUiPreferences {
             command_marks_user_input_observed: false,
             auto_detect_command_boundaries: false,
             command_marks_show_hover_actions: TERMINAL_COMMAND_MARKS_SHOW_HOVER_ACTIONS,
+            command_marks_show_outline: TERMINAL_COMMAND_MARKS_SHOW_OUTLINE,
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding: TerminalEncoding::Utf8,
             emulation_mode: oxideterm_terminal::TerminalEmulationMode::Auto,
@@ -1110,6 +1113,7 @@ pub(crate) struct TerminalUiSettings {
     pub(crate) command_marks_enabled: bool,
     pub(crate) command_marks_user_input_observed: bool,
     pub(crate) command_marks_show_hover_actions: bool,
+    pub(crate) command_marks_show_outline: bool,
 }
 
 impl TerminalUiSettings {
@@ -1145,6 +1149,7 @@ impl TerminalUiSettings {
             command_marks_user_input_observed: preferences.command_marks_user_input_observed
                 || preferences.command_marks_enabled,
             command_marks_show_hover_actions: preferences.command_marks_show_hover_actions,
+            command_marks_show_outline: preferences.command_marks_show_outline,
         }
     }
 }

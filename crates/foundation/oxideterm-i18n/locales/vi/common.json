@@ -1162,6 +1162,7 @@
     "license_label": "Giấy phép: {{license}}",
     "install_required": "Plugin {{name}} chưa được cài đặt. Hãy cài đặt từ chợ plugin rồi thử lại.",
     "enable_required": "Plugin {{name}} đã cài đặt hiện không khả dụng. Hãy bật hoặc cập nhật plugin trong trình quản lý plugin rồi thử lại.",
+    "enabled_badge": "Đã bật plugin {{name}}",
     "license_not_declared": "Chưa khai báo",
     "view_license": "Xem giấy phép",
     "third_party_licenses": "Giấy phép bên thứ ba",

@@ -63,7 +63,7 @@ pub(crate) fn basic_section(
             controls.settings_card(
                 "settings_view.ai.general",
                 "",
-                vec![
+                controls.separated_settings_rows(vec![
                     controls.setting_row(
                         "settings_view.ai.enable",
                         "",
@@ -81,7 +81,14 @@ pub(crate) fn basic_section(
                             .into_any_element(),
                         cx,
                     ),
-                ],
+                    controls.bool_row(
+                        "settings_view.ai.conversation_outline",
+                        "",
+                        controls.settings.ai.show_conversation_outline,
+                        |settings, enabled| settings.ai.show_conversation_outline = enabled,
+                        cx,
+                    ),
+                ]),
             )
         }
         SettingsSectionId::AiGeneralPrivacy => controls.settings_callout(

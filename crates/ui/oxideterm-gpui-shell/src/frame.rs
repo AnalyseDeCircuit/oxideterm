@@ -191,9 +191,7 @@ impl Render for WorkspaceShell {
         let nav_on_right = env.swap_sidebars && (right_rail.is_some() || right.drawer.is_some());
         let round_left = nav_on_left && !slots.flush_active_leading_tab;
         let sheet_bg = gpui::rgb(env.tokens.ui.bg);
-        let glass_tint = (cfg!(target_os = "macos")
-            && oxideterm_gpui_ui::in_app_frosted_glass_enabled())
-        .then(|| oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&env.tokens));
+        let glass_tint = slots.workbench_tint;
         // Pages and terminal panes own their own base colors, even in mixed splits.
         let tab_bar = match (
             slots.tab_bar,

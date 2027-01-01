@@ -391,8 +391,6 @@ impl WorkspaceApp {
             )
         });
         window.set_window_title(&SharedString::from(title));
-        let vibrancy_mode =
-            effective_vibrancy_mode(self.settings_store.settings(), &self.render_policy);
         // Modal/command-palette backdrop blur follows the active render profile
         // just like Tauri's linuxBackdropBlurClass compatibility gate.
         set_tauri_backdrop_blur_allowed(self.render_policy.allow_background_blur);
@@ -402,6 +400,7 @@ impl WorkspaceApp {
             appearance.in_app_frosted_glass_opacity as f32,
             appearance.in_app_frosted_glass_blur_strength as f32,
         );
+        let glass = self.workbench_glass_enabled();
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
         let privacy = &self.settings_store.settings().privacy;
         oxideterm_gpui_ui::set_privacy_terminal_redaction(
@@ -489,7 +488,7 @@ impl WorkspaceApp {
                 (_, Some(root_pane)) => self.render_terminal_surface(root_pane, window, cx),
                 _ => {
                     let available_width = self.welcome_main_content_width(window, cx);
-                    let has_background = self.window_background_preferences().is_some();
+                    let has_background = glass || self.window_background_active();
                     self.render_empty_workspace(available_width, has_background, cx)
                 }
             }
@@ -497,7 +496,7 @@ impl WorkspaceApp {
             self.render_empty_tab_scope(cx)
         } else {
             let available_width = self.welcome_main_content_width(window, cx);
-            let has_background = self.window_background_preferences().is_some();
+            let has_background = glass || self.window_background_active();
             self.render_empty_workspace(available_width, has_background, cx)
         };
         let content = if let Some((tab, _, _)) = &active_tab_projection {
@@ -618,7 +617,8 @@ impl WorkspaceApp {
                 .id("workspace-root")
                 .bg(workspace_background(
                     &self.tokens,
-                    vibrancy_mode,
+                    self.native_vibrancy_active(),
+                    glass,
                     has_window_background,
                 ))
                 .text_color(rgb(self.tokens.ui.text)),
@@ -1481,8 +1481,14 @@ impl WorkspaceApp {
                 this.go_to_tab(8, window, cx);
             }))
         });
-        let (mut tab_bar, content) =
-            self.render_tab_groups(content, tabbar_visible, &environment, window, cx);
+        let (mut tab_bar, content) = self.render_tab_groups(
+            content,
+            tabbar_visible,
+            &environment,
+            window_background,
+            window,
+            cx,
+        );
         let merged_tabs =
             (self.tokens.is_modern_shell() && !zen_mode && environment.titlebar_visible)
                 .then(|| tab_bar.take())
@@ -1582,6 +1588,9 @@ impl WorkspaceApp {
             root,
             environment,
             background: window_background_layer,
+            workbench_tint: glass.then(|| {
+                oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&self.tokens)
+            }),
             title_row,
             left_rail,
             left_panel,

@@ -336,6 +336,7 @@ impl Assistant {
                         });
                         Some(AiTranscriptFrame {
                             can_insert_command: can_insert_command.get(),
+                            current_session_scope: None,
                             tokens: *t,
                             i18n: i.clone(),
                             font: ui_font.clone(),
@@ -352,6 +353,7 @@ impl Assistant {
                             window_background: wallpaper_active,
                             thinking_style: Default::default(),
                             thinking_default_expanded: false,
+                            show_conversation_outline: ai.show_conversation_outline,
                             agent_models: vec![],
                             markdown: Default::default(),
                             selectable_text: Rc::new(|v| div().child(v.text).into_any_element()),
@@ -359,6 +361,15 @@ impl Assistant {
                                 rename: AiRenameFrame {
                                     field: Some(rename_view.clone().into()),
                                     anchor: TextInputAnchorId(4),
+                                    viewport: Default::default(),
+                                    marked: None,
+                                    selected_range: None,
+                                    active_offset: None,
+                                    caret_visible: true,
+                                },
+                                conversation_search: AiRenameFrame {
+                                    field: None,
+                                    anchor: TextInputAnchorId(5),
                                     viewport: Default::default(),
                                     marked: None,
                                     selected_range: None,
@@ -413,6 +424,15 @@ impl Assistant {
                                     (a.on_open_settings)(w, cx);
                                 }
                             }
+                            AiTranscriptRequest::ToggleConversationOutline => {
+                                a.settings.update(cx, |surface, cx| {
+                                    surface.edit_preferences(cx, |prefs| {
+                                        prefs.ai.show_conversation_outline =
+                                            !prefs.ai.show_conversation_outline;
+                                    });
+                                });
+                                cx.notify();
+                            }
                             AiTranscriptRequest::BeginRename(id, title) => {
                                 a.state.update(cx, |s, cx| {
                                     s.begin_conversation_rename(id, title.clone());
@@ -433,6 +453,42 @@ impl Assistant {
                                     s.persist_chat_state();
                                     cx.notify();
                                 });
+                            }
+                            AiTranscriptRequest::BatchDeleteConversations(ids) => {
+                                a.state.update(cx, |s, cx| {
+                                    s.delete_conversations(&ids);
+                                    cx.notify();
+                                });
+                            }
+                            AiTranscriptRequest::ClearConversationSearch => {
+                                a.state.update(cx, |s, cx| {
+                                    s.clear_conversation_search();
+                                    cx.notify();
+                                });
+                            }
+                            AiTranscriptRequest::ConversationSearchSync => {
+                                a.state.update(cx, |s, cx| {
+                                    s.sync_conversation_search(None);
+                                    cx.notify();
+                                });
+                            }
+                            AiTranscriptRequest::ExportConversationMarkdown(id) => {
+                                let (tx, rx) = futures::channel::oneshot::channel();
+                                let task = a.state.read(cx).request_conversation_markdown_export(
+                                    &id,
+                                    Box::new(move |res| {
+                                        let _ = tx.send(res);
+                                    }),
+                                );
+                                cx.spawn(async move |_, cx| {
+                                    let _task = task;
+                                    if let Ok(Ok((_, md))) = rx.await {
+                                        let _ = cx.update(|cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(md));
+                                        });
+                                    }
+                                })
+                                .detach();
                             }
                             AiTranscriptRequest::InsertCommand(cmd) => {
                                 if let Some(w) = w {

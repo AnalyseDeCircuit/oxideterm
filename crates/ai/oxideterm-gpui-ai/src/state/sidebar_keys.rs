@@ -41,6 +41,7 @@ pub enum AiSidebarInput {
     Rename,
     MessageEdit,
     ModelSearch,
+    ConversationSearch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,12 @@ pub enum AiSidebarKey {
     SaveRename,
     CancelEdit,
     SaveEdit,
+    CloseConversationWorkbench,
+    ClearConversationSearch,
+    ConversationSearchChanged,
+    MoveConversationHighlight(isize),
+    ConversationHighlightEdge(bool),
+    SelectHighlightedConversation,
 }
 
 impl AiWorkspaceEntity {
@@ -136,6 +143,42 @@ impl AiWorkspaceEntity {
                 "enter" | "tab" => SaveRename,
                 "backspace" => key_backspace(self.pop_conversation_rename(), Rename, cx),
                 _ if literal_space => LiteralSpace(Rename),
+                _ => Handled,
+            };
+        }
+
+        if self.chat_ui().conversation_list_open {
+            if m.platform {
+                return Pass;
+            }
+            return match key {
+                "escape" => {
+                    if !self.chat_ui().conversation_search_query.is_empty() {
+                        ClearConversationSearch
+                    } else if self.chat_ui().conversation_multi_select {
+                        self.clear_conversation_selection();
+                        cx.notify();
+                        Handled
+                    } else {
+                        CloseConversationWorkbench
+                    }
+                }
+                "down" | "arrowdown" => MoveConversationHighlight(1),
+                "up" | "arrowup" => MoveConversationHighlight(-1),
+                "home" => ConversationHighlightEdge(false),
+                "end" => ConversationHighlightEdge(true),
+                "enter" if !composing => SelectHighlightedConversation,
+                "backspace" if self.chat_ui().conversation_search_focused => {
+                    if self.pop_conversation_search() {
+                        cx.notify();
+                        ConversationSearchChanged
+                    } else {
+                        BackspaceComposition(ConversationSearch)
+                    }
+                }
+                _ if literal_space && self.chat_ui().conversation_search_focused => {
+                    LiteralSpace(ConversationSearch)
+                }
                 _ => Handled,
             };
         }

@@ -1175,6 +1175,7 @@
     "license_label": "Lizenz: {{license}}",
     "install_required": "Das Plugin {{name}} ist nicht installiert. Installieren Sie es aus dem Plugin-Markt und versuchen Sie es erneut.",
     "enable_required": "Das installierte Plugin {{name}} ist nicht verfügbar. Aktivieren oder aktualisieren Sie es im Plugin-Manager und versuchen Sie es erneut.",
+    "enabled_badge": "Plugin {{name}} aktiviert",
     "license_not_declared": "Nicht angegeben",
     "view_license": "Lizenz anzeigen",
     "third_party_licenses": "Lizenzen von Drittanbietern",

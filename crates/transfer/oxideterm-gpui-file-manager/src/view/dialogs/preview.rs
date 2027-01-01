@@ -143,15 +143,14 @@ impl FileManagerView {
             )
         });
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         div()
             .flex()
             .flex_col()
             .size_full()
-            // Tauri QuickLook is one rounded panel whose direct children are
-            // visually clipped together. Keep this root paint-free: it only
-            // owns the native clip so header/body/footer backgrounds cannot
-            // leave square pixels at any corner.
-            .rounded(px(shell_radius))
+            // Modern QuickLook clips via `.clip_rounded()` on the outer dialog;
+            // keep manual inner corner radii only for classic mode.
+            .when(!modern, |root| root.rounded(px(shell_radius)))
             .overflow_hidden()
             .child(
                 div()
@@ -160,10 +159,7 @@ impl FileManagerView {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    // Tauri QuickLook clips this header through the panel's
-                    // border-box. The caller passes the inset shell radius so
-                    // the painted child does not fight the outer border curve.
-                    .rounded_t(px(shell_radius))
+                    .when(!modern, |header| header.rounded_t(px(shell_radius)))
                     .border_b_1()
                     .border_color(file_manager_border(theme.border, has_background))
                     .bg(file_manager_panel_bg(
@@ -356,7 +352,7 @@ impl FileManagerView {
                     // the rounded QuickLook shell; it is not an independent
                     // card and must not paint a rectangular shadow at the edge.
                     .bg(file_manager_panel_bg(theme.bg_card, has_background, 0xff))
-                    .rounded_b(px(shell_radius))
+                    .when(!modern, |footer| footer.rounded_b(px(shell_radius)))
                     .text_size(px(FILE_MANAGER_TEXT_XS))
                     .text_color(rgb(theme.text_muted))
                     .child(if can_navigate {

@@ -421,9 +421,11 @@ impl WorkspaceApp {
                 .justify_between()
                 .border_b_1()
                 .border_color(header_divider)
-                // Browser popovers clip the painted header through the
-                // parent radius; GPUI must align to the inner border curve.
-                .rounded_t(px(rounded_shell_child_radius(popover_radius)))
+                // Modern popover clips via `.clip_rounded()`; keep manual top rounding
+                // only for classic mode.
+                .when(!modern, |header| {
+                    header.rounded_t(px(rounded_shell_child_radius(popover_radius)))
+                })
                 .bg(rgba((theme.bg << 8) | DETACHED_TERMINAL_HEADER_ALPHA))
                 .px(px(12.0))
                 .py(px(8.0))

@@ -898,6 +898,12 @@ impl WorkspaceRails {
             .w_full()
             .min_w_0()
             .h(px(env.tokens.metrics.tabbar_height))
+            .when_some(
+                (env.zen_mode || fallback)
+                    .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
+                    .flatten(),
+                |row, radius| row.backdrop_blur(radius),
+            )
             .when(first, |row| {
                 row.when(env.tab_leading_inset > 0., |row| {
                     // Extend tabbar chrome and bottom hairline under macOS traffic lights.

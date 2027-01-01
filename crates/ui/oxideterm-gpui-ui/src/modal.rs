@@ -462,11 +462,6 @@ pub fn modal_header(tokens: &ThemeTokens, title: String, subtitle: String) -> An
 pub fn dialog_header(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
-    let radius = if modern {
-        tokens.radii.modern_modal()
-    } else {
-        tokens.radii.lg
-    };
     div()
         .flex()
         .flex_col()
@@ -474,12 +469,13 @@ pub fn dialog_header(tokens: &ThemeTokens) -> Div {
         .justify_center()
         .px(px(tokens.metrics.modal_header_padding_x))
         .py(px(tokens.metrics.modal_header_padding_y))
-        // Tauri DialogContent uses rounded + overflow-hidden; GPUI edge
-        // children need matching corners so painted header backgrounds cannot
-        // show rectangular pixels outside the shell radius.
-        .rounded_t(px(rounded_shell_child_radius(radius)))
+        // In modern mode `dialog_content` clips children via `.clip_rounded()`;
+        // rounding a thin header strip separately degrades its continuous-corner
+        // exponent and exposes corner crescents of the parent surface.
         .when(!modern, |header| {
-            header.bg(rgba((theme.bg_panel << 8) | 0x26))
+            header
+                .rounded_t(px(rounded_shell_child_radius(tokens.radii.lg)))
+                .bg(rgba((theme.bg_panel << 8) | 0x26))
         })
         .border_b_1()
         .border_color(if modern {
@@ -521,11 +517,6 @@ pub fn modal_footer(tokens: &ThemeTokens) -> Div {
 pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
-    let radius = if modern {
-        tokens.radii.modern_modal()
-    } else {
-        tokens.radii.lg
-    };
     div()
         .h(px(tokens.metrics.modal_footer_height))
         .px(px(tokens.metrics.modal_footer_padding_x))
@@ -540,11 +531,12 @@ pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
         } else {
             rgba((theme.border << 8) | 0x80)
         })
-        // Mirrors browser clipping for the footer background at the bottom
-        // edge of shared DialogContent surfaces.
-        .rounded_b(px(rounded_shell_child_radius(radius)))
+        // In modern mode `dialog_content` clips children via `.clip_rounded()`;
+        // keep manual bottom rounding only for classic mode where overflow is rectangular.
         .when(!modern, |footer| {
-            footer.bg(rgba((theme.bg_panel << 8) | 0x26))
+            footer
+                .rounded_b(px(rounded_shell_child_radius(tokens.radii.lg)))
+                .bg(rgba((theme.bg_panel << 8) | 0x26))
         })
 }
 

@@ -991,18 +991,17 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let shell_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.modern_modal()
-        } else {
-            self.tokens.radii.lg
-        };
-        let top_radius = rounded_shell_child_radius(shell_radius);
+        let modern = self.tokens.is_modern_shell();
 
         div()
             .flex_none()
             .w_full()
-            // GPUI's overflow_hidden masks to a rectangle; match the modal shell's inner top radius.
-            .rounded_t(px(top_radius))
+            // Modern `studio_dialog` clips via `.clip_rounded()`; only apply a manual
+            // top radius in classic mode so the thin header strip does not degrade
+            // continuous-corner curvature and expose corner crescents.
+            .when(!modern, |header| {
+                header.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+            })
             .map(dialog::solid_fallback(theme.bg_panel))
             .border_b_1()
             .border_color(oxideterm_gpui_ui::chrome_seam_color(&self.tokens, false))

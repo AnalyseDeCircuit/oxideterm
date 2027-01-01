@@ -473,6 +473,38 @@ pub struct NativePluginDeclarativeUiControl {
     pub sidebar_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flex_grow: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub justify: Option<String>,
+    #[serde(default)]
+    pub resizable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_col_width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col_span: Option<u8>,
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_items: Option<Vec<NativePluginDeclarativeUiMenuItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<Vec<NativePluginDeclarativeUiChartSeries>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     #[serde(default)]
     pub line_numbers: bool,
     #[serde(default)]
@@ -498,6 +530,37 @@ pub struct NativePluginDeclarativeUiControl {
 pub struct NativePluginDeclarativeUiOption {
     pub label: String,
     pub value: Value,
+}
+
+/// Describes one host-rendered menu item for `menuButton`, `contextMenu`, or table row menus.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginDeclarativeUiMenuItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub divider: bool,
+}
+
+/// Describes one numeric data series for host-rendered declarative `chart` controls.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginDeclarativeUiChartSeries {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default)]
+    pub values: Vec<f64>,
 }
 
 /// Describes one host-rendered table column without exposing layout code.

@@ -46,11 +46,7 @@ pub fn ai_inline_panel_shell(tokens: &ThemeTokens, left: f32, top: f32) -> Div {
 }
 
 pub fn ai_inline_loading_bar(tokens: &ThemeTokens) -> Div {
-    let shell_radius = if tokens.is_modern_shell() {
-        tokens.radii.modern_menu()
-    } else {
-        tokens.radii.md
-    };
+    let modern = tokens.is_modern_shell();
     div()
         .absolute()
         .top_0()
@@ -58,10 +54,11 @@ pub fn ai_inline_loading_bar(tokens: &ThemeTokens) -> Div {
         .right_0()
         .h(px(AI_INLINE_LOADING_BAR_HEIGHT))
         .overflow_hidden()
-        // The loading strip is absolutely positioned against the rounded
-        // inline panel edge; own the top corners instead of relying on parent
-        // masking to hide square accent pixels.
-        .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+        // Modern inline panels clip via `.clip_rounded()`; only round the thin
+        // loading bar in classic mode where overflow clipping is rectangular.
+        .when(!modern, |bar| {
+            bar.rounded_t(px(rounded_shell_child_radius(tokens.radii.md)))
+        })
         // Tauri uses an animated transparent/accent/transparent shimmer. GPUI
         // keeps the same 2px loading affordance; animation belongs in the owner.
         .child(div().h_full().w_full().bg(rgb(tokens.ui.accent)))

@@ -1058,7 +1058,8 @@
       "font_group_builtin": "Yerleşik",
       "font_group_system": "Sistem yazı tipleri",
       "font_search_placeholder": "Yazı tipi ara...",
-      "font_no_matches": "Eşleşen yazı tipi yok"
+      "font_no_matches": "Eşleşen yazı tipi yok",
+      "command_marks_outline": "Komut taslağını göster"
     },
     "appearance": {
       "mode": "Görünüm modu",
@@ -1157,6 +1158,7 @@
       "frosted_glass_native_hint": "Mümkün olduğunda sistemin yerel cam efektini kullanın",
       "frosted_glass_effective_mode": "Etkin:",
       "frosted_glass_status_active": "Yerel cam etkin.",
+      "frosted_glass_status_transparent": "Arka plan saydam. Bulanıklık, sistem desteğine ve ayarlarınıza bağlıdır.",
       "frosted_glass_status_fallback": "Yerel cam kullanılamıyor; uygulama içi yedek efekt kullanılıyor.",
       "frosted_glass_status_unsupported": "Yerel cam kullanılamıyor; düz arka plan yedeği kullanılıyor.",
       "frosted_glass_status_profile_disabled": "Buzlu cam, etkin çizim profili tarafından devre dışı bırakıldı.",
@@ -1956,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "Mevcut sohbetin sıkıştırılmış geçmişini oku",
       "tool_policy_read_other_conversation": "Diğer sohbetleri listele ve oku",
       "tool_policy_send_conversation_message": "Diğer sohbetlere ileti gönder",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Sohbet taslağını göster"
     },
     "sftp": {
       "auto_open_on_connect": "SSH bağlantısında SFTP'yi otomatik aç",

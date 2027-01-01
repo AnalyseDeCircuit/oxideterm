@@ -190,16 +190,29 @@ pub fn split_ratio_badge(tokens: &ThemeTokens, first_pct: f32, second_pct: f32) 
         .child(format!("{first}% · {second}%"))
 }
 
+fn inactive_pane_dim_veil_rgba(tokens: &ThemeTokens) -> u32 {
+    if tokens.ui.is_light() {
+        // Subtle neutral recess on light panes so inactive backgrounds separate
+        // clearly even when mostly empty, without washing out dark text.
+        return 0x0000_0016;
+    }
+    let bg = tokens.terminal.background;
+    let max_channel = ((bg >> 16) & 0xff).max((bg >> 8) & 0xff).max(bg & 0xff);
+    if max_channel <= 0x10 {
+        // Pitch-black / OLED themes have no headroom to darken further; lift
+        // slightly toward the elevated surface so inactive panes stay distinct.
+        return (tokens.ui.bg_elevated << 8) | 0x38;
+    }
+    // Darken unfocused dark panes evenly (~22%) so both empty backgrounds and
+    // foreground text recede together instead of only fading foreground text.
+    0x0000_0038
+}
+
 pub fn inactive_pane_dim_scrim(tokens: &ThemeTokens) -> gpui::Div {
-    // Paint a non-occluding veil tinted to the surface background so unfocused
-    // text and colors genuinely fade in contrast without making dark panes
-    // look blacker or more vivid than the active pane.
-    let veil = if tokens.ui.is_light() {
-        rgba((tokens.ui.bg_panel << 8) | 0x52)
-    } else {
-        rgba((tokens.terminal.background << 8) | 0x66)
-    };
-    div().absolute().inset_0().bg(veil)
+    div()
+        .absolute()
+        .inset_0()
+        .bg(rgba(inactive_pane_dim_veil_rgba(tokens)))
 }
 
 /// Privacy blur curtain rendered over inactive panes or the active viewport

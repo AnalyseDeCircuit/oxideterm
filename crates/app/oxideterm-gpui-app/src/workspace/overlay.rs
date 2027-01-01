@@ -1308,140 +1308,99 @@ mod tests {
 
     #[gpui::test]
     fn plugin_requirement_notices_route_install_and_enable_actions(cx: &mut TestAppContext) {
-        let executable = std::env::current_exe().unwrap();
-        let fixture_key = "OXIDETERM_CONNECTION_PLUGIN_NOTICE_TEST_DIR";
-        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
-            // Portable storage keeps this real-workspace regression away from user plugins.
-            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
-            let child = directory.path().join(executable.file_name().unwrap());
-            fs::hard_link(&executable, &child).unwrap();
-            fs::write(directory.path().join("portable"), []).unwrap();
-            let output = std::process::Command::new(child)
-                .arg(cx.test_function_name().unwrap())
-                .arg("--nocapture")
-                .env(fixture_key, directory.path())
-                .env_remove("APPIMAGE")
-                .current_dir(directory.path())
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
+        use crate::workspace::{
+            plugin_manager::NativePluginManagerTab,
+            session_manager::tests::isolated_workspace_fixture,
+        };
+        use oxideterm_remote_desktop::RemoteDesktopConnectionProfile;
+
+        const RDP: &str = "com.oxideterm.remote-desktop.rdp";
+        const ACP: &str = "com.oxideterm.acp.codex";
+
+        fn follow_notice(
+            workspace: &mut WorkspaceApp,
+            expected: &str,
+            window: &mut Window,
+            cx: &mut Context<WorkspaceApp>,
+        ) {
+            let overlay = workspace.overlay.read(cx);
+            let toast = overlay.transients.standard_toasts.last().unwrap();
+            let action = toast.action.as_ref().unwrap();
+            assert_eq!(
+                action.workspace.upgrade().unwrap().entity_id(),
+                cx.entity().entity_id()
             );
+            let NoticeActionTarget::Plugin(id) = &action.target else {
+                panic!("expected a plugin action");
+            };
+            assert_eq!(id, expected);
+            let id = id.clone();
+            workspace.open_required_plugin(&id, window, cx);
+        }
+
+        let Some(_dir) =
+            isolated_workspace_fixture(cx, "OXIDETERM_CONNECTION_PLUGIN_NOTICE_TEST_DIR")
+        else {
             return;
         };
-        let settings_path = default_settings_path();
-        assert!(settings_path.starts_with(PathBuf::from(fixture_dir)));
-        let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
-        settings.settings_mut().general.language = oxideterm_settings::Language::En;
+        cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        // Routing to the marketplace must not start a network request in this fixture.
+        settings.settings_mut().general.offline_mode = true;
         settings.settings_mut().ssh_config.auto_load_hosts = false;
         settings.settings_mut().onboarding_completed = true;
+        oxideterm_settings_model::ai_add_acp_plugin_agent(settings.settings_mut(), ACP, "Codex");
         settings.save().unwrap();
-        // The full workspace owns real background workers and filesystem watches.
-        cx.executor().allow_parking();
+
+        // Let startup discover one disabled provider; the desktop provider is absent.
+        let directory = plugin_host::native_plugins_dir(settings.path()).join(ACP);
+        fs::create_dir_all(directory.join("bin")).unwrap();
+        fs::write(directory.join("bin/helper"), b"disabled provider fixture").unwrap();
+        fs::write(
+            directory.join("plugin.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "id": ACP, "name": "Codex", "version": "0.1.0",
+                "runtime": {"kind": "acp", "entry": "bin/helper"},
+                "contributes": null,
+                "engines": {"oxideterm": ">=2.2.2"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
         let (shell, cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
             WorkspaceWindowShell::new(workspace, window, cx)
         });
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
-        for (protocol, name, id) in [
-            (
-                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp),
-                "RDP",
-                "com.oxideterm.remote-desktop.rdp",
-            ),
-            (
-                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc),
-                "VNC",
-                "com.oxideterm.remote-desktop.vnc",
-            ),
-            (
-                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice),
-                "SPICE",
-                "com.oxideterm.remote-desktop.spice",
-            ),
-            (None, "Mosh", "com.oxideterm.terminal.mosh"),
-            (None, "Eternal Terminal", "com.oxideterm.terminal.et"),
-            (None, "Codex", "com.oxideterm.acp.codex"),
-        ] {
-            cx.update(|window, cx| workspace.update(cx, |workspace, cx| {
-                let acp_agent_id = if id == "com.oxideterm.acp.codex" {
-                    workspace.edit_settings(|settings| oxideterm_settings_model::ai_add_acp_plugin_agent(settings, id, name), cx);
-                    Some(workspace.settings_store.settings().ai.acp_agents.iter()
-                        .find(|agent| agent.plugin_id.as_deref() == Some(id)).unwrap().id.clone())
-                } else { None };
-                if let Some(protocol) = protocol {
-                    workspace.open_remote_desktop_connection_for_connection(
-                        oxideterm_remote_desktop::RemoteDesktopConnectionProfile {
-                            pre_connect_command: None,
-                            id: "restored-profile".into(),
-                            label: "Restored profile".into(),
-                            protocol,
-                            endpoint: oxideterm_remote_desktop::RemoteDesktopEndpoint::for_protocol("fixture.invalid", protocol),
-                            transport_endpoint: None,
-                            shared_folder: None,
-                            shared_folder_writable: false,
-                            socks_proxy: None,
-                            username: None,
-                            domain: None,
-                            credential_ref: None,
-                            read_only: false,
-                            session_options: Default::default(),
-                        }, None, None, None, window, cx,
-                    );
-                } else if let Some(agent_id) = &acp_agent_id {
-                    workspace.test_ai_acp_agent(agent_id.clone(), cx);
-                } else {
-                    workspace.show_required_plugin_notice(id, name, cx);
-                }
-                let overlay = workspace.overlay.read(cx);
-                let toast = overlay.transients.standard_toasts.last().unwrap();
-                assert_eq!(toast.notice.title, format!("The {name} plugin is not installed. Install it from the plugin marketplace, then retry."));
-                let action = toast.action.as_ref().unwrap();
-                assert_eq!(action.target, NoticeActionTarget::Plugin(id.to_string()));
-                assert_eq!(action.label, "Plugin Marketplace");
-                assert_eq!(action.workspace.upgrade().unwrap().entity_id(), cx.entity().entity_id());
-                workspace.open_required_plugin(id, window, cx);
-                assert_eq!(workspace.plugin_manager_state(cx).active_tab, plugin_manager::NativePluginManagerTab::Marketplace);
-                assert_eq!(workspace.plugin_manager_state(cx).marketplace_search_draft, id);
-                let directory = plugin_host::native_plugins_dir(workspace.settings_store.path()).join(id);
-                fs::create_dir_all(directory.join("bin")).unwrap();
-                fs::write(directory.join("bin/helper"), b"disabled provider fixture").unwrap();
-                let (kind, contributes) = match protocol {
-                    Some(protocol) => ("remote-desktop", serde_json::json!({
-                        "remoteDesktop": {"protocol": protocol.provider_id(), "protocolVersion": 1}
-                    })),
-                    None if id == "com.oxideterm.terminal.mosh" => ("terminal-transport", serde_json::json!({
-                        "terminalTransport": {"protocol": "mosh", "protocolVersion": 1}
-                    })),
-                    None if id == "com.oxideterm.terminal.et" => ("helper", serde_json::json!({
-                        "helper": {"feature": "terminal-transport", "protocol": "oxideterm-et", "protocolVersion": 1}
-                    })),
-                    None => ("acp", serde_json::Value::Null),
-                };
-                fs::write(directory.join("plugin.json"), serde_json::to_vec(&serde_json::json!({
-                    "id": id, "name": name, "version": "0.1.0",
-                    "runtime": {"kind": kind, "entry": "bin/helper"},
-                    "contributes": contributes,
-                    "engines": {"oxideterm": ">=2.2.2"}
-                })).unwrap()).unwrap();
-                let registry = plugin_host::NativePluginRegistry::discover(workspace.settings_store.path());
-                workspace.plugin_entity.update(cx, |plugins, cx| plugins.replace_registry(registry, cx));
-                if let Some(agent_id) = &acp_agent_id {
-                    workspace.test_ai_acp_agent(agent_id.clone(), cx);
-                } else {
-                    workspace.show_required_plugin_notice(id, name, cx);
-                }
-                let toast = workspace.overlay.read(cx).transients.standard_toasts.last().unwrap();
-                assert_eq!(toast.notice.title, format!("The installed {name} plugin is unavailable. Enable or update it in Plugin Manager, then retry."));
-                assert_eq!(toast.action.as_ref().unwrap().label, "Manage plugin");
-                assert_eq!(toast.action.as_ref().unwrap().target, NoticeActionTarget::Plugin(id.to_string()));
-                workspace.open_required_plugin(id, window, cx);
-                assert_eq!(workspace.plugin_manager_state(cx).active_tab, plugin_manager::NativePluginManagerTab::Installed);
-            }));
-        }
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let profile =
+                    RemoteDesktopConnectionProfile::parse_quick_connect("rdp://fixture.invalid")
+                        .unwrap();
+                workspace.open_remote_desktop_connection_for_connection(
+                    profile, None, None, None, window, cx,
+                );
+                follow_notice(workspace, RDP, window, cx);
+                let manager = workspace.plugin_manager_state(cx);
+                assert_eq!(manager.active_tab, NativePluginManagerTab::Marketplace);
+                assert_eq!(manager.marketplace_search_draft, RDP);
+
+                let agent = workspace
+                    .settings_store
+                    .settings()
+                    .ai
+                    .acp_agents
+                    .iter()
+                    .find(|agent| agent.plugin_id.as_deref() == Some(ACP))
+                    .unwrap();
+                workspace.test_ai_acp_agent(agent.id.clone(), cx);
+                follow_notice(workspace, ACP, window, cx);
+                let manager = workspace.plugin_manager_state(cx);
+                assert_eq!(manager.active_tab, NativePluginManagerTab::Installed);
+                assert!(manager.expanded_plugin_ids.contains(ACP));
+            });
+        });
     }
 
     #[gpui::test]

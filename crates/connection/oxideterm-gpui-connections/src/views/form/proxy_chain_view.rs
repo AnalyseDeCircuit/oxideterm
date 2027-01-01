@@ -2009,11 +2009,6 @@ impl ConnectionFormView {
         let theme = self.tokens.ui;
         let light = theme.is_light();
         let modern = self.tokens.is_modern_shell();
-        let top_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(if modern {
-            self.tokens.radii.modern_modal()
-        } else {
-            self.tokens.radii.lg
-        });
         let seam = if modern {
             oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
         } else {
@@ -2135,7 +2130,15 @@ impl ConnectionFormView {
                         div()
                             .flex_none()
                             .w_full()
-                            .rounded_t(px(top_radius))
+                            // Modern `modal_container` clips via `.clip_rounded()`; only round
+                            // the thin header strip manually in classic mode.
+                            .when(!modern, |header| {
+                                header.rounded_t(px(
+                                    oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+                                        self.tokens.radii.lg,
+                                    ),
+                                ))
+                            })
                             .map(dialog::solid_fallback(theme.bg_panel))
                             .border_b_1()
                             .border_color(seam)

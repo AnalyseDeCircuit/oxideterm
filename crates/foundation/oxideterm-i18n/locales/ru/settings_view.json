@@ -1062,7 +1062,8 @@
       "font_group_builtin": "Встроенные",
       "font_group_system": "Системные шрифты",
       "font_search_placeholder": "Поиск шрифтов...",
-      "font_no_matches": "Шрифты не найдены"
+      "font_no_matches": "Шрифты не найдены",
+      "command_marks_outline": "Показывать структуру команд"
     },
     "appearance": {
       "mode": "Режим оформления",
@@ -1161,6 +1162,7 @@
       "frosted_glass_native_hint": "Использовать родной эффект стекла ОС, если он поддерживается",
       "frosted_glass_effective_mode": "Активно:",
       "frosted_glass_status_active": "Системное стекло активно.",
+      "frosted_glass_status_transparent": "Фон прозрачный. Размытие зависит от возможностей системы и ваших настроек.",
       "frosted_glass_status_fallback": "Системное стекло недоступно; используется встроенный запасной эффект.",
       "frosted_glass_status_unsupported": "Системное стекло недоступно; используется сплошной фон.",
       "frosted_glass_status_profile_disabled": "Матовое стекло отключено активным профилем рендеринга.",
@@ -2002,7 +2004,8 @@
       "tool_policy_read_conversation_transcript": "Чтение сжатой истории текущего чата",
       "tool_policy_read_other_conversation": "Просмотр списка и содержимого других чатов",
       "tool_policy_send_conversation_message": "Отправка сообщений в другие чаты",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Показывать структуру диалога"
     },
     "sftp": {
       "auto_open_on_connect": "Автоматически открывать SFTP при подключении SSH",

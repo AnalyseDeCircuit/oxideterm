@@ -82,6 +82,8 @@ impl SnapshotRows {
             let row = &self[index];
             let mut hash = DefaultHasher::new();
             index.hash(&mut hash);
+            // Folded and unwrapped rows can keep their identity but move in the gutter.
+            row.absolute_line.hash(&mut hash);
             row.source_id.hash(&mut hash);
             if row.source_id == 0 {
                 row.line_id.hash(&mut hash);

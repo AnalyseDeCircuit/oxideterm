@@ -811,10 +811,18 @@
       "emulation_submenu": "Terminalmodus",
       "emulation_live_section": "Lokale Emulation (sofort)",
       "term_reconnect_section": "TERM (beim nächsten Verbinden)",
-      "term_reconnect_apply": "Neu verbinden, um TERM anzuwenden"
+      "term_reconnect_apply": "Neu verbinden, um TERM anzuwenden",
+      "command_outline": "Befehlsübersicht"
     },
     "encoding_hint": {
       "detected": "Nicht-UTF-8-Ausgabe erkannt"
+    },
+    "outline": {
+      "title": "Befehlsübersicht",
+      "filter_all": "Alle",
+      "filter_failed": "Fehlgeschlagen",
+      "filter_running": "Läuft",
+      "empty_command": "(Befehl)"
     }
   },
   "search": {

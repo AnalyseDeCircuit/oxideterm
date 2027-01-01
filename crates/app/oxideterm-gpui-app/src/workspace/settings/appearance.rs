@@ -64,7 +64,7 @@ impl WorkspaceApp {
             self.system_dark,
             self.onboarding.open,
             self.render_policy,
-            native_vibrancy_mode(self.settings_store.settings().appearance.frosted_glass),
+            self.effective_vibrancy_mode(),
             self.vibrancy_support,
             oxideterm_gpui_settings_view::desktop_edits::IconSource {
                 variants: crate::app_icon::APP_ICON_VARIANTS,

@@ -1058,7 +1058,8 @@
       "font_group_builtin": "Tích hợp sẵn",
       "font_group_system": "Phông chữ hệ thống",
       "font_search_placeholder": "Tìm kiếm phông chữ...",
-      "font_no_matches": "Không tìm thấy phông chữ phù hợp"
+      "font_no_matches": "Không tìm thấy phông chữ phù hợp",
+      "command_marks_outline": "Hiển thị dàn ý lệnh"
     },
     "appearance": {
       "mode": "Chế độ giao diện",
@@ -1157,6 +1158,7 @@
       "frosted_glass_native_hint": "Dùng hiệu ứng kính gốc của hệ thống khi có thể",
       "frosted_glass_effective_mode": "Đang áp dụng:",
       "frosted_glass_status_active": "Kính gốc đang bật.",
+      "frosted_glass_status_transparent": "Nền trong suốt. Hiệu ứng làm mờ phụ thuộc vào khả năng hỗ trợ của hệ thống và cài đặt của bạn.",
       "frosted_glass_status_fallback": "Kính gốc không khả dụng; đang dùng hiệu ứng dự phòng trong ứng dụng.",
       "frosted_glass_status_unsupported": "Kính gốc không khả dụng; đang dùng nền màu đặc dự phòng.",
       "frosted_glass_status_profile_disabled": "Hiệu ứng kính mờ bị tắt bởi cấu hình hiển thị hiện tại.",
@@ -1956,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "Đọc lịch sử đã nén của hội thoại hiện tại",
       "tool_policy_read_other_conversation": "Liệt kê và đọc các hội thoại khác",
       "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Hiển thị dàn ý hội thoại"
     },
     "sftp": {
       "auto_open_on_connect": "Tự động mở SFTP khi kết nối SSH",

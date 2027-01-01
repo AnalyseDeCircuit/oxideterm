@@ -213,7 +213,9 @@ pub fn render_local_hub_card(
         .h(px(CANVAS_LOCAL_HEADER_HEIGHT * k))
         .w_full()
         .px(px(scaled_px(10.0, k)))
-        .rounded_t(px(rounded_shell_child_radius(radius)))
+        .when(!tokens.is_modern_shell(), |header| {
+            header.rounded_t(px(rounded_shell_child_radius(radius)))
+        })
         .bg(rgba((theme.bg_panel << 8) | 0xe4))
         .border_b_1()
         .border_color(rgba((theme.border << 8) | 0x70))
@@ -746,7 +748,9 @@ pub fn render_host_matrix_card(
     let header = div()
         .h(px(CANVAS_HOST_HEADER_HEIGHT * k))
         .w_full()
-        .rounded_t(px(rounded_shell_child_radius(radius)))
+        .when(!tokens.is_modern_shell(), |header| {
+            header.rounded_t(px(rounded_shell_child_radius(radius)))
+        })
         .bg(rgba((theme.bg_panel << 8) | 0xdc))
         // Draw the top status accent via GPUI's rounded quad border rather than
         // a flat child strip because GPUI's `overflow_hidden` clips rectangularly.
@@ -945,7 +949,9 @@ pub fn render_host_matrix_card(
             .px(px(scaled_px(10.0, k)))
             .border_t_1()
             .border_color(rgba((theme.border << 8) | 0x45))
-            .rounded_b(px(rounded_shell_child_radius(radius)))
+            .when(!tokens.is_modern_shell(), |footer| {
+                footer.rounded_b(px(rounded_shell_child_radius(radius)))
+            })
             .flex()
             .items_center()
             .justify_between()

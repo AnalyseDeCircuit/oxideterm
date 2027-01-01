@@ -8,6 +8,8 @@
     "hide_main_window": "隐藏主窗口",
     "quit": "退出 OxideTerm",
     "confirm_quit": "确定退出 OxideTerm？所有活动终端会话和连接都将关闭。",
+    "confirm_quit_restore_layout": "下次启动将恢复当前标签页布局。",
+    "confirm_quit_restore_reconnect": "下次启动将恢复标签页布局并自动重连会话。",
     "unlock_to_finish_quit": "解锁后，请保存或放弃未保存的修改，再退出。",
     "edit": "编辑",
     "cut": "剪切",
@@ -30,7 +32,7 @@
     "confirm_install_update": "安装更新前需要先退出 OxideTerm。当前打开的终端和远程会话将被关闭；退出后安装程序会自动继续完成升级。",
     "install_update_confirm": "退出并安装",
     "restart_title": "重启 OxideTerm",
-    "confirm_restart": "需要重启 OxideTerm 以应用更改。当前打开的终端和远程会话将被关闭。",
+    "confirm_restart": "重启以应用更改，当前终端和远程会话将被关闭。",
     "restart_confirm": "立即重启"
   }
 }

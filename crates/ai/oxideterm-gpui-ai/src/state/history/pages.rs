@@ -653,6 +653,9 @@ impl AiWorkspaceEntity {
     }
 
     pub fn cancel_history_page_loads(&mut self) {
+        if self.conversation_search_state().loading {
+            self.clear_conversation_search();
+        }
         self.history.generation += 1;
         self.history.page_generation += 1;
         for (_, task) in self.history.archive_tasks.drain() {

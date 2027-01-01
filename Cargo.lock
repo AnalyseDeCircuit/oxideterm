@@ -8228,6 +8228,7 @@ dependencies = [
  "tokio-util",
  "windows 0.62.2",
  "x11-dl",
+ "x11rb",
  "zeroize",
 ]
 
@@ -8528,6 +8529,7 @@ dependencies = [
  "oxideterm-terminal-engine",
  "oxideterm-terminal-recording",
  "oxideterm-terminal-semantic",
+ "oxideterm-terminal-tools",
  "oxideterm-terminal-triggers",
  "oxideterm-terminal-unicode",
  "oxideterm-theme",
@@ -9517,6 +9519,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-terminal-lens"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxideterm-terminal-model"
 version = "0.1.0"
 dependencies = [
@@ -9558,6 +9568,7 @@ dependencies = [
  "oxideterm-sftp",
  "oxideterm-ssh",
  "oxideterm-terminal",
+ "oxideterm-terminal-lens",
  "oxideterm-terminal-triggers",
  "serde_json",
  "tempfile",

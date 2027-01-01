@@ -397,7 +397,7 @@ impl Focusable for WorkspaceWindowShell {
 
 impl Render for WorkspaceWindowShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.native_style.apply(&self.session, window, cx);
+        self.native_style.apply(&self.session, true, window, cx);
         render_resizable_window_content(
             self.frame.clone().into_any_element(),
             &self.session,
@@ -462,6 +462,8 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     appearance_subscription: Option<Subscription>,
     applied_vibrancy: Option<(NativeVibrancyMode, bool)>,
     applied_vibrancy_blur_radius: Option<f32>,
+    #[cfg(target_os = "linux")]
+    x11_backdrop_request: Option<Task<()>>,
     applied_window_opacity: Option<f32>,
     applied_window_decorations: Option<gpui::WindowDecorations>,
     #[cfg(target_os = "macos")]
@@ -501,7 +503,11 @@ impl WorkspaceWindowNativeStyle {
             appearance_subscription: None,
             applied_vibrancy: None,
             applied_vibrancy_blur_radius: None,
-            applied_window_opacity: None,
+            #[cfg(target_os = "linux")]
+            x11_backdrop_request: None,
+            // A new Win32 window already has full opacity. Only restore its
+            // layered style after an explicit whole-window fade.
+            applied_window_opacity: cfg!(target_os = "windows").then_some(1.0),
             applied_window_decorations: None,
             #[cfg(target_os = "macos")]
             applied_traffic_light_position: None,
@@ -512,6 +518,7 @@ impl WorkspaceWindowNativeStyle {
     pub(in crate::workspace) fn apply<Owner>(
         &mut self,
         session: &Entity<WorkspaceApp>,
+        main_window: bool,
         window: &mut Window,
         cx: &mut Context<Owner>,
     ) {
@@ -541,7 +548,7 @@ impl WorkspaceWindowNativeStyle {
         ) = session.read_with(cx, |session, _cx| {
             let settings = session.settings_store.settings();
             (
-                effective_vibrancy_mode(settings, &session.render_policy),
+                session.effective_vibrancy_mode(),
                 settings.appearance.in_app_frosted_glass,
                 settings.appearance.in_app_frosted_glass_blur_strength as f32,
                 session.render_policy.allow_background_blur,
@@ -591,14 +598,30 @@ impl WorkspaceWindowNativeStyle {
         // A Wayland compositor can override the requested decorations asynchronously.
         let client_frame = cfg!(target_os = "linux")
             && matches!(window.window_decorations(), Decorations::Client { .. });
+        let vibrancy_mode = if !main_window && cfg!(any(target_os = "windows", target_os = "linux"))
+        {
+            NativeVibrancyMode::Off
+        } else {
+            vibrancy_mode
+        };
         let vibrancy = (vibrancy_mode, client_frame);
         // Radius is computed and owned per window shell, never shared between windows.
-        let vibrancy_blur_radius = if cfg!(target_os = "macos") {
+        let vibrancy_blur_radius = if vibrancy_mode == NativeVibrancyMode::Off {
+            0.0
+        } else if cfg!(target_os = "macos") {
             oxideterm_gpui_platform::vibrancy::native_vibrancy_blur_radius(
                 vibrancy_blur_strength,
                 in_app_glass,
                 allow_background_blur,
             )
+        } else if allow_background_blur
+            && (!in_app_glass
+                || !vibrancy_blur_strength.is_finite()
+                || vibrancy_blur_strength > 0.0)
+        {
+            // Desktop compositors own the radius. Only transitions across zero
+            // require a native update while the strength slider is dragged.
+            oxideterm_gpui_platform::vibrancy::STANDARD_NATIVE_BLUR_RADIUS
         } else {
             0.0
         };
@@ -606,11 +629,34 @@ impl WorkspaceWindowNativeStyle {
             || self.applied_vibrancy_blur_radius != Some(vibrancy_blur_radius)
         {
             let support = apply_window_vibrancy(window, vibrancy_mode, vibrancy_blur_radius);
-            session.update(cx, |session, _cx| {
-                // The capability is platform-wide UI diagnostics; the applied
-                // mode remains exclusively owned by this native window shell.
-                session.vibrancy_support = support;
-            });
+            #[cfg(target_os = "linux")]
+            if main_window
+                && (vibrancy_mode != NativeVibrancyMode::Off
+                    || self
+                        .applied_vibrancy
+                        .is_some_and(|(mode, _)| mode != NativeVibrancyMode::Off))
+            {
+                let session = session.downgrade();
+                self.x11_backdrop_request = oxideterm_gpui_platform::vibrancy::request_x11_backdrop(
+                    window,
+                    cx,
+                    vibrancy_mode,
+                    vibrancy_blur_radius,
+                    move |cx| {
+                        let _ = session.update(cx, |session, cx| {
+                            session.vibrancy_support = VibrancySupport::Unsupported {
+                                reason: "X11 window alpha compositing is unavailable",
+                            };
+                            cx.notify();
+                        });
+                    },
+                );
+            }
+            if main_window {
+                session.update(cx, |session, _cx| {
+                    session.vibrancy_support = support;
+                });
+            }
             self.applied_vibrancy = Some(vibrancy);
             self.applied_vibrancy_blur_radius = Some(vibrancy_blur_radius);
         }

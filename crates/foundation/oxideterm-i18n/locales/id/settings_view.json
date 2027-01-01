@@ -1058,7 +1058,8 @@
       "font_group_builtin": "Bawaan",
       "font_group_system": "Font sistem",
       "font_search_placeholder": "Cari font...",
-      "font_no_matches": "Tidak ada font yang cocok"
+      "font_no_matches": "Tidak ada font yang cocok",
+      "command_marks_outline": "Tampilkan kerangka perintah"
     },
     "appearance": {
       "mode": "Mode tampilan",
@@ -1157,6 +1158,7 @@
       "frosted_glass_native_hint": "Gunakan efek kaca asli sistem jika tersedia",
       "frosted_glass_effective_mode": "Aktif:",
       "frosted_glass_status_active": "Kaca asli aktif.",
+      "frosted_glass_status_transparent": "Latar belakang transparan. Efek buram bergantung pada dukungan sistem dan pengaturan Anda.",
       "frosted_glass_status_fallback": "Kaca asli tidak tersedia; menggunakan efek cadangan dalam aplikasi.",
       "frosted_glass_status_unsupported": "Kaca asli tidak tersedia; menggunakan latar solid cadangan.",
       "frosted_glass_status_profile_disabled": "Kaca buram dinonaktifkan oleh profil render yang aktif.",
@@ -1956,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "Baca riwayat terkompaksi percakapan saat ini",
       "tool_policy_read_other_conversation": "Daftar dan baca percakapan lain",
       "tool_policy_send_conversation_message": "Kirim pesan ke percakapan lain",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Tampilkan kerangka percakapan"
     },
     "sftp": {
       "auto_open_on_connect": "Buka SFTP otomatis saat SSH terhubung",

@@ -247,6 +247,12 @@ impl WorkspaceApp {
                     cx.notify();
                 });
             }
+            Some(WorkspaceImeTarget::AiConversationSearch) => {
+                self.ai.state.update(cx, |ai, cx| {
+                    ai.blur_conversation_search();
+                    cx.notify();
+                });
+            }
             _ => {}
         }
         self.ime_marked_text = None;
