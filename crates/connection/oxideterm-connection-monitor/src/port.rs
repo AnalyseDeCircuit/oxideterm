@@ -51,6 +51,8 @@ pub enum ResourcePortStatus {
 pub struct ResourcePortSnapshot {
     pub status: ResourcePortStatus,
     pub entries: Vec<ResourcePortEntry>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -123,6 +125,7 @@ pub fn parse_port_snapshot(output: &str) -> ResourcePortSnapshot {
         return ResourcePortSnapshot::default();
     };
 
+    let mut truncated = false;
     let mut entries = Vec::new();
     let mut capability = PortCommandCapability::Unknown;
     let mut platform = "unknown".to_string();
@@ -132,9 +135,14 @@ pub fn parse_port_snapshot(output: &str) -> ResourcePortSnapshot {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
+        if line == "__OXIDE_PORT_TRUNCATED__" {
+            truncated = true;
+            continue;
+        }
         if line == PORT_UNAVAILABLE_MARKER {
             return ResourcePortSnapshot {
                 status: ResourcePortStatus::Unavailable,
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -143,6 +151,7 @@ pub fn parse_port_snapshot(output: &str) -> ResourcePortSnapshot {
                 status: ResourcePortStatus::Error {
                     message: clean_marker_message(message, "Port command failed."),
                 },
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -169,6 +178,7 @@ pub fn parse_port_snapshot(output: &str) -> ResourcePortSnapshot {
             platform,
         },
         entries,
+        truncated,
     }
 }
 
@@ -277,69 +287,62 @@ pub fn port_is_risky_exposure(entry: &ResourcePortEntry) -> bool {
     )
 }
 
+fn port_inventory(probe: &str) -> String {
+    const CAPTURE: &str = concat!(
+        crate::bounded::runner!(),
+        "oxide_ports() { tag=$1; kb=$2; shift 2; ",
+        "oxide_run \"$@\" | LC_ALL=C awk -v tag=\"$tag\" -v kb=\"$kb\" -v mode=\"$3\" '",
+        crate::bounded::rows!(),
+        // ss may omit Netid when TCP is the only requested protocol.
+        r#"!NF || full { next } mode=="-tanp" { if ($1=="LISTEN" || $2=="LISTEN") next; if ($1 !~ /^tcp/) $0="tcp " $0 } "#,
+        // Drop excess process metadata, never part of an endpoint or PID.
+        r#"length>512 { cut=1; if (tag!="SS") next; sub(/[[:space:]]+users:.*/,""); if (length>512) next } "#,
+        r#"{ emit(tag "\t" $0) } END { if (mode=="-tanp") rc=0; finish("PORT") }'; }; "#,
+    );
+    format!("echo '===PORTS==='; {CAPTURE}{probe}; echo '===PORTS_END==='")
+}
+
 fn build_linux_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
+    port_inventory(concat!(
         "if command -v ss >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tfull\tlinux_ss'; ",
-        "oxide_ports_ss=$(ss -H -tunlp 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_ss\" | sed 's/^/SS\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_ss\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "oxide_ports_estab=$(ss -H -tanp 2>/dev/null); ",
-        "if [ -n \"$oxide_ports_estab\" ]; then printf '%s\\n' \"$oxide_ports_estab\" | sed 's/^/SS\\t/'; fi; ",
+        "oxide_ports SS 90 ss -H -tunlp; oxide_ports SS 90 ss -H -tanp; ",
         "elif command -v netstat >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_netstat'; ",
-        "oxide_ports_netstat=$(netstat -tunlp 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | sed 's/^/NETSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+        "oxide_ports NETSTAT 180 netstat -tunlp; ",
         "elif command -v lsof >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_lsof'; ",
-        "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | sed 's/^/LSOF\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
-    )
-    .to_string()
+        "oxide_ports LSOF 180 lsof -nP -iTCP -iUDP; ",
+        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi"
+    ))
 }
 
 fn build_macos_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
+    port_inventory(concat!(
         "if command -v lsof >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tmacos_lsof'; ",
-        "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | sed 's/^/LSOF\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
-    )
-    .to_string()
+        "oxide_ports LSOF 180 lsof -nP -iTCP -iUDP; ",
+        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi"
+    ))
 }
 
 fn build_bsd_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
+    port_inventory(concat!(
         "if command -v sockstat >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_sockstat'; ",
-        "oxide_ports_sockstat=$(sockstat -4 -6 -l 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_sockstat\" | sed 's/^/SOCKSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_sockstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+        "oxide_ports SOCKSTAT 180 sockstat -4 -6 -l; ",
         "elif command -v netstat >/dev/null 2>&1; then ",
         "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_netstat'; ",
-        "oxide_ports_netstat=$(netstat -an 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | sed 's/^/NETSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
-    )
-    .to_string()
+        "oxide_ports NETSTAT 180 netstat -an; ",
+        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi"
+    ))
 }
 
 fn build_windows_port_snapshot_command() -> String {
     concat!(
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;",
         "Write-Output '===PORTS===';",
+        crate::bounded::windows_rows!("PORT", "180"),
         "Write-Output ('__OXIDE_PORT_CAPABILITY__'+[char]9+'partial'+[char]9+'windows_powershell');",
         "try{",
         // A process lookup per socket costs a Get-Process call per row and
@@ -347,11 +350,11 @@ fn build_windows_port_snapshot_command() -> String {
         "$names=@{};Get-Process -ErrorAction SilentlyContinue|ForEach-Object{$names[[string]$_.Id]=[string]$_.ProcessName};",
         "Get-NetTCPConnection|ForEach-Object{",
         "$p=if($_.OwningProcess){[string]$_.OwningProcess}else{''};$n=if($p){[string]$names[$p]}else{''};",
-        "Write-Output ('WIN'+[char]9+'tcp'+[char]9+$_.LocalAddress+[char]9+$_.LocalPort+[char]9+$_.RemoteAddress+[char]9+$_.RemotePort+[char]9+$_.State+[char]9+$p+[char]9+$n)",
+        "Write-OxideRow ('WIN'+[char]9+'tcp'+[char]9+$_.LocalAddress+[char]9+$_.LocalPort+[char]9+$_.RemoteAddress+[char]9+$_.RemotePort+[char]9+$_.State+[char]9+$p+[char]9+$n)",
         "};",
         "Get-NetUDPEndpoint|ForEach-Object{",
         "$p=if($_.OwningProcess){[string]$_.OwningProcess}else{''};$n=if($p){[string]$names[$p]}else{''};",
-        "Write-Output ('WIN'+[char]9+'udp'+[char]9+$_.LocalAddress+[char]9+$_.LocalPort+[char]9+''+[char]9+''+[char]9+'Open'+[char]9+$p+[char]9+$n)",
+        "Write-OxideRow ('WIN'+[char]9+'udp'+[char]9+$_.LocalAddress+[char]9+$_.LocalPort+[char]9+''+[char]9+''+[char]9+'Open'+[char]9+$p+[char]9+$n)",
         "}",
         "}catch{Write-Output ('__OXIDE_PORT_ERROR__'+[char]9+$_.Exception.Message)};",
         "Write-Output '===PORTS_END==='",
@@ -1070,7 +1073,7 @@ mod tests {
             "#!/bin/sh\n\
              if [ \"$2\" = -tunlp ]; then\n\
              printf '%s\\n' 'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=42,fd=3))'\n\
-             fi\n",
+             else awk 'BEGIN { for (i=1;i<=9000;i++) print \"ESTAB 0 0 127.0.0.1:8080 127.0.0.1:\" i }'; fi\n",
         )
         .unwrap();
         std::fs::set_permissions(&ss_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1109,7 +1112,11 @@ mod tests {
                 },
                 "{shell}: {stdout}"
             );
-            assert_eq!(snapshot.entries.len(), 1, "{shell}: {stdout}");
+            assert!(stdout.ends_with("===PORTS_END===\n"));
+            assert!(stdout.len() + stdout.lines().count() < 256 * 1024);
+            assert!(snapshot.truncated);
+            assert!(snapshot.entries.iter().any(|e| e.remote_port == "1"));
+            assert!(!snapshot.entries.iter().any(|e| e.remote_port == "9000"));
             assert_eq!(snapshot.entries[0].local_port, "22", "{shell}");
             assert_eq!(snapshot.entries[0].process_name, "sshd", "{shell}");
         }

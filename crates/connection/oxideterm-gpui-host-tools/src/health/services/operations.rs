@@ -249,6 +249,7 @@ impl HostToolsEntity {
                     message: request.connection_fallback,
                 },
                 services: Vec::new(),
+                truncated: false,
             }));
         }
         cx.notify();
@@ -271,6 +272,7 @@ impl HostToolsEntity {
                     message: delivery.request.failure_fallback.clone(),
                 },
                 services: Vec::new(),
+                truncated: false,
             },
         };
         self.host_services.snapshot_connection_id = Some(delivery.request.connection_id);

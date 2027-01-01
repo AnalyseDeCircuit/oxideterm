@@ -35,6 +35,8 @@ pub enum ResourceDockerStatus {
 pub struct ResourceDockerSnapshot {
     pub status: ResourceDockerStatus,
     pub containers: Vec<ResourceDockerContainer>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,18 +78,18 @@ macro_rules! docker_inspect_format {
     };
 }
 
-// Keep the user's Docker context and original failure unless a permission retry succeeds.
+// Keep stdout on the record pipeline. Only the bounded stderr summary enters
+// the shell, so a failed sudo retry can still report the original error/code.
 macro_rules! docker_unix_runner {
     () => {
         concat!(
-            "oxide_docker() { ",
-            "oxide_docker_output=$(docker \"$@\" 2>&1); oxide_docker_result=$?; ",
-            "if [ \"$oxide_docker_result\" -ne 0 ]; then ",
-            "case \"$oxide_docker_output\" in *'permission denied'*|*'Permission denied'*) ",
-            "oxide_docker_sudo_output=$(sudo -n docker \"$@\" 2>&1); ",
-            "if [ $? -eq 0 ]; then oxide_docker_output=$oxide_docker_sudo_output; oxide_docker_result=0; fi; ",
-            ";; esac; fi; ",
-            "printf '%s\\n' \"$oxide_docker_output\"; return \"$oxide_docker_result\"; }; "
+            "oxide_docker() { msg=$( { docker \"$@\" 2>&1 >&3; printf '\\n__OXIDE_EXIT__\\t%d\\n' \"$?\"; } | LC_ALL=C awk '",
+            r#"/^__OXIDE_EXIT__\t/ { rc=$2+0; next } "#,
+            r#"NF && (!msg || tolower($0) ~ /permission denied/) { msg=substr($0,1,512); gsub(/[\r\t]/," ",msg) } "#,
+            r#"END { print msg; exit rc+0 }'); rc=$?; "#,
+            "if [ \"$rc\" -ne 0 ]; then case \"$msg\" in *'permission denied'*|*'Permission denied'*) ",
+            "sudo -n docker \"$@\" 2>/dev/null && return 0;; esac; ",
+            "printf '%s\\n' \"$msg\" >&2; fi; return \"$rc\"; } 3>&1; "
         )
     };
 }
@@ -96,50 +98,44 @@ const DOCKER_SAMPLE_COMMAND_UNIX: &str = concat!(
     docker_unix_runner!(),
     "echo '===DOCKER==='; ",
     "if command -v docker >/dev/null 2>&1; then ",
-    "oxide_docker_ps=$(oxide_docker ps -a --no-trunc --format '",
-    docker_ps_format!(),
-    "' 2>&1); ",
-    "oxide_docker_status=$?; ",
-    "if [ \"$oxide_docker_status\" -eq 0 ]; then ",
-    "printf '%s\\n' \"$oxide_docker_ps\" | sed 's/^/PS\\t/'; ",
-    "oxide_docker_ids=$(oxide_docker ps -aq --no-trunc 2>/dev/null); ",
-    "oxide_docker_ids_status=$?; ",
-    "if [ \"$oxide_docker_ids_status\" -eq 0 ] && [ -n \"$oxide_docker_ids\" ]; then ",
-    "oxide_docker_inspect=$(oxide_docker inspect --format '",
+    "oxide_inspect() { oxide_docker inspect --format '",
     docker_inspect_format!(),
-    "' $oxide_docker_ids 2>/dev/null); ",
-    "oxide_docker_inspect_status=$?; ",
-    "if [ \"$oxide_docker_inspect_status\" -eq 0 ]; then ",
-    "printf '%s\\n' \"$oxide_docker_inspect\" | sed 's/^/INSPECT\\t/'; ",
-    "fi; ",
-    "fi; ",
-    "else ",
-    "printf '__OXIDE_DOCKER_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_docker_ps\" | head -n 1 | tr '\\t' ' ')\"; ",
-    "fi; ",
-    "else ",
-    "echo '__OXIDE_DOCKER_UNAVAILABLE__'; ",
-    "fi; ",
+    "' \"$@\" </dev/null 2>/dev/null; printf '\\n'; }; ",
+    // The fixed template puts ID first. Inspect only IDs from emitted rows;
+    // a second ps could see a different inventory or overflow argv.
+    "{ oxide_docker ps -a --no-trunc --format '",
+    docker_ps_format!(),
+    "' || printf '\\n__OXIDE_DOCKER_ERROR__\\t%s\\n' \"$msg\"; } 2>/dev/null | LC_ALL=C awk -v kb=80 '",
+    crate::bounded::rows!(),
+    r#"/^__OXIDE_DOCKER_ERROR__/ { error=$0; next } "#,
+    r#"NF && !full { emit("PS\t" $0); if (!full && split($0,f,"\"")>=4 && f[2]=="ID" && f[4]~/^[0-9a-fA-F]+$/ && length(f[4])<=64) print "ID " f[4] } "#,
+    r#"END { finish("DOCKER"); if (error) print error }' | "#,
+    r#"{ set --; while IFS= read -r row; do case "$row" in "ID "*) set -- "$@" "${row#ID }"; "#,
+    r##"if [ "$#" -eq 50 ]; then oxide_inspect "$@"; set --; fi;; "##,
+    r##"*) printf '%s\n' "$row";; esac; done; if [ "$#" -gt 0 ]; then oxide_inspect "$@"; fi; } | LC_ALL=C awk -v kb=100 '"##,
+    crate::bounded::rows!(),
+    // Inspect is optional: containers may disappear between ps and inspect.
+    r#"/^__OXIDE_DOCKER_TRUNCATED__$/ { cut=1; next } "#,
+    r#"/^(PS\t|__OXIDE_DOCKER_ERROR__)/ { print; next } NF { emit("INSPECT\t" $0) } END { finish("DOCKER") }'; "#,
+    "else echo '__OXIDE_DOCKER_UNAVAILABLE__'; fi; ",
     "echo '===DOCKER_END==='"
 );
 
 const DOCKER_SAMPLE_COMMAND_WINDOWS: &str = concat!(
     "Write-Output '===DOCKER===';",
     "if(Get-Command docker -ErrorAction SilentlyContinue){",
-    "$oxideDockerPs=& docker ps -a --no-trunc --format '",
+    crate::bounded::windows_rows!("DOCKER", "80"),
+    "$ids=@();$failure='';& docker ps -a --no-trunc --format '",
     docker_ps_format!(),
-    "' 2>&1;",
-    "if($LASTEXITCODE -eq 0){",
-    "$oxideDockerPs|ForEach-Object{Write-Output ('PS'+[char]9+$_)};",
-    "$oxideDockerIds=& docker ps -aq --no-trunc 2>$null;",
-    "if($LASTEXITCODE -eq 0 -and $oxideDockerIds){",
-    "$oxideDockerInspect=& docker inspect --format '",
+    "' 2>&1|ForEach-Object{if($_ -is [System.Management.Automation.ErrorRecord]){",
+    "if(!$failure){$failure=([string]$_);$failure=$failure.Substring(0,[Math]::Min(512,$failure.Length))}}",
+    "else{Write-OxideRow ('PS'+[char]9+$_);if($script:oxideLeft -ge 0){$ids+=($_|ConvertFrom-Json).ID}}};",
+    "if($LASTEXITCODE -eq 0){$script:oxideLeft=100KB;",
+    "for($i=0;$i -lt $ids.Count;$i+=50){$batch=$ids[$i..([Math]::Min($i+49,$ids.Count-1))];",
+    "& docker inspect --format '",
     docker_inspect_format!(),
-    "' $oxideDockerIds 2>$null;",
-    "if($LASTEXITCODE -eq 0){$oxideDockerInspect|ForEach-Object{Write-Output ('INSPECT'+[char]9+$_)}}",
-    "}",
-    "}else{",
-    "Write-Output ('__OXIDE_DOCKER_ERROR__'+[char]9+($oxideDockerPs|Select-Object -First 1))",
-    "}",
+    "' @batch 2>$null|ForEach-Object{Write-OxideRow ('INSPECT'+[char]9+$_)}}",
+    "}else{Write-Output ('__OXIDE_DOCKER_ERROR__'+[char]9+$failure)}",
     "}else{Write-Output '__OXIDE_DOCKER_UNAVAILABLE__'};",
     "Write-Output '===DOCKER_END===';"
 );
@@ -160,9 +156,11 @@ pub fn parse_docker_snapshot(output: &str) -> ResourceDockerSnapshot {
                 ResourceDockerStatus::Unknown
             },
             containers: Vec::new(),
+            truncated: false,
         };
     };
 
+    let mut truncated = false;
     let mut containers = Vec::new();
     let mut inspect_by_id = HashMap::new();
     for line in section
@@ -170,9 +168,14 @@ pub fn parse_docker_snapshot(output: &str) -> ResourceDockerSnapshot {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
+        if line == "__OXIDE_DOCKER_TRUNCATED__" {
+            truncated = true;
+            continue;
+        }
         if line == DOCKER_UNAVAILABLE_MARKER {
             return ResourceDockerSnapshot {
                 status: ResourceDockerStatus::Unavailable,
+                truncated,
                 containers: Vec::new(),
             };
         }
@@ -194,6 +197,7 @@ pub fn parse_docker_snapshot(output: &str) -> ResourceDockerSnapshot {
                 } else {
                     ResourceDockerStatus::Error { message }
                 },
+                truncated,
                 containers: Vec::new(),
             };
         }
@@ -210,6 +214,7 @@ pub fn parse_docker_snapshot(output: &str) -> ResourceDockerSnapshot {
     ResourceDockerSnapshot {
         status: ResourceDockerStatus::Available,
         containers,
+        truncated,
     }
 }
 
@@ -237,7 +242,7 @@ fn build_docker_cli_command(os_type: &str, operation: &str, container_id: &str) 
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"docker {operation} {container_id}\""
         ),
         _ => crate::shell::posix_shell_command(&format!(
-            "{}oxide_docker {operation} {container_id}",
+            "{}oxide_docker {operation} {container_id} 2>&1",
             docker_unix_runner!()
         )),
     }
@@ -544,6 +549,40 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&stub_dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn docker_bounds_permission_retry_and_inspects_only_visible_ids() {
+        let stdout = crate::bounded::capture(
+            docker_sample_command("Linux"),
+            r##"docker() { echo 'permission denied' >&2; return 17; }
+            sudo() {
+                [ "$1 $2" = "-n docker" ] || return 1
+                case "$3" in
+                    ps) awk 'BEGIN { for(i=1;i<=8000;i++) printf "{\"ID\":\"%012d\",\"Status\":\"Up\"}\n",i }';;
+                    inspect) shift 5; [ "$#" -le 50 ] || return 2
+                        for id do printf '{"Id":"%s","State":{"Status":"paused"}}\n' "$id"; done;;
+                esac
+            }"##,
+            "DOCKER",
+        );
+        let snapshot = parse_docker_snapshot(&stdout);
+        assert!(snapshot.truncated);
+        assert!((51..8000).contains(&snapshot.containers.len()));
+        assert_eq!(snapshot.containers[50].state, "paused");
+        assert_eq!(snapshot.containers.len(), stdout.matches("PS\t").count());
+        let inspected = stdout.matches("INSPECT\t").count();
+        assert!(inspected < snapshot.containers.len());
+        assert_eq!(
+            snapshot
+                .containers
+                .iter()
+                .filter(|c| c.state == "paused")
+                .count(),
+            inspected
+        );
+        assert_eq!(snapshot.containers.last().unwrap().state, "running");
     }
 
     #[test]

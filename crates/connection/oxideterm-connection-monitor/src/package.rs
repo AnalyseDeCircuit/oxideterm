@@ -62,6 +62,8 @@ pub struct ResourcePackageSnapshot {
     pub status: ResourcePackageStatus,
     pub managers: Vec<ResourcePackageManager>,
     pub entries: Vec<ResourcePackageEntry>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -314,6 +316,7 @@ pub fn parse_package_snapshot(output: &str) -> ResourcePackageSnapshot {
                 status: ResourcePackageStatus::Error {
                     message: "Package output was truncated.".to_string(),
                 },
+                truncated: true,
                 managers: Vec::new(),
                 entries: Vec::new(),
             }
@@ -322,6 +325,7 @@ pub fn parse_package_snapshot(output: &str) -> ResourcePackageSnapshot {
         };
     };
 
+    let mut truncated = false;
     let mut entries = Vec::new();
     let mut managers = Vec::new();
     let mut owners = Vec::new();
@@ -334,10 +338,15 @@ pub fn parse_package_snapshot(output: &str) -> ResourcePackageSnapshot {
         .map(|line| line.trim_end_matches('\r'))
         .filter(|line| !line.trim().is_empty())
     {
+        if line == "__OXIDE_PACKAGE_TRUNCATED__" {
+            truncated = true;
+            continue;
+        }
         if line == PACKAGE_UNAVAILABLE_MARKER {
             return ResourcePackageSnapshot {
                 status: ResourcePackageStatus::Unavailable,
                 managers: Vec::new(),
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -347,6 +356,7 @@ pub fn parse_package_snapshot(output: &str) -> ResourcePackageSnapshot {
                     message: clean_marker_message(message, "Package command failed."),
                 },
                 managers: Vec::new(),
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -394,6 +404,7 @@ pub fn parse_package_snapshot(output: &str) -> ResourcePackageSnapshot {
         },
         managers,
         entries,
+        truncated,
     }
 }
 
@@ -507,64 +518,110 @@ pub fn package_status_label_key(status: &str) -> &'static str {
     }
 }
 
+// Apply one wire budget across managers. Keep diagnostics and discovery
+// independent of data limits; even a late failure must reach verify_inventory.
+macro_rules! package_rows {
+    ($kb:literal) => {
+        concat!(
+            "LC_ALL=C awk -F '\\t' -v kb=",
+            $kb,
+            " '",
+            crate::bounded::rows!(),
+            // The parser returns on an error. Report any earlier overflow first.
+            r#"/^__OXIDE_PACKAGE_ERROR__\t/ { failure=$0; next } "#,
+            r#"/^MANAGER\t|^__OXIDE_PACKAGE_(WARNING|UNAVAILABLE)/ { print; next } "#,
+            r#"$1=="ROW" && $8=="installed" && ++installed[$3]>4000 { cut=1; next } "#,
+            r#"$1=="ROW" || $1=="BREW_INSTALLED" { emit($0) } "#,
+            r#"END { if (cut) print "__OXIDE_PACKAGE_TRUNCATED__"; if (failure) print failure; "#,
+            r#"if (rc) print "__OXIDE_PACKAGE_ERROR__\t" msg "\t" rc "\tfailed" }'"#,
+        )
+    };
+}
+
 fn build_linux_package_snapshot_command() -> String {
-    // Package snapshots share the user's SSH connection with terminals. Keep
-    // them strictly read-only: emit upgradable rows first so they are never
-    // truncated, then cap installed rows to stay comfortably below the 512 KiB
-    // capture budget.
+    // Query every manager for updates before spending space on installed rows.
+    // dnf4 exits 100 for updates; dnf5 also uses 0. Only validated fields
+    // cross the wire, never warnings, URLs or raw repository diagnostics.
     posix_shell_command(concat!(
-        "echo '===PACKAGES==='; ",
-        "echo '__OXIDE_PACKAGE_CAPABILITY__\tpartial\tlinux_packages'; ",
-        "oxide_pkg_any=0; ",
+        "echo '===PACKAGES==='; echo '__OXIDE_PACKAGE_CAPABILITY__\tpartial\tlinux_packages'; ",
+        "export LC_ALL=C; ",
+        // Other managers need only their status. pacman -Qu uses 1 for no updates.
+        "oxide_query() { \"$@\" 2>/dev/null; rc=$?; if [ \"$rc\" != 0 ] && [ \"$2:$rc\" != -Qu:1 ]; then ",
+        "printf '\\n__OXIDE_RC__\\t%d\\t%s\\n' \"$rc\" \"$1\"; fi; }; ",
+        "{ apt_ok=0; manager=''; rpm_ok=0; pacman_ok=0; ",
         "if command -v apt >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1; then ",
-        "oxide_pkg_any=1; echo 'MANAGER\tapt\ttrue\tapt'; ",
-        "LC_ALL=C apt list --upgradable 2>/dev/null | awk 'NR>1 && $0 !~ /^Listing/ { line=$0; split(line,a,\"/\"); name=a[1]; rest=a[2]; n=split(rest,b,\" \"); repo=b[1]; cand=b[2]; arch=b[3]; installed=\"\"; marker=\"upgradable from: \"; start=index(line,marker); if(start>0){ installed=substr(line,start+length(marker)); sub(/\\].*/,\"\",installed) } printf \"ROW\\t%s\\tapt\\t%s\\t%s\\t%s\\t%s\\tupgradable\\t\\t\\t\\tapt\\n\", name, installed, cand, arch, repo }'; ",
-        "LC_ALL=C dpkg-query -W -f='${db:Status-Abbrev}\\t${Package}\\t${Version}\\t${Architecture}\\n' 2>/dev/null | awk -F'\\t' '$1 ~ /^ii/ { printf \"ROW\\t%s\\tapt\\t%s\\t\\t%s\\t\\tinstalled\\t\\t\\t\\tdpkg\\n\", $2, $3, $4 }' | head -n 4000; ",
-        "fi; ",
-        "oxide_rpm_manager=''; if command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1; then oxide_rpm_manager='dnf'; elif command -v yum >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1; then oxide_rpm_manager='yum'; fi; ",
-        "if [ -n \"$oxide_rpm_manager\" ]; then oxide_pkg_any=1; printf 'MANAGER\\t%s\\ttrue\\trpm\\n' \"$oxide_rpm_manager\"; ",
-        "oxide_rpm_out=$(LC_ALL=C $oxide_rpm_manager --cacheonly check-update -q 2>&1); oxide_rpm_status=$?; ",
-        // dnf4 exits 100 when updates are listed and dnf5 exits 0; any other
-        // status is a real failure (for example an empty cache-only metadata
-        // store) that must reach the UI instead of looking like zero packages.
-        // Use `[.]` instead of `\\.` so Fish never collapses double backslashes
-        // inside the outer single-quoted /bin/sh -c argument.
-        "if [ \"$oxide_rpm_status\" -eq 0 ] || [ \"$oxide_rpm_status\" -eq 100 ]; then printf '%s\\n' \"$oxide_rpm_out\" | awk -v manager=\"$oxide_rpm_manager\" 'NF>=3 && $1 !~ /^(Last|Obsoleting|Security:)/ { arch=$1; sub(/^.*\\./,\"\",arch); name=$1; sub(\"[.]\" arch \"$\",\"\",name); printf \"ROW\\t%s\\t%s\\t\\t%s\\t%s\\t%s\\tupgradable\\t\\t\\t\\t%s\\n\", name, manager, $2, arch, $3, manager }'; ",
-        "LC_ALL=C rpm -qa --qf '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n' 2>/dev/null | awk -F'\\t' -v manager=\"$oxide_rpm_manager\" 'NF>=3 && $1 != \"gpg-pubkey\" { printf \"ROW\\t%s\\t%s\\t%s\\t\\t%s\\t\\tinstalled\\t\\t\\t\\trpm\\n\", $1, manager, $2, $3 }' | head -n 4000; ",
-        // Warnings can precede the error and repository URLs can contain credentials.
-        // Keep diagnostics local and avoid nested single quotes on the PTY input line.
-        "else case \"$oxide_rpm_out\" in ",
-        "*[Pp]\"ermission denied\"*|*[Oo]\"peration not permitted\"*) oxide_reason=permission_denied;; ",
-        "*[Nn]\"o cache for \"*|*[Nn]\"o cached metadata\"*) oxide_reason=cache_missing;; ",
-        "*[Uu]\"nknown option\"*|*[Uu]\"nrecognized option\"*|*[Ii]\"nvalid option\"*|*[Ii]\"llegal option\"*|*[Nn]\"o such option\"*|",
-        "*[Uu]\"nknown argument\"*|*\"unrecognized arguments: --cacheonly\"*) oxide_reason=unsupported_option;; ",
-        "*) oxide_reason=failed;; esac; ",
-        "printf \"__OXIDE_PACKAGE_ERROR__\\t%s\\t%s\\t%s\\n\" \"$oxide_rpm_manager\" \"$oxide_rpm_status\" \"$oxide_reason\"; fi; ",
-        "fi; ",
-        "if command -v pacman >/dev/null 2>&1; then oxide_pkg_any=1; echo 'MANAGER\tpacman\ttrue\tpacman'; ",
-        "LC_ALL=C pacman -Qu 2>/dev/null | awk 'NF>=4 { printf \"ROW\\t%s\\tpacman\\t%s\\t%s\\t\\t\\tupgradable\\t\\t\\t\\tpacman\\n\", $1, $2, $4 }'; ",
-        "LC_ALL=C pacman -Q 2>/dev/null | awk 'NF>=2 { printf \"ROW\\t%s\\tpacman\\t%s\\t\\t\\t\\tinstalled\\t\\t\\t\\tpacman\\n\", $1, $2 }' | head -n 4000; ",
-        "fi; ",
-        "if [ \"$oxide_pkg_any\" -eq 0 ]; then echo '__OXIDE_PACKAGE_UNAVAILABLE__'; fi; ",
-        "echo '===PACKAGES_END==='"
+        "apt_ok=1; echo 'MANAGER\tapt\ttrue\tapt'; ",
+        "oxide_query apt list --upgradable | awk '/^__OXIDE_RC__/ { print; next } ",
+        r#"NR>1 && NF>=3 && $0 !~ /^Listing/ { split($1,a,"/"); installed=""; marker="upgradable from: "; start=index($0,marker); "#,
+        r#"if(start>0){ installed=substr($0,start+length(marker)); sub(/].*/,"",installed) } "#,
+        r#"printf "ROW\t%s\tapt\t%s\t%s\t%s\t%s\tupgradable\t\t\t\tapt\n",a[1],installed,$2,$3,a[2] }'; fi; "#,
+        "if command -v rpm >/dev/null 2>&1; then ",
+        "if command -v dnf >/dev/null 2>&1; then manager=dnf; elif command -v yum >/dev/null 2>&1; then manager=yum; fi; fi; ",
+        "if [ -n \"$manager\" ]; then printf 'MANAGER\\t%s\\ttrue\\trpm\\n' \"$manager\"; ",
+        // Some versions write diagnostics on stdout. Use the same priorities
+        // on both streams; only three flags and the exit code leave stderr.
+        r#"classify='{ line=tolower($0); if (line~/permission denied|operation not permitted/) denied=1; "#,
+        r#"if (line~/no cache for |no cached metadata/) cache=1; "#,
+        r#"if (line~/(unknown|unrecognized|invalid|illegal|no such) option|unknown argument|unrecognized arguments: --cacheonly/) option=1 } '; "#,
+        r#"{ { "$manager" --cacheonly check-update -q 2>&1 >&3; printf '\n__OXIDE_EXIT__ %d\n' "$?"; } | awk '/^__OXIDE_EXIT__ / { rc=$2+0; next } '"$classify"'"#,
+        r#"END { printf "\n__OXIDE_RC__ %d %d %d %d\n",rc+0,denied,cache,option }'; } 3>&1 | awk -v manager="$manager" "$classify"'"#,
+        // [.] survives Fish's handling of backslashes in single-quoted scripts.
+        r#"/^__OXIDE_RC__ / { rc=$2+0; reason=(denied||$3)?"permission_denied":(cache||$4)?"cache_missing":(option||$5)?"unsupported_option":"failed"; next } "#,
+        r#"NF==3 && $1~/^[[:alnum:]_+.-]+[.][[:alnum:]_]+$/ && $2~/^[[:alnum:]_+.~:^-]+$/ && $3~/^[[:alnum:]_+.@:-]+$/ { "#,
+        r#"arch=$1; sub(/^.*[.]/,"",arch); name=$1; sub(/[.][^.]+$/,"",name); "#,
+        r#"printf "ROW\t%s\t%s\t\t%s\t%s\t%s\tupgradable\t\t\t\t%s\n",name,manager,$2,arch,$3,manager } "#,
+        r#"END { if (rc!=0 && rc!=100) { printf "__OXIDE_PACKAGE_ERROR__\t%s\t%d\t%s\n",manager,rc,reason; exit rc } }' && rpm_ok=1; fi; "#,
+        "if command -v pacman >/dev/null 2>&1; then pacman_ok=1; echo 'MANAGER\tpacman\ttrue\tpacman'; ",
+        "oxide_query pacman -Qu | awk '/^__OXIDE_RC__/ { print; next } ",
+        r#"NF>=4 { printf "ROW\t%s\tpacman\t%s\t%s\t\t\tupgradable\t\t\t\tpacman\n",$1,$2,$4 }'; fi; "#,
+        "if [ \"$apt_ok\" = 1 ]; then ",
+        "oxide_query dpkg-query -W -f='${db:Status-Abbrev}\\t${Package}\\t${Version}\\t${Architecture}\\n' | awk -F '\\t' '/^__OXIDE_RC__/ { print; next } ",
+        r#"$1~/^ii/ { printf "ROW\t%s\tapt\t%s\t\t%s\t\tinstalled\t\t\t\tdpkg\n",$2,$3,$4 }'; fi; "#,
+        "if [ \"$rpm_ok\" = 1 ]; then ",
+        "oxide_query rpm -qa --qf '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n' | awk -F '\\t' -v manager=\"$manager\" '/^__OXIDE_RC__/ { print; next } ",
+        r#"NF>=3 && $1!="gpg-pubkey" { printf "ROW\t%s\t%s\t%s\t\t%s\t\tinstalled\t\t\t\trpm\n",$1,manager,$2,$3 }'; fi; "#,
+        "if [ \"$pacman_ok\" = 1 ]; then oxide_query pacman -Q | awk '/^__OXIDE_RC__/ { print; next } ",
+        r#"NF>=2 { printf "ROW\t%s\tpacman\t%s\t\t\t\tinstalled\t\t\t\tpacman\n",$1,$2 }'; fi; "#,
+        "if [ \"$apt_ok$pacman_ok$manager\" = 00 ]; then echo '__OXIDE_PACKAGE_UNAVAILABLE__'; fi; } | ",
+        package_rows!("370"),
+        "; echo '===PACKAGES_END==='"
     ))
 }
 
 fn build_macos_package_snapshot_command() -> String {
-    posix_shell_command(include_str!("package/homebrew_snapshot.sh"))
+    // Outdated is one JSON document. Stage at most 100 KiB in awk and omit
+    // the entire document on overflow rather than printing invalid JSON.
+    posix_shell_command(concat!(
+        "echo '===PACKAGES==='; ",
+        "if command -v brew >/dev/null 2>&1; then ",
+        "printf '__OXIDE_PACKAGE_CAPABILITY__\\tpartial\\tmacos_brew\\nMANAGER\\tbrew\\ttrue\\tbrew\\n'; ",
+        "export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1; ",
+        crate::bounded::runner!(),
+        "for kind in formula cask; do oxide_run brew list --\"$kind\" --versions | LC_ALL=C awk -v kind=\"$kind\" '",
+        crate::bounded::status!(),
+        r#"NF>=2 && $1~/^[a-zA-Z0-9._+@\/-]+$/ { name=$1; $1=""; print "BREW_INSTALLED\t" kind "\t" name "\t" substr($0,2) } "#,
+        r#"END { if (rc) print "__OXIDE_PACKAGE_WARNING__\t" kind ": " msg }'; done | "#,
+        package_rows!("270"),
+        "; oxide_run brew outdated --json=v2 | LC_ALL=C awk '",
+        crate::bounded::status!(),
+        r#"{ used+=length+2; if (used<=102400) lines[++n]=$0; else cut=1 } "#,
+        r#"END { if (rc) print "__OXIDE_PACKAGE_WARNING__\tHomebrew outdated-package query failed."; "#,
+        r#"else if (cut) print "__OXIDE_PACKAGE_TRUNCATED__"; else { print "BREW_OUTDATED_BEGIN"; for (i=1;i<=n;i++) print lines[i]; print "BREW_OUTDATED_END" } }'; "#,
+        "else echo '__OXIDE_PACKAGE_UNAVAILABLE__'; fi; echo '===PACKAGES_END==='"
+    ))
 }
 
 fn build_bsd_package_snapshot_command() -> String {
-    // Keep BSD package snapshots to update checks. Full pkg query output can be
-    // large over SSH and should be requested explicitly later.
     posix_shell_command(concat!(
         "echo '===PACKAGES==='; ",
         "if command -v pkg >/dev/null 2>&1; then ",
         "echo '__OXIDE_PACKAGE_CAPABILITY__\tpartial\tbsd_pkg'; ",
         "echo 'MANAGER\tpkg\ttrue\tpkg'; ",
-        "pkg version -v 2>/dev/null | awk 'NF>=3 && $2 ~ /[<>]/ { printf \"ROW\\t%s\\tpkg\\t%s\\t\\t\\t\\tupgradable\\t\\t\\t\\tpkg\\n\", $1, $3 }'; ",
-        "else echo '__OXIDE_PACKAGE_UNAVAILABLE__'; fi; ",
-        "echo '===PACKAGES_END==='"
+        crate::bounded::runner!(),
+        "oxide_run pkg version -v | LC_ALL=C awk -v kb=370 '",
+        crate::bounded::rows!(),
+        r#"NF>=3 && $2 ~ /[<>]/ { emit("ROW\t" $1 "\tpkg\t" $3 "\t\t\t\tupgradable\t\t\t\tpkg") } END { finish("PACKAGE") }'; "#,
+        "else echo '__OXIDE_PACKAGE_UNAVAILABLE__'; fi; echo '===PACKAGES_END==='"
     ))
 }
 
@@ -582,28 +639,26 @@ fn build_windows_package_snapshot_command() -> String {
         "if(-not (Get-Command winget -ErrorAction SilentlyContinue)){Write-Output '__OXIDE_PACKAGE_UNAVAILABLE__';}else{",
         "Write-Output ('__OXIDE_PACKAGE_CAPABILITY__'+[char]9+'partial'+[char]9+'windows_winget');",
         "Write-Output ('MANAGER'+[char]9+'winget'+[char]9+'true'+[char]9+'winget');",
-        "$lines=@(& winget list --accept-source-agreements --disable-interactivity 2>$null);",
-        "$sep=-1;for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match '^-{20,}\\s*$'){$sep=$i;break}};",
-        "if($sep -gt 0){",
+        crate::bounded::windows_rows!("PACKAGE", "370"),
+        "$header='';$starts=$null;$valid=$false;",
+        "& winget list --accept-source-agreements --disable-interactivity 2>$null|ForEach-Object{",
+        "if($null -eq $starts){if($_ -notmatch '^-{20,}\\s*$'){$header=$_;return};",
         // Localized headers put single spaces inside one label (`장치 ID`), so
         // only a gap of two or more display columns separates columns. A
         // layout that does not yield exactly the five known columns is
         // reported as unavailable instead of being sliced at wrong offsets.
-        "$header=$lines[$sep-1];$starts=@();$p=0;$gap=0;",
+        "$starts=@();$p=0;$gap=0;",
         "foreach($ch in $header.ToCharArray()){$cw=Oxide-W([int]$ch);if($ch -eq ' '){$gap+=$cw}else{if($starts.Count -eq 0 -or $gap -ge 2){$starts+=$p};$gap=0};$p+=$cw};",
         // winget omits the Available column when nothing is upgradable, so a
         // four-column table still lists installed packages.
-        "if($starts.Count -eq 4 -or $starts.Count -eq 5){",
-        "$hasAvailable=$starts.Count -eq 5;",
-        "for($i=$sep+1;$i -lt $lines.Count;$i++){",
-        "$line=$lines[$i];if($line.Trim().Length -eq 0){continue};",
+        "$valid=$starts.Count -eq 4 -or $starts.Count -eq 5;$hasAvailable=$starts.Count -eq 5;return};",
+        "$line=$_;if(!$valid -or $line.Trim().Length -eq 0 -or $script:oxideLeft -lt 0){return};",
         "$cells=@();",
         "for($c=0;$c -lt $starts.Count;$c++){$a=$starts[$c];$w=if($c+1 -lt $starts.Count){$starts[$c+1]-$a}else{1000};$cells+=Oxide-S $line $a $w};",
         "$name=$cells[0];$id=$cells[1];$version=$cells[2];$available='';if($hasAvailable -and $cells.Count -ge 4){$available=$cells[3]};",
         "$status='installed';if($available.Length -gt 0){$status='upgradable'};",
-        "Write-Output ('ROW'+[char]9+$name+[char]9+'winget'+[char]9+$version+[char]9+$available+[char]9+''+[char]9+$id+[char]9+$status+[char]9+''+[char]9+''+[char]9+''+[char]9+'windows_winget')",
-        "}}else{Write-Output ('__OXIDE_PACKAGE_ERROR__'+[char]9+'winget_list_unavailable')}",
-        "}else{Write-Output ('__OXIDE_PACKAGE_ERROR__'+[char]9+'winget_list_unavailable')}};",
+        "Write-OxideRow ('ROW'+[char]9+$name+[char]9+'winget'+[char]9+$version+[char]9+$available+[char]9+''+[char]9+$id+[char]9+$status+[char]9+''+[char]9+''+[char]9+''+[char]9+'windows_winget')",
+        "};if(!$valid -or $LASTEXITCODE -ne 0){Write-Output ('__OXIDE_PACKAGE_ERROR__'+[char]9+'winget_list_unavailable')}};",
         "Write-Output '===PACKAGES_END==='",
         "\""
     )
@@ -1054,13 +1109,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&stub_dir);
         std::fs::create_dir_all(&stub_dir).unwrap();
         let rpm_stub = stub_dir.join("rpm");
-        std::fs::write(&rpm_stub, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::write(
+            &rpm_stub,
+            r#"#!/bin/sh
+if [ "$DNF_MODE" = large ]; then
+    awk 'BEGIN { for(i=1;i<=12000;i++) printf "pkg%d\t%0100d\tx86_64\n",i,i }'
+fi
+"#,
+        )
+        .unwrap();
         std::fs::set_permissions(&rpm_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         let dnf_stub = stub_dir.join("dnf");
         std::fs::write(
             &dnf_stub,
             "#!/bin/sh\n\
-             if [ \"$DNF_MODE\" = updates ]; then \
+             echo 'warning: https://synthetic:secret@repo.invalid' >&2\n\
+             if [ \"$DNF_MODE\" = updates ] || [ \"$DNF_MODE\" = large ]; then \
              printf '%s\\n' 'Last metadata expiration check: 0:00:01 ago' \
              'kernel.x86_64 5.14.0-427.el9 rhel9-baseos'; exit 100; fi\n\
              if [ \"$DNF_MODE\" = empty ]; then exit 0; fi\n\
@@ -1074,18 +1138,17 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&dnf_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            stub_dir.display(),
-            std::env::var_os("PATH")
-                .unwrap_or_default()
-                .to_string_lossy()
-        );
+        // Keep the host's real package managers out of the fixture.
+        let awk = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("awk"))
+            .find(|path| path.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(awk, stub_dir.join("awk")).unwrap();
         let command = build_package_snapshot_command("Linux");
         let run = |mode: &str| {
-            let output = std::process::Command::new("sh")
+            let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &command.command])
-                .env("PATH", &path)
+                .env("PATH", &stub_dir)
                 .env("DNF_MODE", mode)
                 .output()
                 .unwrap();
@@ -1094,7 +1157,12 @@ mod tests {
                 "{mode}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            parse_package_snapshot(&String::from_utf8(output.stdout).unwrap())
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.ends_with("===PACKAGES_END===\n"));
+            assert!(stdout.len() + stdout.lines().count() < 512 * 1024);
+            assert!(!stdout.contains("synthetic"));
+            assert!(output.stderr.is_empty());
+            parse_package_snapshot(&stdout)
         };
 
         let updates = run("updates");
@@ -1102,8 +1170,7 @@ mod tests {
             updates.status,
             ResourcePackageStatus::Available { .. }
         ));
-        // The generated command also probes the host's real apt/pacman, so
-        // only the fixture's dnf rows are asserted.
+        assert!(!updates.truncated);
         fn dnf_rows(snapshot: &ResourcePackageSnapshot) -> Vec<(&str, &str, &str, &str, &str)> {
             snapshot
                 .entries
@@ -1130,6 +1197,13 @@ mod tests {
                 "upgradable"
             )]
         );
+
+        let large = run("large");
+        assert!(large.truncated);
+        let rows = dnf_rows(&large);
+        assert_eq!(rows[0].0, "kernel");
+        assert!(rows.iter().any(|row| row.0 == "pkg1"));
+        assert!(!rows.iter().any(|row| row.0 == "pkg4000"));
 
         let empty = run("empty");
         assert!(matches!(
@@ -1173,7 +1247,7 @@ mod tests {
         let bsd = build_package_snapshot_command("FreeBSD");
         let windows = build_package_snapshot_command("Windows");
 
-        assert!(linux.command.contains("LC_ALL=C apt list --upgradable"));
+        assert!(linux.command.contains("apt list --upgradable"));
         assert!(linux.command.contains("dpkg-query -W"));
         assert!(linux.command.contains("--cacheonly check-update"));
         assert!(linux.command.contains("rpm -qa"));

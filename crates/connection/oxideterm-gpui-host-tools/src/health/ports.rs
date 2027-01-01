@@ -1086,6 +1086,7 @@ impl HostToolsEntity {
                     message: delivery.request.failure_fallback,
                 },
                 entries: Vec::new(),
+                truncated: false,
             });
         let failed = matches!(&snapshot.status, ResourcePortStatus::Error { .. });
         state.details.replace(delivery.details, failed);

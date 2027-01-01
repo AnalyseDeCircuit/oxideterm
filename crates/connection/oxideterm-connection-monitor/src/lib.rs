@@ -7,6 +7,7 @@
 //! SSH registries feed it snapshots; GPUI surfaces render it.
 
 mod action;
+mod bounded;
 mod capture;
 pub mod container;
 mod docker;

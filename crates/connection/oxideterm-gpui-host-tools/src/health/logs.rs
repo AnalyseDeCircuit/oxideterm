@@ -742,6 +742,7 @@ impl HostToolsEntity {
                 self.host_logs.snapshot = Some(Arc::new(ResourceLogSnapshot {
                     status: ResourceLogStatus::Unavailable,
                     entries: Vec::new(),
+                    truncated: false,
                 }));
                 cx.notify();
                 return Vec::new();

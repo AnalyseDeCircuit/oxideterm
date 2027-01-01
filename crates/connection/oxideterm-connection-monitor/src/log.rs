@@ -55,6 +55,8 @@ pub enum ResourceLogStatus {
 pub struct ResourceLogSnapshot {
     pub status: ResourceLogStatus,
     pub entries: Vec<ResourceLogEntry>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -140,6 +142,7 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
         return parse_loose_log_snapshot(output);
     };
 
+    let mut truncated = false;
     let mut entries = Vec::new();
     let mut capability = LogCommandCapability::Unknown;
     let mut platform = "unknown".to_string();
@@ -148,9 +151,14 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
+        if line == "__OXIDE_LOG_TRUNCATED__" {
+            truncated = true;
+            continue;
+        }
         if line == LOG_UNAVAILABLE_MARKER {
             return ResourceLogSnapshot {
                 status: ResourceLogStatus::Unavailable,
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -160,6 +168,7 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
                     status: ResourceLogStatus::Error {
                         message: "macOS log query failed.".into(),
                     },
+                    truncated,
                     entries: Vec::new(),
                 };
             }
@@ -170,6 +179,7 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
                 status: ResourceLogStatus::Error {
                     message: clean_marker_message(message, "Host log command failed."),
                 },
+                truncated,
                 entries: Vec::new(),
             };
         }
@@ -192,6 +202,7 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
             platform,
         },
         entries,
+        truncated,
     }
 }
 
@@ -251,48 +262,65 @@ pub fn log_preset_label_key(preset: LogPreset) -> &'static str {
     }
 }
 
+// File presets and macOS log show keep the most recent matching records.
+// Evict whole entries, not bytes from the front of a JSON object.
+const LOG_TAIL: &str = concat!(
+    "BEGIN { first=0 } ",
+    crate::bounded::status!(),
+    r#"/^__OXIDE_LOG_TRUNCATED__$/ { cut=1; next } "#,
+    r#"!NF { next } length>16384 { cut=1; next } "#,
+    r#"{ while (first<last && last-first>=limit) { used-=length(rows[first])+2; delete rows[first++] } "#,
+    r#"while (first<last && used+length+2>kb*1024) { used-=length(rows[first])+2; delete rows[first++]; cut=1 } "#,
+    r#"rows[last++]=$0; used+=length+2 } "#,
+    r#"END { for (i=first+0;i<last;i++) print rows[i]; finish("LOG") }"#,
+);
+
+fn file_log_capture(candidates: &str, filter: &str, limit: usize) -> String {
+    const FILE_ROWS: &str = concat!(
+        // Only the final record comes from the runner, not the log file.
+        r#"/^__OXIDE_RC__\t/ { status=substr($0,1,540); next } "#,
+        r#"NF && (filter=="" || tolower($0) ~ filter) { if (length>16384) { cut=1; next } "#,
+        r#"gsub(/\t/," "); print "ROW\t\tinfo\t" src "\t\t" $0 } "#,
+        r#"END { print status; if (cut) print "__OXIDE_LOG_TRUNCATED__" }"#,
+    );
+    format!(
+        "found=0; for file in {candidates}; do if [ -r \"$file\" ]; then found=1; fi; done; \
+         if [ \"$found\" = 1 ]; then for file in {candidates}; do [ -r \"$file\" ] || continue; \
+         oxide_run tail -n {limit} \"$file\" | LC_ALL=C awk -v src=\"$file\" -v filter='{filter}' '{FILE_ROWS}'; \
+         done | LC_ALL=C awk -v kb=190 -v limit={limit} '{LOG_TAIL}'; \
+         else echo '__OXIDE_LOG_UNAVAILABLE__'; fi"
+    )
+}
+
 fn build_linux_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
     let journal_args = linux_journalctl_preset_args(preset);
-    let file_candidates = linux_log_file_candidates(preset).join(" ");
-    let grep_filter = linux_log_grep_filter(preset);
-    let file_filter = if grep_filter.is_empty() {
-        String::new()
-    } else {
-        format!(" | grep -E -i {}", shell_quote(grep_filter))
-    };
+    let files = file_log_capture(
+        &linux_log_file_candidates(preset).join(" "),
+        linux_log_grep_filter(preset),
+        limit,
+    );
+    const JOURNAL_ROWS: &str = concat!(
+        crate::bounded::rows!(),
+        r#"length>16384 { cut=1; next } NF && !full { emit("JSON\t" $0) } END { finish("LOG") }"#,
+    );
     posix_shell_command(&format!(
         concat!(
-            "echo '===HOST_LOGS==='; ",
+            "echo '===HOST_LOGS==='; {runner}",
             "if command -v journalctl >/dev/null 2>&1; then ",
             "echo '__OXIDE_LOG_CAPABILITY__\tfull\tlinux_systemd'; ",
             // Field selection requires systemd 236; older hosts keep their existing log support.
             "oxide_log_fields=''; ",
             "if journalctl --help 2>/dev/null | grep -q -- '--output-fields'; then ",
             "oxide_log_fields='--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_TRANSPORT,_SYSTEMD_UNIT,UNIT,__REALTIME_TIMESTAMP,_SOURCE_REALTIME_TIMESTAMP,__MONOTONIC_TIMESTAMP'; fi; ",
-            "oxide_logs=$(journalctl {journal_args} -n {limit} --no-pager -o json $oxide_log_fields 2>&1); ",
-            "oxide_status=$?; ",
-            "if [ \"$oxide_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_logs\" | sed 's/^/JSON\t/'; ",
-            "else printf '__OXIDE_LOG_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_logs\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-            "else ",
-            "echo '__OXIDE_LOG_CAPABILITY__\tpartial\tlinux_files'; ",
-            "oxide_found=0; ",
-            "for oxide_log_file in {file_candidates}; do ",
-            "[ -r \"$oxide_log_file\" ] && oxide_found=1; ",
-            "done; ",
-            "if [ \"$oxide_found\" -eq 1 ]; then ",
-            "for oxide_log_file in {file_candidates}; do ",
-            "[ -r \"$oxide_log_file\" ] || continue; ",
-            "tail -n {limit} \"$oxide_log_file\" 2>/dev/null{file_filter} | awk -v src=\"$oxide_log_file\" '{{ gsub(/\\t/, \" \"); printf \"ROW\\t\\tinfo\\t%s\\t\\t%s\\n\", src, $0 }}'; ",
-            "done | tail -n {limit}; ",
-            "else echo '__OXIDE_LOG_UNAVAILABLE__'; ",
-            "fi; ",
-            "fi; ",
+            "oxide_run journalctl {journal_args} -n {limit} --no-pager -o json $oxide_log_fields | LC_ALL=C awk -v kb=190 '{rows}'; ",
+            "else echo '__OXIDE_LOG_CAPABILITY__\tpartial\tlinux_files'; {files}; fi; ",
             "echo '===HOST_LOGS_END==='"
         ),
+        runner = crate::bounded::runner!(),
         journal_args = journal_args,
         limit = limit,
-        file_candidates = file_candidates,
-        file_filter = file_filter,
+        rows = JOURNAL_ROWS,
+        files = files,
     ))
 }
 
@@ -306,20 +334,13 @@ fn build_linux_log_follow_command(preset: LogPreset) -> String {
 
 fn build_macos_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
     let predicate = macos_log_predicate(preset);
+    let runner = crate::bounded::runner!();
     posix_shell_command(&format!(
-        concat!(
-            "echo '===HOST_LOGS==='; ",
-            "if [ -x /usr/bin/log ]; then ",
-            "echo '__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log'; ",
-            // Carry the producer's exit status through tail instead of reporting
-            // tail's success when log denied access or rejected the query.
-            "{{ /usr/bin/log show --last 1h --style ndjson {predicate} 2>/dev/null; ",
-            "printf 'MACOS_LOG_EXIT\\t%s\\n' \"$?\"; }} | tail -n {lines}; ",
-            "else echo '__OXIDE_LOG_UNAVAILABLE__'; fi; ",
-            "echo '===HOST_LOGS_END==='"
-        ),
-        predicate = predicate,
-        lines = limit + 1,
+        "echo '===HOST_LOGS==='; {runner}if [ -x /usr/bin/log ]; then \
+         echo '__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log'; \
+         oxide_run /usr/bin/log show --last 1h --style ndjson {predicate} | \
+         LC_ALL=C awk -v kb=190 -v limit={limit} '{LOG_TAIL}'; \
+         else echo '__OXIDE_LOG_UNAVAILABLE__'; fi; echo '===HOST_LOGS_END==='"
     ))
 }
 
@@ -329,23 +350,11 @@ fn build_macos_log_follow_command(preset: LogPreset) -> String {
 }
 
 fn build_bsd_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
-    let grep_filter = bsd_log_grep_filter(preset);
-    let file_filter = if grep_filter.is_empty() {
-        String::new()
-    } else {
-        format!(" | grep -E -i {}", shell_quote(grep_filter))
-    };
+    let runner = crate::bounded::runner!();
+    let files = file_log_capture("/var/log/messages", bsd_log_grep_filter(preset), limit);
     posix_shell_command(&format!(
-        concat!(
-            "echo '===HOST_LOGS==='; ",
-            "if [ -r /var/log/messages ]; then ",
-            "echo '__OXIDE_LOG_CAPABILITY__\tpartial\tbsd_messages'; ",
-            "tail -n {limit} /var/log/messages 2>/dev/null{file_filter} | awk '{{ gsub(/\\t/, \" \"); printf \"ROW\\t\\tinfo\\t/var/log/messages\\t\\t%s\\n\", $0 }}'; ",
-            "else echo '__OXIDE_LOG_UNAVAILABLE__'; fi; ",
-            "echo '===HOST_LOGS_END==='"
-        ),
-        limit = limit,
-        file_filter = file_filter,
+        "echo '===HOST_LOGS==='; {runner}echo '__OXIDE_LOG_CAPABILITY__\tpartial\tbsd_messages'; \
+         {files}; echo '===HOST_LOGS_END==='"
     ))
 }
 
@@ -391,12 +400,17 @@ fn windows_log_script(preset: LogPreset, limit: usize, follow: bool) -> String {
             "$msg=([string]$_.Message -replace '[\\r\\n\\t]+',' ');",
             "$level=if($_.LevelDisplayName){{[string]$_.LevelDisplayName}}else{{'Info'}};",
             "$provider=if($_.ProviderName){{[string]$_.ProviderName}}else{{'{log_name}'}};",
-            "Write-Output ('ROW'+[char]9+$_.TimeCreated.ToString('s')+[char]9+$level+[char]9+$provider+[char]9+'{log_name}'+[char]9+$msg)",
+            "{write} ('ROW'+[char]9+$_.TimeCreated.ToString('s')+[char]9+$level+[char]9+$provider+[char]9+'{log_name}'+[char]9+$msg)",
             "}};"
         ),
         log_name = log_name,
         limit = limit,
         level_filter = level_filter,
+        write = if follow {
+            "Write-Output"
+        } else {
+            "Write-OxideRow"
+        },
     );
     let body = if follow {
         format!(
@@ -404,7 +418,8 @@ fn windows_log_script(preset: LogPreset, limit: usize, follow: bool) -> String {
         )
     } else {
         format!(
-            "try{{{emit}}}catch{{Write-Output ('__OXIDE_LOG_ERROR__'+[char]9+$_.Exception.Message)}};"
+            "{}try{{{emit}}}catch{{Write-Output ('__OXIDE_LOG_ERROR__'+[char]9+$_.Exception.Message)}};",
+            crate::bounded::windows_rows!("LOG", "190"),
         )
     };
     format!(
@@ -433,6 +448,7 @@ fn parse_loose_log_snapshot(output: &str) -> ResourceLogSnapshot {
             platform: "plain_text".to_string(),
         },
         entries,
+        truncated: false,
     }
 }
 
@@ -936,13 +952,13 @@ mod tests {
             (
                 "Linux",
                 LogCommandCapability::Full,
-                vec!["journalctl", "done | tail -n 300"],
+                vec!["journalctl", "tail -n 300"],
             ),
             ("macOS", LogCommandCapability::Partial, vec!["log show"]),
             (
                 "FreeBSD",
                 LogCommandCapability::Partial,
-                vec!["tail -n 300 /var/log/messages"],
+                vec!["tail -n 300", "/var/log/messages"],
             ),
             (
                 "Windows",
@@ -977,6 +993,32 @@ mod tests {
         }
         let follow = build_log_follow_command("Linux", LogPreset::Kernel).unwrap();
         assert!(follow.command.contains("journalctl -k -f --no-pager"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_skips_oversize_objects_and_reports_late_failure() {
+        let command = build_log_snapshot_command("Linux", LogPreset::All, 300).unwrap();
+        let script = crate::shell::decoded_posix_script(&command.command);
+        let stub = r#"journalctl() {
+            [ "$1" != --help ] || return 0
+            printf '{"MESSAGE":"%020000d"}\n{"MESSAGE":"survivor"}\n' 1
+            awk 'BEGIN { for(i=1;i<=250;i++) printf "{\"MESSAGE\":\"%01000d\"}\n",i }'
+            return "$code"
+        }"#;
+        for code in [0, 13] {
+            let stdout =
+                crate::bounded::capture(&script, &format!("code={code}; {stub}"), "HOST_LOGS");
+            let snapshot = parse_log_snapshot(&stdout);
+            assert!(snapshot.truncated);
+            if code == 0 {
+                assert_eq!(snapshot.entries[0].message, "survivor");
+                assert_eq!(snapshot.entries.len(), stdout.matches("JSON\t").count());
+                assert!((2..251).contains(&snapshot.entries.len()));
+            } else {
+                assert!(matches!(snapshot.status, ResourceLogStatus::Error { .. }));
+            }
+        }
     }
 
     #[cfg(unix)]

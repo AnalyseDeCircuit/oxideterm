@@ -50,6 +50,8 @@ pub enum ResourceServiceStatus {
 pub struct ResourceServiceSnapshot {
     pub status: ResourceServiceStatus,
     pub services: Vec<ResourceService>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,23 +120,30 @@ const SERVICE_SAMPLE_COMMAND_LINUX_SYSTEMD: &str = concat!(
     "echo '===SERVICES==='; ",
     "if command -v systemctl >/dev/null 2>&1; then ",
     "echo '__OXIDE_SERVICE_CAPABILITY__\tfull\tlinux_systemd'; ",
-    "systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null | awk 'NF >= 2 { printf \"UNITFILE\\t%s\\t%s\\n\", $1, $2 }'; ",
-    "oxide_service_units=$(systemctl list-units --type=service --all --no-legend --no-pager --plain 2>&1); ",
-    "oxide_service_status=$?; ",
-    "if [ \"$oxide_service_status\" -ne 0 ]; then ",
-    "printf '__OXIDE_SERVICE_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_service_units\" | head -n 1 | tr '\\t' ' ')\"; ",
-    "else ",
-    "oxide_service_ids=$(printf '%s\\n' \"$oxide_service_units\" | awk '$1 == \"●\" && NF >= 2 { print $2; next } NF >= 1 { print $1 }'); ",
-    "if [ -n \"$oxide_service_ids\" ]; then ",
-    "oxide_service_details=$(systemctl show --no-pager --property=Id,LoadState,ActiveState,SubState,UnitFileState,MainPID,Description $oxide_service_ids 2>&1); ",
-    "oxide_service_detail_status=$?; ",
-    "if [ \"$oxide_service_detail_status\" -ne 0 ] && ! printf '%s\\n' \"$oxide_service_details\" | grep -q '^Id='; then ",
-    "printf '__OXIDE_SERVICE_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_service_details\" | head -n 1 | tr '\\t' ' ')\"; ",
-    "else ",
-    "printf '%s\\n' \"$oxide_service_details\" | awk '!/^[A-Za-z][A-Za-z0-9]*=/ { if (row) { printf \"\\n\"; row=0 } next } { gsub(/\\t/, \" \"); if (!row) { printf \"SHOW\"; row=1 } printf \"\\t%s\", $0 } END { if (row) printf \"\\n\" }'; ",
-    "fi; ",
-    "fi; ",
-    "fi; ",
+    crate::bounded::runner!(),
+    "oxide_run systemctl list-unit-files --type=service --no-legend --no-pager | LC_ALL=C awk -v kb=48 '",
+    crate::bounded::rows!(),
+    r#"NF>=2 { emit("UNITFILE\t" $1 "\t" $2) } END { if (cut) print "__OXIDE_SERVICE_TRUNCATED__" }'; "#,
+    // Keep escaped unit names intact and out of shell expansion. Bound both
+    // argv and the number of show calls, even on hosts with transient units.
+    "oxide_show() { oxide_run systemctl show --no-pager --property=Id,LoadState,ActiveState,SubState,UnitFileState,MainPID,Description -- \"$@\" </dev/null; echo; }; ",
+    "oxide_run systemctl list-units --type=service --all --no-legend --no-pager --plain | LC_ALL=C awk '",
+    r#"/^__OXIDE_RC__\t/ { print; next } NF { id=($1=="●" ? $2 : $1); "#,
+    r#"if (length(id)>255 || ++count>2048) cut=1; else if (id ~ /[.]service$/) print id } "#,
+    r#"END { if (cut) print "__OXIDE_SERVICE_TRUNCATED__" }' | "#,
+    "{ set --; while IFS= read -r id; do case \"$id\" in ",
+    r#"__OXIDE_RC__*|__OXIDE_SERVICE_TRUNCATED__) printf '%s\n' "$id";; "#,
+    r##"*) set -- "$@" "$id"; if [ "$#" -eq 64 ]; then oxide_show "$@"; set --; fi;; esac; done; "##,
+    r##"if [ "$#" -gt 0 ]; then oxide_show "$@"; fi; } | LC_ALL=C awk -v kb=142 '"##,
+    crate::bounded::rows!(),
+    // A blank line delimits units. Never charge or print half a SHOW record.
+    r#"function flush() { if (id && !skip) { seen=1; emit("SHOW" row) } row=""; id=skip=0 } "#,
+    r#"/^__OXIDE_SERVICE_TRUNCATED__$/ { cut=1; next } "#,
+    r#"!/^[A-Za-z][A-Za-z0-9]*=/ { flush(); next } "#,
+    // LC_ALL=C counts bytes; back up if the limit lands inside UTF-8.
+    r#"/^Description=/ && length>268 { n=268; while (n>12 && substr($0,n+1,1)~/[\200-\277]/) n--; $0=substr($0,1,n); cut=1 } "#,
+    r#"/^Id=/ { if (id) flush(); id=1 } { gsub(/\t/," "); if (length(row)+length>2048) cut=skip=1; else row=row "\t" $0 } "#,
+    r#"END { flush(); if (seen) rc=0; finish("SERVICE") }'; "#,
     "else echo '__OXIDE_SERVICE_UNAVAILABLE__'; fi; ",
     "echo '===SERVICES_END==='"
 );
@@ -143,31 +152,35 @@ const SERVICE_SAMPLE_COMMAND_MACOS_LAUNCHCTL: &str = concat!(
     "echo '===SERVICES==='; ",
     "if command -v launchctl >/dev/null 2>&1; then ",
     "echo '__OXIDE_SERVICE_CAPABILITY__\tpartial\tmacos_launchctl'; ",
-    "\n",
-    include_str!("launchd_inventory.sh"),
-    "\n",
+    crate::bounded::runner!(),
+    "uid=$(id -u); for domain in system \"user/$uid\" \"gui/$uid\"; do ",
+    "oxide_run launchctl print \"$domain\" | LC_ALL=C awk -v domain=\"$domain\" -v kb=50 '",
+    crate::bounded::rows!(),
+    r#"/^[[:space:]]*services = [{]/ { section=found=1; next } /^[[:space:]]*[}]/ { section=0 } "#,
+    r#"section && NF==3 && $1~/^[0-9]+$/ && ($2=="-" || $2~/^-?[0-9]+$/) { emit("LAUNCHD_LIVE\t" domain "\t" $1 "\t" $2 "\t" $3) } "#,
+    r#"END { if (rc) exit rc; if (!found) print "LAUNCHD_ERROR\tUnrecognized launchd domain inventory."; finish("SERVICE") }' || continue; "#,
+    // Missing overrides only mean enabled if the domain was read in full.
+    "oxide_run launchctl print-disabled \"$domain\" | LC_ALL=C awk -v domain=\"$domain\" -v kb=12 '",
+    crate::bounded::rows!(),
+    r#"/=>/ { emit("LAUNCHD_DISABLED\t" domain "\t" $0) } "#,
+    r#"END { if (!rc && !cut) print "LAUNCHD_OVERRIDES\t" domain; if (cut) print "__OXIDE_SERVICE_TRUNCATED__" }'; done; "#,
     "else echo '__OXIDE_SERVICE_UNAVAILABLE__'; fi; ",
     "echo '===SERVICES_END==='"
 );
 
 const SERVICE_SAMPLE_COMMAND_BSD: &str = concat!(
     "echo '===SERVICES==='; ",
+    crate::bounded::runner!(),
+    "oxide_bsd() { mode=$1; kb=$2; shift 2; oxide_run \"$@\" | LC_ALL=C awk -v mode=\"$mode\" -v kb=\"$kb\" '",
+    crate::bounded::rows!(),
+    r#"NF { n=$1; sub("^.*/","",n); if (mode=="on") emit("UNITFILE\t" n "\tenabled"); "#,
+    r#"else emit("ROW\t" n "\tunknown\tunknown\tunknown\tunknown\t\t" n) } END { if (mode=="on") rc=0; finish("SERVICE") }'; }; "#,
     "if command -v rcctl >/dev/null 2>&1; then ",
     "echo '__OXIDE_SERVICE_CAPABILITY__\tpartial\tbsd_rcctl'; ",
-    "rcctl ls on 2>/dev/null | awk 'NF >= 1 { printf \"UNITFILE\\t%s\\tenabled\\n\", $1 }'; ",
-    "oxide_rc_services=$(rcctl ls all 2>&1); ",
-    "oxide_rc_status=$?; ",
-    "if [ \"$oxide_rc_status\" -ne 0 ]; then ",
-    "printf '__OXIDE_SERVICE_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_rc_services\" | head -n 1 | tr '\\t' ' ')\"; ",
-    "else printf '%s\\n' \"$oxide_rc_services\" | awk 'NF >= 1 { printf \"ROW\\t%s\\tunknown\\tunknown\\tunknown\\tunknown\\t\\t%s\\n\", $1, $1 }'; fi; ",
+    "oxide_bsd on 48 rcctl ls on; oxide_bsd all 142 rcctl ls all; ",
     "elif command -v service >/dev/null 2>&1; then ",
     "echo '__OXIDE_SERVICE_CAPABILITY__\tpartial\tbsd_service'; ",
-    "service -e 2>/dev/null | awk 'NF >= 1 { n=$1; sub(/^.*\\//, \"\", n); printf \"UNITFILE\\t%s\\tenabled\\n\", n }'; ",
-    "oxide_service_list=$(service -l 2>&1); ",
-    "oxide_service_status=$?; ",
-    "if [ \"$oxide_service_status\" -ne 0 ]; then ",
-    "printf '__OXIDE_SERVICE_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_service_list\" | head -n 1 | tr '\\t' ' ')\"; ",
-    "else printf '%s\\n' \"$oxide_service_list\" | awk 'NF >= 1 { printf \"ROW\\t%s\\tunknown\\tunknown\\tunknown\\tunknown\\t\\t%s\\n\", $1, $1 }'; fi; ",
+    "oxide_bsd on 48 service -e; oxide_bsd all 142 service -l; ",
     "else echo '__OXIDE_SERVICE_UNAVAILABLE__'; fi; ",
     "echo '===SERVICES_END==='"
 );
@@ -177,6 +190,7 @@ const SERVICE_SAMPLE_COMMAND_WINDOWS: &str = concat!(
     // console writer must emit UTF-8 instead of the OEM code page.
     "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;",
     "Write-Output '===SERVICES===';",
+    crate::bounded::windows_rows!("SERVICE", "180"),
     "Write-Output ('__OXIDE_SERVICE_CAPABILITY__'+[char]9+'partial'+[char]9+'windows_powershell');",
     "try{",
     "Get-CimInstance Win32_Service -Property Name,State,Status,StartMode,ProcessId,DisplayName|ForEach-Object{",
@@ -185,7 +199,7 @@ const SERVICE_SAMPLE_COMMAND_WINDOWS: &str = concat!(
     "$procId=if($_.ProcessId -and $_.ProcessId -ne 0){[string]$_.ProcessId}else{''};",
     "$enabled=if($_.StartMode){[string]$_.StartMode}else{'unknown'};",
     "$desc=if($_.DisplayName){[string]$_.DisplayName}else{[string]$_.Name};",
-    "Write-Output ('ROW'+[char]9+$_.Name+[char]9+''+[char]9+$_.State+[char]9+$_.Status+[char]9+$enabled+[char]9+$procId+[char]9+$desc)",
+    "Write-OxideRow ('ROW'+[char]9+$_.Name+[char]9+''+[char]9+$_.State+[char]9+$_.Status+[char]9+$enabled+[char]9+$procId+[char]9+$desc)",
     "}",
     "}catch{Write-Output ('__OXIDE_SERVICE_ERROR__'+[char]9+$_.Exception.Message)};",
     "Write-Output '===SERVICES_END===';"
@@ -244,6 +258,7 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
         return ResourceServiceSnapshot::default();
     };
 
+    let mut truncated = false;
     let mut services = Vec::new();
     let mut enabled_by_id = HashMap::new();
     let mut capability = ServiceCommandCapability::Unknown;
@@ -254,9 +269,14 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
+        if line == "__OXIDE_SERVICE_TRUNCATED__" {
+            truncated = true;
+            continue;
+        }
         if line == SERVICE_UNAVAILABLE_MARKER {
             return ResourceServiceSnapshot {
                 status: ResourceServiceStatus::Unavailable,
+                truncated,
                 services: Vec::new(),
             };
         }
@@ -268,6 +288,7 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
                 status: ResourceServiceStatus::Error {
                     message: clean_marker_message(message, "Service command failed."),
                 },
+                truncated,
                 services: Vec::new(),
             };
         }
@@ -299,6 +320,7 @@ pub fn parse_service_snapshot(output: &str) -> ResourceServiceSnapshot {
             platform,
         },
         services,
+        truncated,
     }
 }
 
@@ -886,18 +908,38 @@ fn extract_section<'a>(output: &'a str, name: &str) -> Option<&'a str> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
-    fn linux_snapshot_batches_service_properties_in_one_systemctl_call() {
+    fn linux_snapshot_batches_units_and_keeps_complete_show_records() {
         let command = build_service_snapshot_command("Linux");
-
         assert_eq!(command.capability, ServiceCommandCapability::Full);
-        assert!(
-            command
-                .command
-                .contains("systemctl list-units --type=service --all")
+        let script = crate::shell::decoded_posix_script(&command.command);
+        let stub = r##"systemctl() {
+            case "$1" in
+                list-unit-files) echo 's1.service enabled';;
+                list-units) awk 'BEGIN { for(i=1;i<=1024;i++) print "s" i ".service loaded" }';;
+                show) while [ "$1" != -- ]; do shift || return 1; done; shift
+                    [ "$#" -eq 64 ] || return 2
+                    for id do printf 'Id=%s\nDescription=%0400d\nMainPID=42\n\n' "$id" 1; done;;
+            esac
+        }"##;
+        let output = crate::bounded::capture(&script, stub, "SERVICES");
+        let snapshot = parse_service_snapshot(&output);
+        assert!(snapshot.truncated);
+        assert!(snapshot.services.iter().any(|s| s.id == "s65.service"));
+        for service in snapshot.services {
+            assert_eq!(service.description.len(), 256);
+            assert_eq!(service.main_pid.as_deref(), Some("42"));
+        }
+        let failure = crate::bounded::capture(
+            &script,
+            "systemctl() { printf 'Failed to connect to bus' >&2; return 7; }",
+            "SERVICES",
         );
-        assert_eq!(command.command.matches("systemctl show").count(), 1);
-        assert!(!command.command.contains("while IFS= read"));
+        assert!(matches!(
+            parse_service_snapshot(&failure).status,
+            ResourceServiceStatus::Error { message } if message == "Failed to connect to bus"
+        ));
     }
 
     #[test]
