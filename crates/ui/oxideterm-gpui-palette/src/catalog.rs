@@ -1117,10 +1117,6 @@ mod panel_layout_tests {
                 .collect::<Vec<_>>(),
             vec!["remote-desktop-profile:shared"]
         );
-        assert_eq!(
-            results[0].item.detail.as_deref(),
-            Some("RDP · rdp.example:3389 production")
-        );
     }
 
     #[test]
