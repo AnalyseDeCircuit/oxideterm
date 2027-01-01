@@ -519,17 +519,17 @@ pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceC
     } else {
         tokens.radii.md
     };
-    let (base, alpha, border_alpha, radius, shadow_color) = match options.kind {
+    // Wallpaper alpha can be zero even on a solid page. Only inactive rows omit their fill.
+    let fill = |color, alpha| color_for_background(color, options.has_background_image, alpha);
+    let (background, border_alpha, radius, shadow_color) = match options.kind {
         SurfaceKind::Panel => (
-            theme.bg_panel,
-            SEMANTIC_SURFACE_PANEL_ALPHA,
+            fill(theme.bg_panel, SEMANTIC_SURFACE_PANEL_ALPHA),
             elevation.panel_border_alpha,
             card_radius,
             None,
         ),
         SurfaceKind::ElevatedPopover => (
-            theme.bg_elevated,
-            SEMANTIC_SURFACE_STRONG_ALPHA,
+            fill(theme.bg_elevated, SEMANTIC_SURFACE_STRONG_ALPHA),
             elevation
                 .card_border_alpha
                 .max(SEMANTIC_SURFACE_STRONG_BORDER_ALPHA),
@@ -537,46 +537,33 @@ pub fn surface_chrome(tokens: &ThemeTokens, options: SurfaceOptions) -> SurfaceC
             Some(theme.bg_elevated),
         ),
         SurfaceKind::InsetGroup => (
-            theme.bg_sunken,
-            SEMANTIC_SURFACE_INSET_ALPHA,
+            fill(theme.bg_sunken, SEMANTIC_SURFACE_INSET_ALPHA),
             elevation.panel_border_alpha,
             row_radius,
             None,
         ),
         SurfaceKind::EntityRow => (
             if options.active {
-                theme.bg_active
+                fill(theme.bg_active, SEMANTIC_SURFACE_ACTIVE_ALPHA)
             } else {
-                theme.bg_panel
-            },
-            if options.active {
-                SEMANTIC_SURFACE_ACTIVE_ALPHA
-            } else {
-                0x00
+                rgba(0x00000000)
             },
             0x00,
             row_radius,
             None,
         ),
         SurfaceKind::Inspector => (
-            theme.bg_card,
-            theme_glass_card_background_alpha(tokens),
+            fill(theme.bg_card, theme_glass_card_background_alpha(tokens)),
             elevation.card_border_alpha,
             card_radius,
             None,
         ),
         SurfaceKind::TerminalOverlay => (
-            theme.bg_elevated,
-            SEMANTIC_SURFACE_STRONG_ALPHA,
+            fill(theme.bg_elevated, SEMANTIC_SURFACE_STRONG_ALPHA),
             SEMANTIC_SURFACE_BORDER_ALPHA,
             if modern { card_radius } else { tokens.radii.md },
             Some(theme.bg_elevated),
         ),
-    };
-    let background = if alpha == 0x00 {
-        rgba(0x00000000)
-    } else {
-        color_for_background(base, options.has_background_image, alpha)
     };
     SurfaceChrome {
         background,
