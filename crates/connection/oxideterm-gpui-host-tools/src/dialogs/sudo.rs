@@ -5,6 +5,13 @@ impl HostToolsDialogs {
     pub(super) fn render_mux_sudo_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let host = self.host_tools.read(cx);
         let dialog = host.ui.host_mux_sudo_dialog.as_ref()?;
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgb(theme.border).into()
+        };
         let target_user = dialog.target_user.clone();
         let selected_credential = dialog.selected_credential;
         let credentials = dialog.credentials.clone();
@@ -28,134 +35,202 @@ impl HostToolsDialogs {
             ButtonVariant::Secondary,
             ConfirmDialogAction::Cancel,
             false,
-            None,
+            self.focus,
             |this, _, _, cx| this.dismiss_mux_sudo_dialog(cx),
             cx,
         );
-        let submit = self.footer_button(
+        let submit = toolbar_action_button(
+            &self.tokens,
             self.i18n.t("sidebar.host_tmux.users.submit"),
-            ButtonVariant::Default,
-            ConfirmDialogAction::Confirm,
-            submit_disabled,
-            None,
-            |this, _, _, cx| {
-                this.submit_mux_sudo_password(cx);
+            submitting.then(|| {
+                render_lucide_icon("lucide/loader-circle.svg", 12.0, rgb(theme.text_muted))
+                    .into_any_element()
+            }),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Default,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled: submit_disabled,
+                },
+                focus_visible: self.focus == Some(ConfirmDialogAction::Confirm),
+                ..Default::default()
             },
-            cx,
+            cx.listener(|this, _, _, cx| {
+                this.submit_mux_sudo_password(cx);
+            }),
         );
 
+        let chip_bg = oxideterm_gpui_ui::control_soft_fill_color(&self.tokens);
+        let chip_hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
+        let chip_border = oxideterm_gpui_ui::control_border_color(&self.tokens);
+        let chip_radius = if modern {
+            self.tokens.radii.modern_capsule(26.0)
+        } else {
+            self.tokens.radii.md
+        };
+
         let mut body = div().p_4().flex().flex_col().gap_3();
-        body = body.child(
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .text_color(rgb(self.tokens.ui.text_muted))
-                .child(self.i18n.t("sidebar.host_tmux.users.sudo_desc")),
-        );
         if !credentials.is_empty() {
             let chips = credentials
                 .iter()
                 .enumerate()
                 .map(|(index, choice)| {
                     let active = selected_credential == Some(index);
+                    let next_selection = if active { None } else { Some(index) };
                     let label = match &choice.username_hint {
                         Some(hint) if !hint.is_empty() => format!("{} ({hint})", choice.label),
                         _ => choice.label.clone(),
                     };
                     div()
                         .id(("host-mux-sudo-cred", index))
+                        .max_w_full()
+                        .overflow_hidden()
+                        .clip_rounded()
                         .px(px(10.0))
                         .py(px(4.0))
-                        .rounded(px(self.tokens.radii.md))
+                        .rounded(px(chip_radius))
                         .border_1()
                         .border_color(if active {
-                            rgb(self.tokens.ui.accent)
+                            rgb(theme.accent).into()
                         } else {
-                            rgb(self.tokens.ui.border)
+                            chip_border
                         })
                         .bg(if active {
-                            rgba((self.tokens.ui.accent << 8) | 0x1f)
+                            rgba((theme.accent << 8) | 0x1f)
                         } else {
-                            rgb(self.tokens.ui.bg_panel)
+                            chip_bg
                         })
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(if active {
-                            rgb(self.tokens.ui.accent)
+                            rgb(theme.accent)
                         } else {
-                            rgb(self.tokens.ui.text)
+                            rgb(theme.text)
                         })
                         .when(!submitting, |chip| {
                             chip.cursor_pointer()
                                 .hover(move |chip| {
                                     chip.bg(if active {
-                                        rgba((self.tokens.ui.accent << 8) | 0x29)
+                                        rgba((theme.accent << 8) | 0x29)
                                     } else {
-                                        rgb(self.tokens.ui.bg_hover)
+                                        chip_hover_bg
                                     })
                                 })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _event, _window, cx| {
                                         this.host_tools.update(cx, |host, cx| {
-                                            host.select_mux_sudo_credential(Some(index), cx);
+                                            host.select_mux_sudo_credential(next_selection, cx);
                                         });
                                         cx.stop_propagation();
                                     }),
                                 )
                         })
-                        .child(label)
+                        .when(active, |chip| {
+                            chip.child(div().flex_none().child(render_lucide_icon(
+                                "lucide/check.svg",
+                                11.0,
+                                rgb(theme.accent),
+                            )))
+                        })
+                        .child(div().min_w_0().truncate().child(label))
                 })
                 .collect::<Vec<_>>();
             body = body.child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .text_color(rgb(theme.text_muted))
                             .child(self.i18n.t("sidebar.host_tmux.users.saved_credentials")),
                     )
-                    .child(div().w_full().flex().flex_wrap().gap_2().children(chips)),
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(chips),
+                    ),
             );
         }
 
-        body = body.child(input);
+        // Visually soften the manual password field while a saved credential is
+        // selected; typing into it still clears the chip selection automatically.
+        body = body.child(
+            div()
+                .w_full()
+                .when(selected_credential.is_some(), |field| field.opacity(0.65))
+                .child(input),
+        );
         if let Some(error) = error {
             body = body.child(
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(5.0))
                     .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(self.tokens.ui.error))
-                    .child(error),
+                    .text_color(rgb(theme.error))
+                    .child(div().flex_none().pt(px(1.0)).child(render_lucide_icon(
+                        "lucide/alert-circle.svg",
+                        12.0,
+                        rgb(theme.error),
+                    )))
+                    .child(div().flex_1().min_w_0().child(error)),
             );
         }
 
         let shell = oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
             .w(px(460.0))
+            .max_w_full()
             .child(
                 div()
                     .flex_none()
                     .px_4()
                     .py_3()
                     .border_b_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(self.tokens.ui.text))
-                    .child(self.i18n.t_with(
-                        "sidebar.host_tmux.users.sudo_title",
-                        &[("user", target_user.as_str())],
-                    )),
+                    .border_color(divider)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(self.i18n.t_with(
+                                "sidebar.host_tmux.users.sudo_title",
+                                &[("user", target_user.as_str())],
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t("sidebar.host_tmux.users.sudo_desc")),
+                    ),
             )
             .child(body)
             .child(
                 div()
+                    .flex_none()
                     .px_4()
                     .py_3()
                     .border_t_1()
-                    .border_color(rgb(self.tokens.ui.border))
+                    .border_color(divider)
                     .flex()
+                    .items_center()
                     .justify_end()
                     .gap_2()
                     .child(cancel)

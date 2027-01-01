@@ -10,6 +10,7 @@ impl HostToolsEntity {
         &self,
         selected_id: &str,
         search_ime: &HostToolsPlainTextImeFrame,
+        sidebar_width: f32,
         terminal_available: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -60,6 +61,7 @@ impl HostToolsEntity {
             .border_color(crate::helpers::host_tools_divider(tokens))
             .child(self.render_mux_tabs(cx, tokens))
             .child(self.render_host_tmux_search(search_ime, tokens, i18n, cx))
+            .children(self.render_mux_user_bar(selected_id, sidebar_width, tokens, i18n, cx))
             .child(self.render_mux_status_row(
                 selected_id,
                 visible_sessions.len(),
@@ -92,7 +94,6 @@ impl HostToolsEntity {
             .flex_col()
             .overflow_hidden()
             .child(header)
-            .children(self.render_mux_user_bar(selected_id, tokens, i18n, cx))
             .child(body)
             .into_any_element()
     }

@@ -1844,6 +1844,7 @@ pub struct MuxUserPanelState {
     pub(crate) list_task: Option<gpui::Task<()>>,
     pub failed: bool,
     pub menu_open: bool,
+    pub menu_scroll: gpui::ScrollHandle,
     /// Session-only verified sudo passwords per target user for this host.
     /// Never persisted; zeroized when dropped on host switch or entity drop.
     pub sudo_passwords: std::collections::HashMap<String, zeroize::Zeroizing<String>>,
@@ -1867,6 +1868,7 @@ impl MuxUserPanelState {
             list_task: None,
             failed: false,
             menu_open: false,
+            menu_scroll: gpui::ScrollHandle::new(),
             sudo_passwords: std::collections::HashMap::new(),
             password_generations: std::collections::HashMap::new(),
             prompt_dismissed: false,

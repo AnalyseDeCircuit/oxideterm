@@ -77,6 +77,10 @@ impl HostToolsEntity {
         {
             return HostToolsKeyOutcome::handled();
         }
+        if self.host_tmux.user.menu_open && key.key == "escape" && !key.modifiers.platform {
+            self.close_mux_user_menu(cx);
+            return HostToolsKeyOutcome::handled();
+        }
         if !matches!(route, HostToolsKeyRoute::Redis) && self.blur_search_on_escape(key, cx) {
             return HostToolsKeyOutcome::clear_ime();
         }

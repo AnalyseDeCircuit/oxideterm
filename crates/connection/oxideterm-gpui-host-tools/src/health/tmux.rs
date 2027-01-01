@@ -81,6 +81,7 @@ impl HostToolsEntity {
             return self.render_mux_panel(
                 selected_id,
                 &search_ime,
+                sidebar_width,
                 terminal_available,
                 tokens,
                 i18n,
@@ -101,8 +102,11 @@ impl HostToolsEntity {
             .unwrap_or_default();
         self.sync_host_tmux_list_state(&rows, snapshot.as_deref(), selected_id);
 
+        // Share the same root ElementId as `render_mux_panel` so GPUI keeps the
+        // `host-tools-mux-provider-tabs` spring indicator mounted and slides
+        // smoothly when switching between Tmux and Zellij/Herdr.
         div()
-            .id("host-tmux-panel")
+            .id("host-mux-panel")
             .w_full()
             .min_w_0()
             .flex_1()
@@ -125,6 +129,13 @@ impl HostToolsEntity {
                     .border_color(crate::helpers::host_tools_divider(tokens))
                     .child(provider_tabs)
                     .child(self.render_host_tmux_search(&search_ime, tokens, i18n, cx))
+                    .children(self.render_mux_user_bar(
+                        selected_id,
+                        sidebar_width,
+                        tokens,
+                        i18n,
+                        cx,
+                    ))
                     .child(self.render_host_tmux_status_row(
                         rows.len(),
                         selected_id,
@@ -134,7 +145,6 @@ impl HostToolsEntity {
                         cx,
                     )),
             )
-            .children(self.render_mux_user_bar(selected_id, tokens, i18n, cx))
             .child(self.render_host_tmux_list(
                 rows,
                 snapshot,
