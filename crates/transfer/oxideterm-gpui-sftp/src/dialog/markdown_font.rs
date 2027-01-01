@@ -7,6 +7,7 @@ impl SftpDialogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut opts = self.markdown_options.clone();
+        opts.content_max_width = Some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
         let (preview_pane, preview_path) = {
             let sftp_view = self.sftp_view().read(cx);
             (sftp_view.preview_pane, sftp_view.preview_path.clone())
