@@ -117,6 +117,7 @@ members = [
   "crates/terminal/oxideterm-terminal-engine",
   "crates/terminal/oxideterm-terminal-engine/core",
   "crates/terminal/oxideterm-terminal-graphics",
+  "crates/terminal/oxideterm-terminal-lens",
   "crates/terminal/oxideterm-terminal-model",
   "crates/terminal/oxideterm-terminal-recording",
   "crates/terminal/oxideterm-terminal-semantic",
@@ -277,6 +278,7 @@ oxideterm-terminal-encoding = { path = "crates/terminal/oxideterm-terminal-encod
 oxideterm-terminal-engine = { path = "crates/terminal/oxideterm-terminal-engine" }
 oxideterm-terminal-engine-core = { path = "crates/terminal/oxideterm-terminal-engine/core", default-features = false }
 oxideterm-terminal-graphics = { path = "crates/terminal/oxideterm-terminal-graphics" }
+oxideterm-terminal-lens = { path = "crates/terminal/oxideterm-terminal-lens" }
 oxideterm-terminal-model = { path = "crates/terminal/oxideterm-terminal-model" }
 oxideterm-terminal-recording = { path = "crates/terminal/oxideterm-terminal-recording" }
 oxideterm-terminal-semantic = { path = "crates/terminal/oxideterm-terminal-semantic", default-features = false }
