@@ -1259,12 +1259,7 @@ impl AiAssistantSidebarView {
         for range in ai_activity_ranges(parts) {
             let segment_index = range.start;
             let segment_parts = &parts[range.clone()];
-            let part = &segment_parts[0];
-            let part_type = part
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if ai_part_is_activity(part) {
+            if segment_parts.iter().any(ai_part_is_activity) {
                 body = body.child(self.render_ai_activity_segment(
                     message,
                     &index,
@@ -1275,6 +1270,11 @@ impl AiAssistantSidebarView {
                 ));
                 continue;
             }
+            let part = &segment_parts[0];
+            let part_type = part
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
             match part_type {
                 "text" => {
                     if let Some(text) = part.get("text").and_then(serde_json::Value::as_str) {
@@ -1354,12 +1354,47 @@ impl AiAssistantSidebarView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let calls = ai_activity_tool_calls(index, parts);
-        if calls.len() <= 1 {
+        let show_thinking = self.state.read(cx).agents.detail.is_none();
+        let thinking_count = if show_thinking {
+            parts
+                .iter()
+                .filter(|part| {
+                    part.get("type").and_then(serde_json::Value::as_str) == Some("thinking")
+                        && part
+                            .get("text")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|text| !text.trim().is_empty())
+                })
+                .count()
+        } else {
+            0
+        };
+        let interim_text_count = parts
+            .iter()
+            .filter(|part| {
+                part.get("type").and_then(serde_json::Value::as_str) == Some("text")
+                    && part
+                        .get("text")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|text| !text.trim().is_empty())
+            })
+            .count();
+        // A solitary thinking block or solitary tool call already renders as one
+        // compact collapsible row; only wrap multi-step worklogs in a shared tray.
+        if calls.len() + thinking_count + interim_text_count <= 1 {
             return self
                 .render_ai_activity_steps(message, start, parts, &calls, cx)
                 .into_any_element();
         }
-        let status = ai_tool_group_status(&calls);
+        let status = if calls.is_empty() {
+            if active {
+                AiToolStatus::Running
+            } else {
+                AiToolStatus::Completed
+            }
+        } else {
+            ai_tool_group_status(&calls)
+        };
         let waiting_for_input = matches!(
             status,
             AiToolStatus::PendingApproval | AiToolStatus::PendingSelection
@@ -1375,7 +1410,10 @@ impl AiAssistantSidebarView {
         });
         // The transcript height cache tracks disclosures under this owner prefix.
         let key = format!("{}-thinking-activity-{start}", message.id);
-        let default_expanded = needs_attention || active || self.frame().thinking_default_expanded;
+        // Keep the worklog collapsed while streaming routine steps so multi-round
+        // execution stays calm in the narrow sidebar; auto-open only for approvals,
+        // questions, errors, or explicit user preference.
+        let default_expanded = needs_attention || self.frame().thinking_default_expanded;
         let expanded = waiting_for_input
             || self
                 .state
@@ -1385,12 +1423,47 @@ impl AiAssistantSidebarView {
                 .get(&key)
                 .copied()
                 .unwrap_or(default_expanded);
-        let label = if status == AiToolStatus::Completed {
+        let active_call_name = calls
+            .iter()
+            .rev()
+            .find(|(_, call)| {
+                matches!(
+                    ai_tool_status_from_value(call.get("status")),
+                    AiToolStatus::Running | AiToolStatus::Approved | AiToolStatus::Pending
+                )
+            })
+            .and_then(|(_, call)| call.get("name").and_then(serde_json::Value::as_str))
+            .map(|name| self.ai_tool_display_name(name));
+        let single_call_name = (calls.len() == 1)
+            .then(|| {
+                calls[0]
+                    .1
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|name| self.ai_tool_display_name(name))
+            })
+            .flatten();
+        let is_running = active || matches!(status, AiToolStatus::Running | AiToolStatus::Approved);
+        let label = if needs_attention {
+            self.ai_tool_status_label(status)
+        } else if is_running {
+            if let Some(name) = active_call_name {
+                if calls.len() > 1 {
+                    format!("{name} · {}", calls.len())
+                } else {
+                    name
+                }
+            } else {
+                self.i18n.t("ai.thinking.thinking")
+            }
+        } else if calls.is_empty() {
+            self.i18n.t("ai.thinking.thought")
+        } else if let Some(name) = single_call_name {
+            name
+        } else {
             self.i18n
                 .t("ai.tool_use.group_heading")
                 .replace("{{count}}", &calls.len().to_string())
-        } else {
-            self.ai_tool_status_label(status)
         };
         let toggle_key = key.clone();
         let mut header = ai_thinking_header(
@@ -1406,7 +1479,7 @@ impl AiAssistantSidebarView {
                 12.0,
                 rgb(self.tokens.ui.text_muted),
             ),
-            if matches!(status, AiToolStatus::Running | AiToolStatus::Approved) {
+            if is_running && !needs_attention {
                 self.render_loading_icon(
                     (
                         SharedString::from(format!("ai-activity-status-{key}")),
@@ -1417,7 +1490,9 @@ impl AiAssistantSidebarView {
                 )
             } else {
                 Self::render_lucide_icon(
-                    if status == AiToolStatus::Completed {
+                    if calls.is_empty() {
+                        LucideIcon::Brain
+                    } else if status == AiToolStatus::Completed {
                         LucideIcon::ListChecks
                     } else {
                         ai_tool_status_icon(status)
@@ -1442,7 +1517,10 @@ impl AiAssistantSidebarView {
             }),
         )
         .id(SharedString::from(format!("ai-activity-header-{key}")));
-        if let Some(duration_ms) = ai_tool_group_duration(&calls) {
+        if !is_running
+            && let Some(duration_ms) = ai_tool_group_duration(&calls)
+            && duration_ms > 0
+        {
             let duration_label = if duration_ms >= 1000 {
                 format!("{:.1}s", duration_ms as f64 / 1000.0)
             } else {
@@ -1453,6 +1531,7 @@ impl AiAssistantSidebarView {
                     .flex_none()
                     .ml(px(6.0))
                     .font_family(self.tokens.metrics.markdown_code_font_family)
+                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
                     .text_size(px(10.0))
                     .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x99))
                     .child(duration_label),
@@ -1467,10 +1546,15 @@ impl AiAssistantSidebarView {
         if self.disclosure_motions.retained(&motion_key, expanded) {
             let steps = self
                 .render_ai_activity_steps(message, start, parts, &calls, cx)
-                .ml(px(self.tokens.spacing.two))
-                .pl(px(self.tokens.spacing.two))
+                .ml(px(6.0))
+                .pl(px(10.0))
+                .pt(px(2.0))
+                .gap(px(2.0))
                 .border_l_1()
-                .border_color(rgba((self.tokens.ui.border << 8) | 0x80));
+                .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                    &self.tokens,
+                    false,
+                ));
             group =
                 group.child(
                     self.disclosure_motions
@@ -1508,6 +1592,34 @@ impl AiAssistantSidebarView {
                                     .unwrap_or(message.is_streaming),
                                 cx,
                             ),
+                        );
+                    }
+                }
+                Some("text") => {
+                    // Render intermediate agent narration as a quiet timeline note so it
+                    // stays chronological inside the worklog without competing with the final reply.
+                    if let Some(text) = part
+                        .get("text")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        steps = steps.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .py(px(2.0))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .line_height(px(self.tokens.metrics.ui_text_xs * 1.45))
+                                .child(self.render_selectable_text(
+                                    selectable_text_id(
+                                        "ai-turn-interim-note",
+                                        (&message.id, start + offset),
+                                    ),
+                                    text.to_owned(),
+                                    self.tokens.ui.text_muted,
+                                    cx,
+                                )),
                         );
                     }
                 }
@@ -3317,18 +3429,43 @@ fn ai_part_is_activity(part: &serde_json::Value) -> bool {
     )
 }
 
+fn ai_part_is_text(part: &serde_json::Value) -> bool {
+    part.get("type").and_then(serde_json::Value::as_str) == Some("text")
+}
+
 fn ai_activity_ranges(parts: &[serde_json::Value]) -> Vec<std::ops::Range<usize>> {
+    // Coalesce multi-round thinking, tool calls, and any interim agent narration
+    // into one collapsible worklog while keeping alerts (warning/error/guardrail)
+    // and trailing final answer text at the top level.
     let mut ranges = Vec::new();
     let mut start = 0;
     while start < parts.len() {
-        let mut end = start + 1;
-        if ai_part_is_activity(&parts[start]) {
-            while end < parts.len() && ai_part_is_activity(&parts[end]) {
-                end += 1;
+        let mut boundary = start;
+        while boundary < parts.len()
+            && (ai_part_is_activity(&parts[boundary]) || ai_part_is_text(&parts[boundary]))
+        {
+            boundary += 1;
+        }
+        if boundary == start {
+            ranges.push(start..start + 1);
+            start += 1;
+            continue;
+        }
+        let last_activity = (start..boundary)
+            .rev()
+            .find(|&index| ai_part_is_activity(&parts[index]));
+        if let Some(last_activity) = last_activity {
+            let worklog_end = last_activity + 1;
+            ranges.push(start..worklog_end);
+            for index in worklog_end..boundary {
+                ranges.push(index..index + 1);
+            }
+        } else {
+            for index in start..boundary {
+                ranges.push(index..index + 1);
             }
         }
-        ranges.push(start..end);
-        start = end;
+        start = boundary;
     }
     ranges
 }
@@ -3700,8 +3837,9 @@ mod command_preview_tests {
     use super::*;
 
     #[test]
-    fn activity_sections_group_rounds_without_crossing_text_or_alerts() {
+    fn activity_sections_coalesce_interim_narration_without_crossing_final_text_or_alerts() {
         let parts = serde_json::json!([
+            {"type":"text", "text":"Checking the host..."},
             {"type":"thinking", "id":"reasoning", "text":"inspect"},
             {"type":"tool_call", "id":"a", "name":"list_targets", "argumentsText":"{}"},
             {"type":"tool_result","id":"result-a", "toolCallId":"a", "success":true, "output":"targets"},
@@ -3709,24 +3847,25 @@ mod command_preview_tests {
             {"type":"tool_call", "id":"b", "name":"run_command", "argumentsText":"{\"command\":\"pwd\"}"},
             {"type":"tool_result", "toolCallId":"b", "success":false, "output":"failed"},
             {"type":"thinking", "text":"review"},
-            {"type":"text", "text":"The command failed."},
+            {"type":"text", "text":"The command failed, retrying."},
             {"type":"thinking", "text":"retry"},
             {"type":"tool_call", "id":"c", "name":"run_command"},
             {"type":"warning", "message":"Check the target"},
             {"type":"tool_result", "toolCallId":"c", "success":true},
+            {"type":"text", "text":"Final summary."},
             {"type":"guardrail", "message":"Approval required"}
         ]);
         let parts = parts.as_array().unwrap();
         assert_eq!(
             ai_activity_ranges(parts),
-            vec![0..7, 7..8, 8..10, 10..11, 11..12, 12..13]
+            vec![0..11, 11..12, 12..13, 13..14, 14..15]
         );
         let message: AiChatMessage = serde_json::from_value(serde_json::json!({
             "id":"assistant", "role":"assistant", "content":"", "timestamp_ms":0,
             "tool_calls":[{"id":"b", "name":"run_command", "status":"pending_approval", "approvalGeneration":7}]
         })).unwrap();
         assert_eq!(
-            ai_activity_tool_calls(&ai_tool_index(&message), &parts[..7])
+            ai_activity_tool_calls(&ai_tool_index(&message), &parts[..8])
                 .into_iter()
                 .map(|(_, value)| value.into_owned())
                 .collect::<Vec<_>>(),
@@ -3739,12 +3878,12 @@ mod command_preview_tests {
             "id":"history", "role":"assistant", "content":"", "timestamp_ms":0
         }))
         .unwrap();
-        let mut history = parts[..7].to_vec();
-        history[5]["id"] = serde_json::json!("event-b");
+        let mut history = parts[..8].to_vec();
+        history[6]["id"] = serde_json::json!("event-b");
         let calls = ai_activity_tool_calls(&ai_tool_index(&replay), &history);
         assert_eq!(
             calls.iter().map(|(offset, _)| *offset).collect::<Vec<_>>(),
-            [1, 4]
+            [2, 5]
         );
         assert_eq!(
             *calls[1].1,

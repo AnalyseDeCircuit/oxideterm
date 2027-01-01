@@ -811,7 +811,7 @@ pub fn ai_thinking_header(
         })
         .child(chevron_icon)
         .child(brain_icon)
-        .child(label.into())
+        .child(div().min_w_0().truncate().child(label.into()))
         .when(streaming, |header| {
             header.child(
                 div()
