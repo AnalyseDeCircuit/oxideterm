@@ -747,6 +747,8 @@ pub struct TerminalPane {
     command_marks_render_cache_dirty: bool,
     selected_command_mark_id: Option<String>,
     command_outline_open: bool,
+    command_outline_rail_hovered: bool,
+    command_outline_popover_hovered: bool,
     command_outline_filter: oxideterm_terminal_tools::outline::OutlineFilter,
     command_outline_hover_generation: u64,
     command_outline_scroll: gpui::ScrollHandle,
@@ -1904,6 +1906,8 @@ impl TerminalPane {
             command_marks_render_cache_dirty: false,
             selected_command_mark_id: None,
             command_outline_open: false,
+            command_outline_rail_hovered: false,
+            command_outline_popover_hovered: false,
             command_outline_filter: oxideterm_terminal_tools::outline::OutlineFilter::All,
             command_outline_hover_generation: 0,
             command_outline_scroll: gpui::ScrollHandle::new(),
@@ -3138,6 +3142,8 @@ impl TerminalPane {
         }
         if !preferences.command_marks_show_outline {
             self.command_outline_open = false;
+            self.command_outline_rail_hovered = false;
+            self.command_outline_popover_hovered = false;
             self.command_outline_filter = oxideterm_terminal_tools::outline::OutlineFilter::All;
             self.command_outline_hover_generation =
                 self.command_outline_hover_generation.wrapping_add(1);

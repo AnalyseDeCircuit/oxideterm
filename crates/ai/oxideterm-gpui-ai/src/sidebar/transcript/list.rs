@@ -60,6 +60,8 @@ impl AiAssistantSidebarView {
         else {
             self.rows = None;
             self.outline_open = false;
+            self.outline_rail_hovered = false;
+            self.outline_popover_hovered = false;
             self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
             self.tool_scrolls.get_mut().clear();
             return self.render_ai_sidebar_empty_chat(cx);
@@ -157,6 +159,8 @@ impl AiAssistantSidebarView {
                 .is_some_and(|prev| prev.conversation != id)
             {
                 self.outline_open = false;
+                self.outline_rail_hovered = false;
+                self.outline_popover_hovered = false;
                 self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
             }
             self.rows = Some(Rc::new(ChatRows {
@@ -198,6 +202,8 @@ impl AiAssistantSidebarView {
             && outline_prompts.len() >= AI_CHAT_OUTLINE_MIN_TURNS;
         if !show_outline && self.outline_open {
             self.outline_open = false;
+            self.outline_rail_hovered = false;
+            self.outline_popover_hovered = false;
             self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
         }
         let sticky = ai_sticky_prompt_overlay(

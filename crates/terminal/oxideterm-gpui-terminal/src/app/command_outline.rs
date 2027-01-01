@@ -11,11 +11,13 @@ use super::TerminalPane;
 
 const TERMINAL_OUTLINE_MIN_COMMANDS: usize = 2;
 const TERMINAL_OUTLINE_MAX_TICKS: usize = 24;
-const TERMINAL_OUTLINE_ENTER_DELAY_MS: u64 = 120;
-const TERMINAL_OUTLINE_LEAVE_DELAY_MS: u64 = 180;
+const TERMINAL_OUTLINE_ENTER_DELAY_MS: u64 = 100;
+const TERMINAL_OUTLINE_LEAVE_DELAY_MS: u64 = 240;
 const TERMINAL_OUTLINE_MIN_VIEWPORT_WIDTH: f32 = 280.0;
 const TERMINAL_OUTLINE_MIN_VIEWPORT_HEIGHT: f32 = 140.0;
-const TERMINAL_OUTLINE_RIGHT_OFFSET: f32 = 18.0;
+const TERMINAL_OUTLINE_RIGHT_OFFSET: f32 = 4.0;
+const TERMINAL_OUTLINE_TOP_OFFSET: f32 = 14.0;
+const TERMINAL_OUTLINE_HUD_TOP_OFFSET: f32 = 52.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct TerminalOutlineTickMark {
@@ -108,14 +110,25 @@ fn sample_terminal_outline_ticks(
 }
 
 impl TerminalPane {
-    fn schedule_command_outline_hover(&mut self, entered: bool, cx: &mut Context<Self>) {
+    fn set_command_outline_rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.command_outline_rail_hovered = hovered;
+        self.reconcile_command_outline_hover(cx);
+    }
+
+    fn set_command_outline_popover_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.command_outline_popover_hovered = hovered;
+        self.reconcile_command_outline_hover(cx);
+    }
+
+    fn reconcile_command_outline_hover(&mut self, cx: &mut Context<Self>) {
+        let should_open = self.command_outline_rail_hovered || self.command_outline_popover_hovered;
         self.command_outline_hover_generation =
             self.command_outline_hover_generation.wrapping_add(1);
         let generation = self.command_outline_hover_generation;
-        if self.command_outline_open == entered {
+        if self.command_outline_open == should_open {
             return;
         }
-        let delay = Duration::from_millis(if entered {
+        let delay = Duration::from_millis(if should_open {
             TERMINAL_OUTLINE_ENTER_DELAY_MS
         } else {
             TERMINAL_OUTLINE_LEAVE_DELAY_MS
@@ -123,11 +136,13 @@ impl TerminalPane {
         cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(delay).await;
             let _ = weak.update(cx, |this, cx| {
+                let desired =
+                    this.command_outline_rail_hovered || this.command_outline_popover_hovered;
                 if this.command_outline_hover_generation == generation
-                    && this.command_outline_open != entered
+                    && this.command_outline_open != desired
                 {
-                    this.command_outline_open = entered;
-                    if !entered {
+                    this.command_outline_open = desired;
+                    if !desired {
                         this.command_outline_filter = OutlineFilter::All;
                     }
                     cx.notify();
@@ -142,6 +157,7 @@ impl TerminalPane {
             self.command_outline_hover_generation.wrapping_add(1);
         self.command_outline_open = !self.command_outline_open;
         if !self.command_outline_open {
+            self.command_outline_popover_hovered = false;
             self.command_outline_filter = OutlineFilter::All;
         }
         cx.notify();
@@ -150,6 +166,8 @@ impl TerminalPane {
     pub(super) fn close_command_outline(&mut self, cx: &mut Context<Self>) {
         self.command_outline_hover_generation =
             self.command_outline_hover_generation.wrapping_add(1);
+        self.command_outline_rail_hovered = false;
+        self.command_outline_popover_hovered = false;
         if self.command_outline_open {
             self.command_outline_open = false;
             self.command_outline_filter = OutlineFilter::All;
@@ -276,6 +294,15 @@ impl TerminalPane {
         let mono_font = self.metrics.font.family.clone();
         let active_filter = self.command_outline_filter;
         let scroll_handle = self.command_outline_scroll.clone();
+        let has_top_right_hud = self.preferences.show_performance_overlay
+            || self.line_paste_task.is_some()
+            || self.login_notice.is_some()
+            || self.encoding_hint.is_some();
+        let top_offset = if has_top_right_hud {
+            TERMINAL_OUTLINE_HUD_TOP_OFFSET
+        } else {
+            TERMINAL_OUTLINE_TOP_OFFSET
+        };
 
         Some(
             gpui::canvas(
@@ -290,19 +317,24 @@ impl TerminalPane {
 
                     let rail_pill = div()
                         .id("terminal-command-outline-rail")
-                        .w(px(18.0))
-                        .py(px(7.0))
+                        .w(px(14.0))
+                        .py(px(6.0))
                         .px(px(2.0))
                         .rounded_full()
                         .cursor_pointer()
-                        .when(open, |rail| {
-                            rail.bg(rgba((tokens.ui.bg_elevated << 8) | 0xb8))
-                        })
-                        .hover(move |style| style.bg(rgba((tokens.ui.bg_elevated << 8) | 0x99)))
                         .flex()
                         .flex_col()
                         .items_end()
-                        .gap(px(5.0))
+                        .gap(px(4.0))
+                        .on_hover({
+                            let entity = entity.clone();
+                            move |hovered: &bool, _, cx| {
+                                let hovered = *hovered;
+                                entity.update(cx, |this, cx| {
+                                    this.set_command_outline_rail_hovered(hovered, cx);
+                                });
+                            }
+                        })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
@@ -318,17 +350,17 @@ impl TerminalPane {
                         .children(sampled_indices.iter().map(|&idx| {
                             let mark = collapsed_ticks[idx];
                             let (width, height, color) = if mark.active {
-                                (14.0, 2.5, rgb(tokens.ui.accent))
+                                (10.0, 1.5, rgb(tokens.ui.accent))
                             } else {
                                 match mark.status {
-                                    OutlineStatus::Failed(_) => (11.0, 2.5, rgb(tokens.ui.error)),
-                                    OutlineStatus::Running => (11.0, 2.5, rgb(tokens.ui.warning)),
+                                    OutlineStatus::Failed(_) => (8.0, 1.5, rgb(tokens.ui.error)),
+                                    OutlineStatus::Running => (8.0, 1.5, rgb(tokens.ui.warning)),
                                     OutlineStatus::Success | OutlineStatus::Unknown => (
-                                        7.0,
-                                        2.0,
+                                        5.0,
+                                        1.5,
                                         rgba(
                                             (tokens.ui.text_muted << 8)
-                                                | if open { 0x96 } else { 0x5c },
+                                                | if open { 0x85 } else { 0x45 },
                                         ),
                                     ),
                                 }
@@ -337,24 +369,12 @@ impl TerminalPane {
                         }));
 
                     let mut content = if !open {
-                        div()
-                            .id("terminal-command-outline-shell")
-                            .on_hover({
-                                let entity = entity.clone();
-                                move |hovered: &bool, _, cx| {
-                                    let hovered = *hovered;
-                                    entity.update(cx, |this, cx| {
-                                        this.schedule_command_outline_hover(hovered, cx);
-                                    });
-                                }
-                            })
-                            .child(rail_pill)
-                            .into_any_element()
+                        rail_pill.into_any_element()
                     } else {
                         let snapshot = open_snapshot.as_ref()?;
                         let popover_width =
-                            (viewport_w - TERMINAL_OUTLINE_RIGHT_OFFSET - 38.0).clamp(216.0, 316.0);
-                        let list_max_height = (viewport_h - 88.0).clamp(112.0, 340.0);
+                            (viewport_w - TERMINAL_OUTLINE_RIGHT_OFFSET - 30.0).clamp(216.0, 304.0);
+                        let list_max_height = (viewport_h - top_offset - 64.0).clamp(112.0, 340.0);
                         let radius = if modern {
                             tokens.radii.modern_menu()
                         } else {
@@ -658,13 +678,6 @@ impl TerminalPane {
                                 .border_1()
                                 .border_color(border_color)
                                 .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .on_scroll(|_, _, cx| {
-                                    cx.stop_propagation();
-                                })
                                 .flex()
                                 .flex_col()
                                 .child(header)
@@ -677,20 +690,45 @@ impl TerminalPane {
                                 ),
                         );
 
-                        div()
-                            .id("terminal-command-outline-shell")
-                            .flex()
-                            .items_center()
+                        // Attach `.occlude()` and `.on_hover(...)` to the same popover zone
+                        // (including the 6px bridge flush against the rail) so child hitboxes
+                        // never block hover tracking.
+                        let popover_zone = div()
+                            .id("terminal-command-outline-popover-zone")
+                            .pr(px(6.0))
+                            .occlude()
                             .on_hover({
                                 let entity = entity.clone();
                                 move |hovered: &bool, _, cx| {
                                     let hovered = *hovered;
                                     entity.update(cx, |this, cx| {
-                                        this.schedule_command_outline_hover(hovered, cx);
+                                        this.set_command_outline_popover_hovered(hovered, cx);
                                     });
                                 }
                             })
-                            .child(div().pr(px(6.0)).child(popover))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_mouse_down_out({
+                                let entity = entity.clone();
+                                move |_, _, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        if !this.command_outline_rail_hovered {
+                                            this.close_command_outline(cx);
+                                        }
+                                    });
+                                }
+                            })
+                            .on_scroll(|_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(popover);
+
+                        div()
+                            .id("terminal-command-outline-shell")
+                            .flex()
+                            .items_start()
+                            .child(popover_zone)
                             .child(rail_pill)
                             .into_any_element()
                     };
@@ -706,8 +744,9 @@ impl TerminalPane {
                     let origin_x =
                         (bounds.right() - size.width - px(TERMINAL_OUTLINE_RIGHT_OFFSET))
                             .max(bounds.left() + px(8.0));
-                    let origin_y =
-                        bounds.top() + ((bounds.size.height - size.height) * 0.5).max(px(10.0));
+                    let max_top =
+                        (bounds.bottom() - size.height - px(10.0)).max(bounds.top() + px(8.0));
+                    let origin_y = (bounds.top() + px(top_offset)).min(max_top);
                     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                         content.prepaint_at(gpui::point(origin_x, origin_y), window, cx);
                     });

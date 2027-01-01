@@ -371,6 +371,8 @@ pub struct AiAssistantSidebarView {
     disclosure_motions: DisclosureMotions,
     workbench_scroll: ScrollHandle,
     outline_open: bool,
+    outline_rail_hovered: bool,
+    outline_popover_hovered: bool,
     outline_hover_generation: u64,
     outline_scroll: ScrollHandle,
     tool_scrolls: RefCell<HashMap<String, ToolScrolls>>,
@@ -431,6 +433,8 @@ impl AiAssistantSidebarView {
             disclosure_motions: DisclosureMotions::default(),
             workbench_scroll: ScrollHandle::new(),
             outline_open: false,
+            outline_rail_hovered: false,
+            outline_popover_hovered: false,
             outline_hover_generation: 0,
             outline_scroll: ScrollHandle::new(),
             tool_scrolls: RefCell::default(),
@@ -465,6 +469,8 @@ impl AiAssistantSidebarView {
         }
         if !frame.show_conversation_outline {
             self.outline_open = false;
+            self.outline_rail_hovered = false;
+            self.outline_popover_hovered = false;
             self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
         }
         self.frame = Some(frame);

@@ -1,9 +1,10 @@
 const AI_CHAT_OUTLINE_MIN_TURNS: usize = 3;
 const AI_CHAT_OUTLINE_MAX_TICKS: usize = 24;
-const AI_CHAT_OUTLINE_ENTER_DELAY_MS: u64 = 120;
-const AI_CHAT_OUTLINE_LEAVE_DELAY_MS: u64 = 180;
+const AI_CHAT_OUTLINE_ENTER_DELAY_MS: u64 = 100;
+const AI_CHAT_OUTLINE_LEAVE_DELAY_MS: u64 = 240;
 const AI_CHAT_OUTLINE_MIN_VIEWPORT_WIDTH: f32 = 220.0;
-const AI_CHAT_OUTLINE_SCROLLBAR_CLEARANCE: f32 = 10.0;
+const AI_CHAT_OUTLINE_EDGE_INSET: f32 = 4.0;
+const AI_CHAT_OUTLINE_TOP_OFFSET: f32 = 56.0;
 const AI_CHAT_OUTLINE_PREVIEW_MAX_CHARS: usize = 96;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -225,10 +226,11 @@ fn ai_chat_outline_overlay(
                 window,
                 cx,
             );
-            let right_offset = px(scrollbar_right_inset + AI_CHAT_OUTLINE_SCROLLBAR_CLEARANCE);
+            let right_offset = px(scrollbar_right_inset + AI_CHAT_OUTLINE_EDGE_INSET);
             let origin_x =
                 (bounds.right() - size.width - right_offset).max(bounds.left() + px(8.0));
-            let origin_y = bounds.top() + ((bounds.size.height - size.height) * 0.5).max(px(10.0));
+            let max_top = (bounds.bottom() - size.height - px(10.0)).max(bounds.top() + px(8.0));
+            let origin_y = (bounds.top() + px(AI_CHAT_OUTLINE_TOP_OFFSET)).min(max_top);
             window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                 content.prepaint_at(gpui::point(origin_x, origin_y), window, cx);
             });
@@ -247,13 +249,24 @@ fn ai_chat_outline_overlay(
 }
 
 impl AiAssistantSidebarView {
-    fn schedule_outline_hover(&mut self, entered: bool, cx: &mut Context<Self>) {
+    fn set_outline_rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.outline_rail_hovered = hovered;
+        self.reconcile_outline_hover(cx);
+    }
+
+    fn set_outline_popover_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.outline_popover_hovered = hovered;
+        self.reconcile_outline_hover(cx);
+    }
+
+    fn reconcile_outline_hover(&mut self, cx: &mut Context<Self>) {
+        let should_open = self.outline_rail_hovered || self.outline_popover_hovered;
         self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
         let generation = self.outline_hover_generation;
-        if self.outline_open == entered {
+        if self.outline_open == should_open {
             return;
         }
-        let delay = std::time::Duration::from_millis(if entered {
+        let delay = std::time::Duration::from_millis(if should_open {
             AI_CHAT_OUTLINE_ENTER_DELAY_MS
         } else {
             AI_CHAT_OUTLINE_LEAVE_DELAY_MS
@@ -261,8 +274,9 @@ impl AiAssistantSidebarView {
         cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(delay).await;
             let _ = weak.update(cx, |this, cx| {
-                if this.outline_hover_generation == generation && this.outline_open != entered {
-                    this.outline_open = entered;
+                let desired = this.outline_rail_hovered || this.outline_popover_hovered;
+                if this.outline_hover_generation == generation && this.outline_open != desired {
+                    this.outline_open = desired;
                     this.body.update(cx, |_, cx| cx.notify());
                 }
             });
@@ -273,11 +287,16 @@ impl AiAssistantSidebarView {
     fn toggle_outline_open(&mut self, cx: &mut Context<Self>) {
         self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
         self.outline_open = !self.outline_open;
+        if !self.outline_open {
+            self.outline_popover_hovered = false;
+        }
         self.body.update(cx, |_, cx| cx.notify());
     }
 
     fn close_outline(&mut self, cx: &mut Context<Self>) {
         self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
+        self.outline_rail_hovered = false;
+        self.outline_popover_hovered = false;
         if self.outline_open {
             self.outline_open = false;
             self.body.update(cx, |_, cx| cx.notify());
@@ -321,19 +340,18 @@ impl AiAssistantSidebarView {
 
         let rail_pill = div()
             .id("ai-chat-outline-rail")
-            .w(px(18.0))
-            .py(px(7.0))
+            .w(px(14.0))
+            .py(px(6.0))
             .px(px(2.0))
             .rounded_full()
             .cursor_pointer()
-            .when(open, |rail| {
-                rail.bg(rgba((tokens.ui.bg_elevated << 8) | 0xb8))
-            })
-            .hover(move |style| style.bg(rgba((tokens.ui.bg_elevated << 8) | 0x99)))
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(5.0))
+            .gap(px(4.0))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.set_outline_rail_hovered(*hovered, cx);
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
@@ -344,19 +362,19 @@ impl AiAssistantSidebarView {
             .children(ticks.into_iter().map(|entry_idx| {
                 let entry = &entries[entry_idx];
                 let (width, height, color) = if entry.active {
-                    (14.0, 2.5, rgb(tokens.ui.accent))
+                    (10.0, 1.5, rgb(tokens.ui.accent))
                 } else {
                     match entry.status {
                         AiChatOutlineTurnStatus::AwaitingApproval => {
-                            (11.0, 2.5, rgb(tokens.ui.warning))
+                            (8.0, 1.5, rgb(tokens.ui.warning))
                         }
                         AiChatOutlineTurnStatus::Streaming => {
-                            (11.0, 2.5, rgba((tokens.ui.accent << 8) | 0xbf))
+                            (8.0, 1.5, rgba((tokens.ui.accent << 8) | 0xbf))
                         }
                         AiChatOutlineTurnStatus::Idle => (
-                            7.0,
-                            2.0,
-                            rgba((tokens.ui.text_muted << 8) | if open { 0x96 } else { 0x5c }),
+                            5.0,
+                            1.5,
+                            rgba((tokens.ui.text_muted << 8) | if open { 0x85 } else { 0x45 }),
                         ),
                     }
                 };
@@ -364,22 +382,14 @@ impl AiAssistantSidebarView {
             }));
 
         if !open {
-            return Some(
-                div()
-                    .id("ai-chat-outline-shell")
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        this.schedule_outline_hover(*hovered, cx);
-                    }))
-                    .child(rail_pill)
-                    .into_any_element(),
-            );
+            return Some(rail_pill.into_any_element());
         }
 
         let viewport_w = f32::from(viewport_size.width);
         let viewport_h = f32::from(viewport_size.height);
-        let right_clear = self.frame().scrollbar_right_inset + AI_CHAT_OUTLINE_SCROLLBAR_CLEARANCE;
-        let popover_width = (viewport_w - right_clear - 32.0).clamp(188.0, 268.0);
-        let list_max_height = (viewport_h - 86.0).clamp(112.0, 312.0);
+        let right_clear = self.frame().scrollbar_right_inset + AI_CHAT_OUTLINE_EDGE_INSET;
+        let popover_width = (viewport_w - right_clear - 26.0).clamp(188.0, 260.0);
+        let list_max_height = (viewport_h - AI_CHAT_OUTLINE_TOP_OFFSET - 58.0).clamp(112.0, 312.0);
         let radius = if modern {
             tokens.radii.modern_menu()
         } else {
@@ -626,13 +636,6 @@ impl AiAssistantSidebarView {
                 .border_1()
                 .border_color(border_color)
                 .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(&tokens))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                })
-                .on_scroll(|_, _, cx| {
-                    cx.stop_propagation();
-                })
                 .flex()
                 .flex_col()
                 .child(header)
@@ -646,17 +649,34 @@ impl AiAssistantSidebarView {
                 ),
         );
 
-        // Wrap popover + 6px hover bridge + rail in one hitbox so sliding the pointer
-        // from the dash rail into the card never trips the leave timer.
+        // Attach `.occlude()` and `.on_hover(...)` to the same popover zone (including the
+        // 6px bridge flush against the rail) so child hitboxes never block hover tracking.
+        let popover_zone = div()
+            .id("ai-chat-outline-popover-zone")
+            .pr(px(6.0))
+            .occlude()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.set_outline_popover_hovered(*hovered, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if !this.outline_rail_hovered {
+                    this.close_outline(cx);
+                }
+            }))
+            .on_scroll(|_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(popover);
+
         Some(
             div()
                 .id("ai-chat-outline-shell")
                 .flex()
-                .items_center()
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.schedule_outline_hover(*hovered, cx);
-                }))
-                .child(div().pr(px(6.0)).child(popover))
+                .items_start()
+                .child(popover_zone)
                 .child(rail_pill)
                 .into_any_element(),
         )
