@@ -1513,7 +1513,7 @@
     "split_into_active_vertical": "并入当前标签页（上下分屏）",
     "detached_tab_closed": "此标签页已关闭。",
     "confirm_close_terminal_title": "关闭 SSH 会话",
-    "confirm_close_terminal_desc": "要关闭这个 SSH 终端标签页吗？远程会话中未保存的工作可能会丢失。",
+    "confirm_close_terminal_desc": "确定关闭此 SSH 会话？未保存的工作可能会丢失。",
     "confirm_close_all_title": "关闭所有标签页",
     "confirm_close_all_desc": "关闭全部 {{count}} 个标签页？活动连接将被断开。",
     "confirm_close_other_title": "关闭其他标签页",

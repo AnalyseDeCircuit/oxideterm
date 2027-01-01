@@ -8,8 +8,8 @@
     "hide_main_window": "隱藏主視窗",
     "quit": "退出 OxideTerm",
     "confirm_quit": "確定結束 OxideTerm？所有使用中的終端工作階段和連線都將關閉。",
-    "confirm_quit_restore_layout": "下次啟動時會還原目前的分頁版面配置。",
-    "confirm_quit_restore_reconnect": "下次啟動時會還原目前的分頁版面配置，並自動重新連線無需互動驗證的工作階段。",
+    "confirm_quit_restore_layout": "下次啟動將還原目前的分頁版面。",
+    "confirm_quit_restore_reconnect": "下次啟動將還原分頁版面並自動重新連線。",
     "unlock_to_finish_quit": "解鎖後，請儲存或捨棄尚未儲存的變更，再結束程式。",
     "edit": "編輯",
     "cut": "剪下",
@@ -32,7 +32,7 @@
     "confirm_install_update": "安裝更新前需要先結束 OxideTerm。目前開啟的終端機與遠端工作階段將被關閉；結束後安裝程式會自動繼續完成升級。",
     "install_update_confirm": "結束並安裝",
     "restart_title": "重新啟動 OxideTerm",
-    "confirm_restart": "需要重新啟動 OxideTerm 以套用變更。目前開啟的終端機與遠端工作階段將被關閉。",
+    "confirm_restart": "重新啟動以套用變更，目前的終端機與遠端連線將會關閉。",
     "restart_confirm": "立即重新啟動"
   }
 }

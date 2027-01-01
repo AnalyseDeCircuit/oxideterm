@@ -9,7 +9,7 @@
     "quit": "Zakończ OxideTerm",
     "confirm_quit": "Zakończyć OxideTerm? Wszystkie aktywne sesje terminala i połączenia zostaną zamknięte.",
     "confirm_quit_restore_layout": "Układ kart zostanie przywrócony przy następnym uruchomieniu.",
-    "confirm_quit_restore_reconnect": "Układ kart zostanie przywrócony, a sesje niewymagające interaktywnego uwierzytelniania połączą się ponownie przy następnym uruchomieniu.",
+    "confirm_quit_restore_reconnect": "Karty zostaną przywrócone i ponownie połączone przy starcie.",
     "unlock_to_finish_quit": "Odblokuj, aby zapisać lub odrzucić zmiany przed zakończeniem.",
     "edit": "Edycja",
     "cut": "Wytnij",
