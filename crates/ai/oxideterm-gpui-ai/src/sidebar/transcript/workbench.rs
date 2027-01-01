@@ -1082,12 +1082,10 @@ impl AiAssistantSidebarView {
         } else {
             rgba(0x00000000)
         };
-        let action_backdrop = if selected || is_active {
-            rgb(tokens.ui.bg_elevated)
-        } else if modern {
-            rgb(tokens.ui.bg_hover)
+        let action_border = if modern {
+            oxideterm_gpui_ui::surface::modern_popover_border_color(&tokens)
         } else {
-            rgb(tokens.ui.bg_panel)
+            rgba((tokens.ui.border << 8) | 0x45)
         };
 
         let title_control = if is_renaming && let Some(field) = &rename.field {
@@ -1314,135 +1312,147 @@ impl AiAssistantSidebarView {
         let click_id = id.clone();
 
         let hover_actions = (!multi_select).then(|| {
-            div()
-                .absolute()
-                .right(px(6.0))
-                .top(px(5.0))
-                .px(px(3.0))
-                .py(px(1.0))
-                .rounded(px(tokens.radii.sm))
-                .bg(action_backdrop)
-                .flex()
-                .items_center()
-                .gap(px(1.0))
-                .when(!is_renaming, |bar| {
-                    bar.opacity(0.0)
-                        .group_hover(row_group.clone(), |style| style.opacity(1.0))
-                })
-                .child(action_btn(
-                    format!("ai-wb-pin-{pin_id}"),
-                    if pinned {
-                        LucideIcon::PinOff
+            let pill = oxideterm_gpui_ui::opaque_control_surface(
+                material_surface(&tokens, div(), MaterialRole::Popover)
+                    .px(px(3.0))
+                    .py(px(1.0))
+                    .rounded(px(if modern {
+                        tokens.radii.modern_row()
                     } else {
-                        LucideIcon::Pin
-                    },
-                    if pinned {
-                        tokens.ui.accent
-                    } else {
-                        tokens.ui.text_muted
-                    },
-                    tokens.ui.accent,
-                    self.i18n.t(if pinned {
-                        "ai.chat.unpin_conversation"
-                    } else {
-                        "ai.chat.pin_conversation"
-                    }),
-                    Box::new(move |this, _, _, cx| {
-                        this.state
-                            .update(cx, |ai, _| ai.set_conversation_pinned(&pin_id, !pinned));
-                    }),
-                    cx,
-                ))
-                .child(action_btn(
-                    format!("ai-wb-rename-{rename_id}"),
-                    if is_renaming {
-                        LucideIcon::Check
-                    } else {
-                        LucideIcon::Pencil
-                    },
-                    if is_renaming {
-                        tokens.ui.accent
-                    } else {
-                        tokens.ui.text_muted
-                    },
-                    tokens.ui.accent,
-                    self.i18n.t(if is_renaming {
-                        "ai.chat.save_conversation_title"
-                    } else {
-                        "ai.chat.rename_conversation"
-                    }),
-                    Box::new(move |this, _, window, cx| {
-                        if is_renaming {
-                            (this.bindings.request)(AiTranscriptRequest::SaveRename, None, cx);
+                        tokens.radii.sm
+                    }))
+                    .when(modern, |pill| pill.clip_rounded())
+                    .border_1()
+                    .border_color(action_border)
+                    .flex()
+                    .items_center()
+                    .gap(px(1.0))
+                    .child(action_btn(
+                        format!("ai-wb-pin-{pin_id}"),
+                        if pinned {
+                            LucideIcon::PinOff
                         } else {
+                            LucideIcon::Pin
+                        },
+                        if pinned {
+                            tokens.ui.accent
+                        } else {
+                            tokens.ui.text_muted
+                        },
+                        tokens.ui.accent,
+                        self.i18n.t(if pinned {
+                            "ai.chat.unpin_conversation"
+                        } else {
+                            "ai.chat.pin_conversation"
+                        }),
+                        Box::new(move |this, _, _, cx| {
+                            this.state
+                                .update(cx, |ai, _| ai.set_conversation_pinned(&pin_id, !pinned));
+                        }),
+                        cx,
+                    ))
+                    .child(action_btn(
+                        format!("ai-wb-rename-{rename_id}"),
+                        if is_renaming {
+                            LucideIcon::Check
+                        } else {
+                            LucideIcon::Pencil
+                        },
+                        if is_renaming {
+                            tokens.ui.accent
+                        } else {
+                            tokens.ui.text_muted
+                        },
+                        tokens.ui.accent,
+                        self.i18n.t(if is_renaming {
+                            "ai.chat.save_conversation_title"
+                        } else {
+                            "ai.chat.rename_conversation"
+                        }),
+                        Box::new(move |this, _, window, cx| {
+                            if is_renaming {
+                                (this.bindings.request)(AiTranscriptRequest::SaveRename, None, cx);
+                            } else {
+                                (this.bindings.request)(
+                                    AiTranscriptRequest::BeginRename(
+                                        rename_id.to_string(),
+                                        rename_title.clone(),
+                                    ),
+                                    Some(window),
+                                    cx,
+                                );
+                            }
+                        }),
+                        cx,
+                    ))
+                    .child(action_btn(
+                        format!("ai-wb-export-{export_id}"),
+                        LucideIcon::Download,
+                        tokens.ui.text_muted,
+                        tokens.ui.accent,
+                        self.i18n.t("ai.chat.export_markdown"),
+                        Box::new(move |this, _, window, cx| {
                             (this.bindings.request)(
-                                AiTranscriptRequest::BeginRename(
-                                    rename_id.to_string(),
-                                    rename_title.clone(),
+                                AiTranscriptRequest::ExportConversationMarkdown(
+                                    export_id.to_string(),
                                 ),
                                 Some(window),
                                 cx,
                             );
-                        }
-                    }),
-                    cx,
-                ))
-                .child(action_btn(
-                    format!("ai-wb-export-{export_id}"),
-                    LucideIcon::Download,
-                    tokens.ui.text_muted,
-                    tokens.ui.accent,
-                    self.i18n.t("ai.chat.export_markdown"),
-                    Box::new(move |this, _, window, cx| {
-                        (this.bindings.request)(
-                            AiTranscriptRequest::ExportConversationMarkdown(export_id.to_string()),
-                            Some(window),
-                            cx,
-                        );
-                    }),
-                    cx,
-                ))
-                .child(action_btn(
-                    format!("ai-wb-archive-{archive_id}"),
-                    if archived {
-                        LucideIcon::RotateCcw
-                    } else {
-                        LucideIcon::Archive
-                    },
-                    tokens.ui.text_muted,
-                    tokens.ui.accent,
-                    self.i18n.t(if archived {
-                        "ai.chat.restore_conversation"
-                    } else {
-                        "ai.chat.archive_conversation"
-                    }),
-                    Box::new(move |this, _, _, cx| {
-                        this.state.update(cx, |ai, _| {
-                            ai.set_conversation_archived(&archive_id, !archived)
-                        });
-                    }),
-                    cx,
-                ))
-                .child(action_btn(
-                    format!("ai-wb-delete-{delete_id}"),
-                    LucideIcon::Trash2,
-                    tokens.ui.text_muted,
-                    tokens.ui.error,
-                    self.i18n.t("ai.chat.delete_conversation"),
-                    Box::new(move |this, _, _, cx| {
-                        (this.bindings.request)(
-                            AiTranscriptRequest::DeleteConversation(delete_id.to_string()),
-                            None,
-                            cx,
-                        );
-                    }),
-                    cx,
-                ))
+                        }),
+                        cx,
+                    ))
+                    .child(action_btn(
+                        format!("ai-wb-archive-{archive_id}"),
+                        if archived {
+                            LucideIcon::RotateCcw
+                        } else {
+                            LucideIcon::Archive
+                        },
+                        tokens.ui.text_muted,
+                        tokens.ui.accent,
+                        self.i18n.t(if archived {
+                            "ai.chat.restore_conversation"
+                        } else {
+                            "ai.chat.archive_conversation"
+                        }),
+                        Box::new(move |this, _, _, cx| {
+                            this.state.update(cx, |ai, _| {
+                                ai.set_conversation_archived(&archive_id, !archived)
+                            });
+                        }),
+                        cx,
+                    ))
+                    .child(action_btn(
+                        format!("ai-wb-delete-{delete_id}"),
+                        LucideIcon::Trash2,
+                        tokens.ui.text_muted,
+                        tokens.ui.error,
+                        self.i18n.t("ai.chat.delete_conversation"),
+                        Box::new(move |this, _, _, cx| {
+                            (this.bindings.request)(
+                                AiTranscriptRequest::DeleteConversation(delete_id.to_string()),
+                                None,
+                                cx,
+                            );
+                        }),
+                        cx,
+                    )),
+            );
+            div()
+                .absolute()
+                .right(px(6.0))
+                .top(px(5.0))
+                .when(!is_renaming, |bar| {
+                    bar.opacity(0.0)
+                        .group_hover(row_group.clone(), |style| style.opacity(1.0))
+                })
+                .child(pill)
         });
 
         div()
             .id(SharedString::from(format!("ai-wb-item-{index}")))
-            .group(row_group)
+            .group(row_group.clone())
             .relative()
             .mx(px(6.0))
             .my(px(1.0))
@@ -1479,6 +1489,7 @@ impl AiAssistantSidebarView {
                         div()
                             .w_full()
                             .min_w_0()
+                            .when(is_renaming, |line| line.pr(px(124.0)))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1490,6 +1501,11 @@ impl AiAssistantSidebarView {
                                         .flex_none()
                                         .text_size(px(10.5))
                                         .text_color(rgba((tokens.ui.text_muted << 8) | 0xa8))
+                                        .when(!multi_select, |time| {
+                                            time.group_hover(row_group.clone(), |style| {
+                                                style.opacity(0.0)
+                                            })
+                                        })
                                         .child(meta_time),
                                 )
                             }),
