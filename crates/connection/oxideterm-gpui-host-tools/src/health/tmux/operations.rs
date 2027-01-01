@@ -307,6 +307,7 @@ impl HostToolsEntity {
             ResourceTmuxStatus::Unknown => {}
         }
         self.host_tmux.snapshot_connection_id = Some(request.connection_id);
+        self.host_tmux.snapshot_target_user = request.target_user;
         self.host_tmux.snapshot = Some(Arc::new(snapshot));
         cx.notify();
     }

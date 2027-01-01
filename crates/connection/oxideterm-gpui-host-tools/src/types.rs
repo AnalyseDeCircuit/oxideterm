@@ -1937,6 +1937,10 @@ pub struct HostTmuxState {
     pub(crate) mux: super::multiplexer::MuxPanel,
     pub(crate) user: MuxUserPanelState,
     pub snapshot_connection_id: Option<String>,
+    /// Sudo target user the cached snapshot belongs to (`None` = login user).
+    /// Prevents AI callers scoped to the login account from reusing another
+    /// account's multiplexer inventory.
+    pub snapshot_target_user: Option<String>,
     pub snapshot: Option<Arc<ResourceTmuxSnapshot>>,
     pub snapshot_running: Option<HostTmuxSnapshotRequest>,
     pub snapshot_in_flight: bool,
@@ -1954,6 +1958,7 @@ impl HostTmuxState {
             mux: Default::default(),
             user: MuxUserPanelState::new(),
             snapshot_connection_id: None,
+            snapshot_target_user: None,
             snapshot: None,
             snapshot_running: None,
             snapshot_in_flight: false,

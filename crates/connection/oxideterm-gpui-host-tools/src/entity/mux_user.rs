@@ -291,6 +291,7 @@ impl HostToolsEntity {
         self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Tmux));
         self.host_tmux.snapshot_running = None;
         self.host_tmux.snapshot_in_flight = false;
+        self.host_tmux.snapshot_target_user = None;
         self.host_tmux.snapshot = None;
         self.host_tmux.last_error = None;
         self.host_tmux.mux.clear_host();

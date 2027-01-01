@@ -330,7 +330,12 @@ impl HostToolsEntity {
                 .host_tmux
                 .snapshot
                 .as_deref()
-                .filter(|_| self.host_tmux.snapshot_connection_id.as_deref() == Some(connection_id))
+                // Panel snapshots may belong to a selected sudo user, whereas
+                // AI routes are authorized only for the login account.
+                .filter(|_| {
+                    self.host_tmux.snapshot_connection_id.as_deref() == Some(connection_id)
+                        && self.host_tmux.snapshot_target_user.is_none()
+                })
                 .and_then(|snapshot| serde_json::to_value(snapshot).ok())
                 .unwrap_or(serde_json::Value::Null),
             "ports" => self

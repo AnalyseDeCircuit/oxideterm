@@ -865,3 +865,65 @@ fn ai_authorized_mux_route_bypasses_sidebar_sudo_target_replacement(cx: &mut gpu
         );
     });
 }
+
+#[gpui::test]
+fn ai_snapshot_ignores_panel_tmux_snapshot_owned_by_sudo_user(cx: &mut gpui::TestAppContext) {
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("root", cx);
+        let root_request = HostTmuxSnapshotRequest {
+            generation: 31,
+            target_user: Some("root".into()),
+            ..host_tmux_request(&id)
+        };
+        host.host_tmux.snapshot_running = Some(root_request.clone());
+        host.host_tmux.snapshot_in_flight = true;
+        host.finish_host_tmux_snapshot(
+            HostTmuxSnapshotDelivery {
+                request: root_request,
+                result: Ok(SshCommandOutput {
+                    stdout: "===TMUX===\nSESSION\t|\t$0\t|\troot-sess\t|\t1\t|\t0\t|\t1\t|\t1\n===TMUX_END===\n"
+                        .into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+                sudo_failure: None,
+            },
+            cx,
+        );
+        assert_eq!(host.host_tmux.snapshot_target_user.as_deref(), Some("root"));
+        assert!(host.host_tmux.snapshot.is_some());
+        assert_eq!(host.ai_snapshot(&id, "tmux"), serde_json::Value::Null);
+
+        // Control: switching back to the login user drops the sudo snapshot and
+        // a fresh login-user snapshot is shared with AI reads again.
+        host.select_mux_user("alice", cx);
+        assert!(host.host_tmux.snapshot_target_user.is_none());
+        let login_request = HostTmuxSnapshotRequest {
+            generation: 32,
+            target_user: None,
+            ..host_tmux_request(&id)
+        };
+        host.host_tmux.snapshot_running = Some(login_request.clone());
+        host.host_tmux.snapshot_in_flight = true;
+        host.finish_host_tmux_snapshot(
+            HostTmuxSnapshotDelivery {
+                request: login_request,
+                result: Ok(SshCommandOutput {
+                    stdout: "===TMUX===\nSESSION\t|\t$1\t|\tlogin-sess\t|\t1\t|\t0\t|\t1\t|\t1\n===TMUX_END===\n"
+                        .into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+                sudo_failure: None,
+            },
+            cx,
+        );
+        assert!(host.host_tmux.snapshot_target_user.is_none());
+        let ai_value = host.ai_snapshot(&id, "tmux");
+        assert_eq!(ai_value["sessions"][0]["name"], "login-sess");
+        assert!(!ai_value.to_string().contains("root-sess"));
+    });
+}
