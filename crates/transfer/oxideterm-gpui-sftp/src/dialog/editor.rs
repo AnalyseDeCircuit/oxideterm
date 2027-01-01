@@ -35,6 +35,7 @@ impl SftpDialogView {
                 div()
                     .id("sftp-preview-scroll")
                     .flex_1()
+                    .min_h(px(0.0))
                     .when(!uses_virtual_text, |scroll| {
                         scroll
                             .selectable_overflow_y_scroll(
