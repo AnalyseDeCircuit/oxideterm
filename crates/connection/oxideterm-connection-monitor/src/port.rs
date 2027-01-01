@@ -277,63 +277,86 @@ pub fn port_is_risky_exposure(entry: &ResourcePortEntry) -> bool {
     )
 }
 
-fn build_linux_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
-        "if command -v ss >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tfull\tlinux_ss'; ",
-        "oxide_ports_ss=$(ss -H -tunlp 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_ss\" | sed 's/^/SS\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_ss\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "oxide_ports_estab=$(ss -H -tanp 2>/dev/null); ",
-        "if [ -n \"$oxide_ports_estab\" ]; then printf '%s\\n' \"$oxide_ports_estab\" | sed 's/^/SS\\t/'; fi; ",
-        "elif command -v netstat >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_netstat'; ",
-        "oxide_ports_netstat=$(netstat -tunlp 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | sed 's/^/NETSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "elif command -v lsof >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_lsof'; ",
-        "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | sed 's/^/LSOF\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
+// Socket snapshots run under the 256 KiB SSH capture budget. Bound rows and each
+// stream on the remote side so ===PORTS_END=== always arrives intact.
+const PORT_ROW_MAX_WIDTH: usize = 512;
+const PORT_DUAL_STREAM_BUDGET: usize = 90 * 1024;
+const PORT_SINGLE_STREAM_BUDGET: usize = 180 * 1024;
+
+fn port_output_budget_filter(prefix: &str, budget_bytes: usize) -> String {
+    // The extra byte per row reserves space for PTY CRLF expansion.
+    format!(
+        "LC_ALL=C awk -v budget={budget_bytes} 'BEGIN {{ used = 0 }} {{ row = \"{prefix}\\t\" substr($0, 1, {PORT_ROW_MAX_WIDTH}) \"\\n\"; n = length(row) + 1; if (used + n > budget) exit; printf \"%s\", row; used += n }}'"
     )
-    .to_string()
+}
+
+fn build_linux_port_snapshot_command() -> String {
+    format!(
+        concat!(
+            "echo '===PORTS==='; ",
+            "if command -v ss >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tfull\tlinux_ss'; ",
+            "oxide_ports_ss=$(ss -H -tunlp 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_ss\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_ss\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "oxide_ports_estab=$(ss -H -tanp 2>/dev/null); ",
+            "if [ -n \"$oxide_ports_estab\" ]; then printf '%s\\n' \"$oxide_ports_estab\" | {}; fi; ",
+            "elif command -v netstat >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_netstat'; ",
+            "oxide_ports_netstat=$(netstat -tunlp 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "elif command -v lsof >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tlinux_lsof'; ",
+            "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
+            "echo '===PORTS_END==='"
+        ),
+        port_output_budget_filter("SS", PORT_DUAL_STREAM_BUDGET),
+        port_output_budget_filter("SS", PORT_DUAL_STREAM_BUDGET),
+        port_output_budget_filter("NETSTAT", PORT_SINGLE_STREAM_BUDGET),
+        port_output_budget_filter("LSOF", PORT_SINGLE_STREAM_BUDGET),
+    )
 }
 
 fn build_macos_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
-        "if command -v lsof >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tmacos_lsof'; ",
-        "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | sed 's/^/LSOF\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
+    format!(
+        concat!(
+            "echo '===PORTS==='; ",
+            "if command -v lsof >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tmacos_lsof'; ",
+            "oxide_ports_lsof=$(lsof -nP -iTCP -iUDP 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_lsof\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_lsof\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
+            "echo '===PORTS_END==='"
+        ),
+        port_output_budget_filter("LSOF", PORT_SINGLE_STREAM_BUDGET),
     )
-    .to_string()
 }
 
 fn build_bsd_port_snapshot_command() -> String {
-    concat!(
-        "echo '===PORTS==='; ",
-        "if command -v sockstat >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_sockstat'; ",
-        "oxide_ports_sockstat=$(sockstat -4 -6 -l 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_sockstat\" | sed 's/^/SOCKSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_sockstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "elif command -v netstat >/dev/null 2>&1; then ",
-        "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_netstat'; ",
-        "oxide_ports_netstat=$(netstat -an 2>&1); oxide_ports_status=$?; ",
-        "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | sed 's/^/NETSTAT\\t/'; ",
-        "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
-        "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
-        "echo '===PORTS_END==='"
+    format!(
+        concat!(
+            "echo '===PORTS==='; ",
+            "if command -v sockstat >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_sockstat'; ",
+            "oxide_ports_sockstat=$(sockstat -4 -6 -l 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_sockstat\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_sockstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "elif command -v netstat >/dev/null 2>&1; then ",
+            "echo '__OXIDE_PORT_CAPABILITY__\tpartial\tbsd_netstat'; ",
+            "oxide_ports_netstat=$(netstat -an 2>&1); oxide_ports_status=$?; ",
+            "if [ \"$oxide_ports_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_ports_netstat\" | {}; ",
+            "else printf '__OXIDE_PORT_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_ports_netstat\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            "else echo '__OXIDE_PORT_UNAVAILABLE__'; fi; ",
+            "echo '===PORTS_END==='"
+        ),
+        port_output_budget_filter("SOCKSTAT", PORT_SINGLE_STREAM_BUDGET),
+        port_output_budget_filter("NETSTAT", PORT_SINGLE_STREAM_BUDGET),
     )
-    .to_string()
 }
 
 fn build_windows_port_snapshot_command() -> String {
@@ -1112,6 +1135,91 @@ mod tests {
             assert_eq!(snapshot.entries.len(), 1, "{shell}: {stdout}");
             assert_eq!(snapshot.entries[0].local_port, "22", "{shell}");
             assert_eq!(snapshot.entries[0].process_name, "sshd", "{shell}");
+        }
+        let _ = std::fs::remove_dir_all(&stub_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oversized_port_tables_stay_below_capture_budget_with_complete_sections() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let stub_dir =
+            std::env::temp_dir().join(format!("oxide-port-budget-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stub_dir);
+        std::fs::create_dir_all(&stub_dir).unwrap();
+        let write_stub = |name: &str, body: &str| {
+            let path = stub_dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_stub(
+            "ss",
+            r#"#!/bin/sh
+if [ "$2" = "-tunlp" ]; then
+    exec awk 'BEGIN { for (i = 0; i < 4000; i++) printf "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* users:((\"nginx\",pid=%d,fd=6))\n", 20000 + i, 1000 + i }'
+fi
+exec awk 'BEGIN { for (i = 0; i < 20000; i++) printf "tcp ESTAB 0 0 10.0.0.1:%d 10.0.0.2:443 users:((\"worker\",pid=%d,fd=56),(\"worker\",pid=1235,fd=56))\n", 30000 + (i % 20000), 100000 + i }'
+"#,
+        );
+        write_stub(
+            "lsof",
+            "#!/bin/sh\nexec awk 'BEGIN { for (i = 0; i < 20000; i++) printf \"node 1234 user-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 25u IPv4 0x1 0t0 TCP 10.0.0.1:%d->10.0.0.2:443 (ESTABLISHED)\\n\", 20000 + (i % 20000) }'\n",
+        );
+        let path = format!(
+            "{}:{}",
+            stub_dir.display(),
+            std::env::var_os("PATH")
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+
+        for (os, platform, capability, max_lines_bytes) in [
+            ("Linux", "linux_ss", PortCommandCapability::Full, 521),
+            ("macOS", "macos_lsof", PortCommandCapability::Partial, 530),
+        ] {
+            let command = build_port_snapshot_command(os).command;
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &command])
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{os}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            // PTY framing adds at most one extra byte per row on top of the budget.
+            assert!(
+                output.stdout.len() < 200 * 1024,
+                "{os}: output was {} bytes, too close to the 256 KiB capture budget",
+                output.stdout.len()
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                stdout.contains("===PORTS_END==="),
+                "{os}: missing end marker"
+            );
+            assert!(
+                stdout.lines().all(|line| line.len() <= max_lines_bytes),
+                "{os}: unbounded row length"
+            );
+            let snapshot = parse_port_snapshot(&stdout);
+            assert_eq!(
+                snapshot.status,
+                ResourcePortStatus::Available {
+                    capability,
+                    platform: platform.to_string(),
+                }
+            );
+            assert!(!snapshot.entries.is_empty(), "{os}");
+            assert!(
+                snapshot
+                    .entries
+                    .iter()
+                    .all(|entry| !entry.local_port.is_empty() && !entry.pid.is_empty()),
+                "{os}: budget filter produced incomplete port rows"
+            );
         }
         let _ = std::fs::remove_dir_all(&stub_dir);
     }
