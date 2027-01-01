@@ -17,59 +17,114 @@ impl AiProviderSettingsView {
         };
         let hidden_count = provider.models.len().saturating_sub(visible_model_count);
 
+        let modern = self.tokens.is_modern_shell();
+        let divider = self.card_row_divider();
+        let card_radius = if modern {
+            self.tokens.radii.modern_scaled(10.0, 14.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let card_border = if active_provider {
+            rgba((self.tokens.ui.accent << 8) | if modern { 0x66 } else { 0x99 })
+        } else if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgba((self.tokens.ui.border << 8) | AI_PROVIDER_SECTION_BORDER_ALPHA)
+        };
+        let card_bg = if active_provider {
+            rgba(
+                (self.tokens.ui.accent << 8)
+                    | if self.tokens.ui.is_light() {
+                        0x0b
+                    } else {
+                        0x12
+                    },
+            )
+        } else if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgba((self.tokens.ui.bg << 8) | 0xb3)
+        };
+
         let mut card = div()
             .w_full()
             .min_w(px(0.0))
-            .rounded(px(self.tokens.radii.lg))
+            .rounded(px(card_radius))
+            .when(modern, |card| card.overflow_hidden().clip_rounded())
             .border_1()
-            .border_color(if active_provider {
-                rgba((self.tokens.ui.accent << 8) | 0x99)
-            } else {
-                rgba((self.tokens.ui.border << 8) | AI_PROVIDER_SECTION_BORDER_ALPHA)
-            })
-            .bg(if active_provider {
-                rgba((self.tokens.ui.accent << 8) | 0x0d)
-            } else {
-                rgba((self.tokens.ui.bg << 8) | 0xb3)
-            })
+            .border_color(card_border)
+            .bg(card_bg)
             .flex()
             .flex_col()
             .child(self.ai_provider_card_header(provider, active_provider, expanded, cx));
 
         if expanded {
-            card = card
-                .child(self.ai_provider_expanded_toolbar(index, provider, cx))
-                .child(self.ai_provider_fields(index, provider, cx));
+            let wrap_row = |content: AnyElement| {
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .border_t_1()
+                    .border_color(divider)
+                    .px(px(16.0))
+                    .py(px(10.0))
+                    .child(content)
+            };
+
+            let mut body = div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(wrap_row(
+                    self.ai_provider_expanded_toolbar(index, provider, cx),
+                ))
+                .child(wrap_row(self.ai_provider_name_field(index, provider, cx)))
+                .child(wrap_row(
+                    self.ai_provider_base_url_field(index, provider, cx),
+                ));
 
             if self
                 .ai_provider_key_display_state(provider, cx)
                 .shows_key_control()
             {
-                card = card.child(self.ai_provider_key_input(index, provider, cx));
+                body = body.child(wrap_row(self.ai_provider_key_input(index, provider, cx)));
             }
             if matches!(
                 provider.provider_type.as_str(),
                 "openai" | "openai_compatible" | "xai"
             ) {
-                card = card.child(self.ai_provider_protocol_field(index, provider, cx));
+                body = body.child(wrap_row(
+                    self.ai_provider_protocol_field(index, provider, cx),
+                ));
             }
-            card = card.child(self.proxy_fields(index, provider, cx));
-            card = card.child(self.ai_provider_headers(index, provider, cx));
-            card = card.child(self.ai_provider_models(
-                index,
-                provider,
-                visible_model_count,
-                hidden_count,
-                cx,
-            ));
+            body = body
+                .child(wrap_row(self.proxy_fields(index, provider, cx)))
+                .child(wrap_row(self.ai_provider_headers(index, provider, cx)))
+                .child(wrap_row(self.ai_provider_models(
+                    index,
+                    provider,
+                    visible_model_count,
+                    hidden_count,
+                    cx,
+                )));
+
             if provider.custom {
-                card = card.child(
+                body = body.child(
                     div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .border_t_1()
+                        .border_color(divider)
                         .px(px(16.0))
-                        .pb(px(12.0))
+                        .py(px(10.0))
+                        .flex()
+                        .items_center()
+                        .justify_end()
                         .child(self.ai_provider_remove_button(index, cx)),
                 );
             }
+
+            card = card.child(body);
         }
 
         card.into_any_element()

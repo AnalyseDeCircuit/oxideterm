@@ -70,14 +70,14 @@ impl AiProviderSettingsView {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        checkbox(
+        switch(
             &self.tokens,
             format!(
                 "ai-provider-enabled-{}",
                 self.provider(index)
                     .map_or("", |provider| provider.id.as_str())
             ),
-            String::new(),
+            self.i18n.t("settings_view.ai.provider_enabled"),
             enabled,
         )
         .on_mouse_down(
@@ -91,6 +91,7 @@ impl AiProviderSettingsView {
                     },
                     cx,
                 );
+                cx.stop_propagation();
             }),
         )
         .into_any_element()
@@ -101,21 +102,23 @@ impl AiProviderSettingsView {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Tauri renders this custom-provider action as a ghost small Button
-        // with danger text. Route activation through the workspace wrapper so
-        // disabled/loading/focus-visible behavior stays centralized.
         self.workspace_toolbar_action_button(
             self.i18n.t("settings_view.ai.remove"),
-            None,
+            Some(Self::render_lucide_icon(
+                LucideIcon::Trash2,
+                13.0,
+                rgb(self.tokens.ui.error),
+            )),
             ToolbarButtonOptions {
                 text_color: Some(rgb(self.tokens.ui.error)),
                 hover_text_color: Some(rgb(self.tokens.ui.error)),
                 hover_background: Some(rgba((self.tokens.ui.error << 8) | 0x1a)),
+                icon_gap: Some(5.0),
                 ..ToolbarButtonOptions::compact_text(
                     ButtonVariant::Ghost,
                     ButtonRadius::Md,
                     AI_PROVIDER_ACTION_BUTTON_H,
-                    AI_PROVIDER_ACTION_BUTTON_PX,
+                    10.0,
                     self.tokens.metrics.ui_text_xs,
                 )
             },
@@ -141,31 +144,14 @@ impl AiProviderSettingsView {
         provider: &AiProviderView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .border_t_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
-            .px(px(16.0))
-            .pt(px(12.0))
-            .pb(px(12.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .child(self.ai_provider_enabled_toggle(index, provider.enabled, cx))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n.t("settings_view.ai.provider_enabled")),
-                    ),
-            )
-            .into_any_element()
+        crate::settings_row(
+            &self.tokens,
+            div()
+                .child(self.i18n.t("settings_view.ai.provider_enabled"))
+                .into_any_element(),
+            None,
+            self.ai_provider_enabled_toggle(index, provider.enabled, cx),
+        )
     }
 
     pub(super) fn ai_provider_refresh_button(
@@ -206,43 +192,42 @@ impl AiProviderSettingsView {
         .into_any_element()
     }
 
-    pub(super) fn ai_provider_fields(
+    pub(super) fn ai_provider_name_field(
         &self,
         index: usize,
         provider: &AiProviderView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .px(px(16.0))
-            .pb(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(self.ai_provider_field(
-                "settings_view.ai.provider_name",
-                self.ai_provider_text_input_control(
-                    SettingsInput::AiProviderName(index),
-                    provider.name.clone(),
-                    self.i18n.t("settings_view.ai.provider_name"),
-                    cx,
-                ),
-            ))
-            .child(self.ai_provider_field(
-                "settings_view.ai.base_url",
-                self.ai_provider_text_input_control(
-                    SettingsInput::AiProviderBaseUrl(index),
-                    provider.base_url.clone(),
-                    if provider.provider_type == "openai_compatible" {
-                        "http://localhost:1234/v1".to_string()
-                    } else {
-                        String::new()
-                    },
-                    cx,
-                ),
-            ))
-            .into_any_element()
+        self.ai_provider_field(
+            "settings_view.ai.provider_name",
+            self.ai_provider_text_input_control(
+                SettingsInput::AiProviderName(index),
+                provider.name.clone(),
+                self.i18n.t("settings_view.ai.provider_name"),
+                cx,
+            ),
+        )
+    }
+
+    pub(super) fn ai_provider_base_url_field(
+        &self,
+        index: usize,
+        provider: &AiProviderView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.ai_provider_field(
+            "settings_view.ai.base_url",
+            self.ai_provider_text_input_control(
+                SettingsInput::AiProviderBaseUrl(index),
+                provider.base_url.clone(),
+                if provider.provider_type == "openai_compatible" {
+                    "http://localhost:1234/v1".to_string()
+                } else {
+                    String::new()
+                },
+                cx,
+            ),
+        )
     }
 
     pub(super) fn ai_provider_protocol_field(
@@ -251,14 +236,10 @@ impl AiProviderSettingsView {
         provider: &AiProviderView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .px(px(16.0))
-            .pb(px(16.0))
-            .child(self.ai_provider_field(
-                "settings_view.ai.api_protocol",
-                self.ai_provider_protocol_control(index, provider, cx),
-            ))
-            .into_any_element()
+        self.ai_provider_field(
+            "settings_view.ai.api_protocol",
+            self.ai_provider_protocol_control(index, provider, cx),
+        )
     }
 
     fn ai_provider_protocol_control(

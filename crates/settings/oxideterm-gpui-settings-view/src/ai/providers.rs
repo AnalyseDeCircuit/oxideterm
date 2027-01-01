@@ -1,13 +1,12 @@
 use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet, HashMap, hash_map::DefaultHasher},
+    collections::{BTreeMap, BTreeSet},
     hash::{Hash, Hasher},
     rc::Rc,
 };
 
 use gpui::{
-    AnyElement, App, Context, Div, EventEmitter, ListAlignment, ListState, MouseButton,
-    MouseDownEvent, Render, Window, div, prelude::*, px, rgb, rgba, svg,
+    AnyElement, App, Context, Div, EventEmitter, MouseButton, MouseDownEvent, Render, Window, div,
+    prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_ai::{
     AiProviderKeyDisplayState, AiProviderView,
@@ -25,24 +24,15 @@ use oxideterm_gpui_ui::{
     checkbox::checkbox,
     icons::LucideIcon,
     motion::animated_chevron,
+    switch::switch,
     text_input::TextInputContentAlign,
-    virtual_list::{
-        TauriVirtualListSpec, VirtualListSignatureCache,
-        sync_tauri_variable_list_state_by_signatures,
-    },
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
-use oxideterm_settings_model::{
-    ai_provider_card_signature, ai_provider_model_chip_rows, ai_update_provider,
-    current_time_millis,
-};
+use oxideterm_settings_model::{ai_update_provider, current_time_millis};
 use oxideterm_theme::ThemeTokens;
 
-use super::{
-    available, confirm::AiSettingsConfirmIntent, nested_ai_list, section,
-    settings_ai_collapsible_header,
-};
+use super::{available, confirm::AiSettingsConfirmIntent, section, settings_ai_collapsible_header};
 use crate::{
     SettingsInput, SettingsSelect,
     components::{SettingsControlsSource, SettingsEdit},
@@ -62,12 +52,6 @@ mod section_list;
 const AI_PROVIDER_SECTION_BORDER_ALPHA: u32 = 0xb3;
 const AI_PROVIDER_MODEL_BORDER_ALPHA: u32 = 0x80;
 const AI_PROVIDER_VISIBLE_MODEL_LIMIT: usize = 8;
-const AI_PROVIDER_MODEL_CHIP_LIST_INITIAL_ROW_COUNT: usize = 0;
-const AI_PROVIDER_MODEL_CHIPS_PER_VIRTUAL_ROW: usize = 4;
-const AI_PROVIDER_MODEL_CHIP_ROW_ESTIMATED_HEIGHT: f32 = 28.0;
-const AI_PROVIDER_MODEL_CHIP_ROW_OVERSCAN: usize = 6;
-const AI_PROVIDER_CARD_LIST_ESTIMATED_HEIGHT: f32 = 220.0;
-const AI_PROVIDER_CARD_LIST_OVERSCAN: usize = 3;
 
 pub enum AiProviderRequest {
     Edit(SettingsEdit),
@@ -125,10 +109,6 @@ pub struct AiProviderSettingsView {
     expanded_providers: BTreeMap<String, bool>,
     expanded_models: BTreeSet<String>,
     expanded_headers: BTreeSet<String>,
-    provider_card_list_state: ListState,
-    provider_card_list_cache: RefCell<VirtualListSignatureCache>,
-    provider_model_chip_list_states: RefCell<HashMap<String, ListState>>,
-    provider_model_chip_list_caches: RefCell<HashMap<String, VirtualListSignatureCache>>,
 }
 
 pub(crate) struct ProviderLayoutChanged;
@@ -160,19 +140,6 @@ impl AiProviderSettingsView {
             expanded_providers: BTreeMap::new(),
             expanded_models: BTreeSet::new(),
             expanded_headers: BTreeSet::new(),
-            provider_card_list_state: ListState::new(
-                0,
-                ListAlignment::Top,
-                TauriVirtualListSpec::new(
-                    px(AI_PROVIDER_CARD_LIST_ESTIMATED_HEIGHT),
-                    AI_PROVIDER_CARD_LIST_OVERSCAN,
-                )
-                .overdraw(),
-            )
-            .measure_all(),
-            provider_card_list_cache: Default::default(),
-            provider_model_chip_list_states: Default::default(),
-            provider_model_chip_list_caches: Default::default(),
         }
     }
 
@@ -203,8 +170,6 @@ impl AiProviderSettingsView {
         self.expanded_providers.remove(id);
         self.expanded_models.remove(id);
         self.expanded_headers.remove(id);
-        self.provider_model_chip_list_states.get_mut().remove(id);
-        self.provider_model_chip_list_caches.get_mut().remove(id);
         cx.emit(ProviderLayoutChanged);
         cx.notify();
     }
@@ -302,6 +267,14 @@ impl AiProviderSettingsView {
             || rgb(color),
             |controls| controls.settings_panel_background(color),
         )
+    }
+
+    fn card_row_divider(&self) -> gpui::Rgba {
+        if self.tokens.is_modern_shell() {
+            oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
+        } else {
+            rgba((self.tokens.ui.border << 8) | 0x4d)
+        }
     }
 
     fn render_lucide_icon(icon: LucideIcon, size: f32, color: gpui::Rgba) -> AnyElement {

@@ -1,13 +1,5 @@
 use super::*;
 
-// Keep the chip viewport at its full row height before adding spacing below it.
-const AI_PROVIDER_MODEL_CHIP_LIST_BOTTOM_PADDING: f32 = 16.0;
-
-fn ai_provider_model_chip_list_height(row_count: usize) -> f32 {
-    row_count as f32 * AI_PROVIDER_MODEL_CHIP_ROW_ESTIMATED_HEIGHT
-        + AI_PROVIDER_MODEL_CHIP_LIST_BOTTOM_PADDING
-}
-
 impl AiProviderSettingsView {
     pub(super) fn ai_provider_models(
         &self,
@@ -24,7 +16,7 @@ impl AiProviderSettingsView {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(10.0))
             .child(
                 div()
                     .w_full()
@@ -33,17 +25,30 @@ impl AiProviderSettingsView {
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .px(px(16.0))
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(format!(
-                                "{} ({})",
-                                self.i18n.t("settings_view.ai.available_models"),
-                                provider.models.len()
-                            )),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(self.tokens.ui.text))
+                                    .child(self.i18n.t("settings_view.ai.available_models")),
+                            )
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
+                                    .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(self.tokens.ui.text_muted))
+                                    .child(provider.models.len().to_string()),
+                            ),
                     )
                     .child(
                         div()
@@ -88,39 +93,27 @@ impl AiProviderSettingsView {
             );
 
         if visible_model_count > 0 {
-            let chip_rows = ai_provider_model_chip_rows(
-                provider,
-                visible_model_count,
-                AI_PROVIDER_MODEL_CHIPS_PER_VIRTUAL_ROW,
-            );
-            let row_count = chip_rows.len();
-            let state =
-                self.sync_ai_provider_model_chip_list_state(&provider.id, chip_rows, hidden_count);
-            let spec = self.ai_provider_model_chip_list_spec();
-            let workspace = cx.entity();
-            let provider_index = index;
-            let hidden_count_for_rows = hidden_count;
-            let list_height = ai_provider_model_chip_list_height(row_count);
-            body = body.child(
-                nested_ai_list(
-                    ("ai-provider-chips-scrollbar", provider_index),
-                    list_height,
-                    state,
-                    spec,
-                    move |row_index, _window, cx| {
-                        workspace.update(cx, |this, cx| {
-                            this.ai_provider_model_chip_row(
-                                provider_index,
-                                row_index,
-                                hidden_count_for_rows,
-                                cx,
-                            )
-                        })
-                    },
-                )
-                .px(px(16.0))
-                .pb(px(AI_PROVIDER_MODEL_CHIP_LIST_BOTTOM_PADDING)),
-            );
+            let mut chips = div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0));
+            for model in provider.models.iter().take(visible_model_count) {
+                chips = chips.child(self.ai_provider_model_chip(model.clone()));
+            }
+            if hidden_count > 0 {
+                chips = chips.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(format!("+{hidden_count}")),
+                );
+            }
+            body = body.child(chips);
         }
 
         body = body.child(self.ai_provider_model_input(index, provider, cx));
@@ -151,9 +144,8 @@ impl AiProviderSettingsView {
 
         div()
             .w_full()
+            .max_w(px(440.0))
             .min_w(px(0.0))
-            .px(px(16.0))
-            .pb(px(16.0))
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -208,124 +200,29 @@ impl AiProviderSettingsView {
         cx.notify();
     }
 
-    pub(super) fn sync_ai_provider_model_chip_list_state(
-        &self,
-        provider_id: &str,
-        rows: std::slice::Chunks<'_, String>,
-        hidden_count: usize,
-    ) -> ListState {
-        let row_count = rows.len();
-        let signatures = rows
-            .enumerate()
-            .map(|(row_index, row)| {
-                let mut hasher = DefaultHasher::new();
-                // Chip rows preserve the old flex-wrap look in bounded chunks;
-                // visible labels and the final hidden counter determine row
-                // measurement.
-                row_index.hash(&mut hasher);
-                for item in row {
-                    item.hash(&mut hasher);
-                }
-                if row_index + 1 == row_count {
-                    hidden_count.hash(&mut hasher);
-                }
-                hasher.finish()
-            })
-            .collect::<Vec<_>>();
-        let state = {
-            let mut states = self.provider_model_chip_list_states.borrow_mut();
-            states
-                .entry(provider_id.to_string())
-                .or_insert_with(|| {
-                    ListState::new(
-                        AI_PROVIDER_MODEL_CHIP_LIST_INITIAL_ROW_COUNT,
-                        ListAlignment::Top,
-                        self.ai_provider_model_chip_list_spec().overdraw(),
-                    )
-                    .measure_all()
-                })
-                .clone()
-        };
-        {
-            let mut caches = self.provider_model_chip_list_caches.borrow_mut();
-            let cache = caches.entry(provider_id.to_string()).or_default();
-            sync_tauri_variable_list_state_by_signatures(
-                &state,
-                cache,
-                &format!("ai-provider-model-chips:{provider_id}"),
-                &signatures,
-                self.ai_provider_model_chip_list_spec(),
-            );
-        }
-        state
-    }
-
-    pub(super) fn ai_provider_model_chip_list_spec(&self) -> TauriVirtualListSpec {
-        TauriVirtualListSpec::new(
-            px(AI_PROVIDER_MODEL_CHIP_ROW_ESTIMATED_HEIGHT),
-            AI_PROVIDER_MODEL_CHIP_ROW_OVERSCAN,
-        )
-    }
-
-    pub(super) fn ai_provider_model_chip_row(
-        &self,
-        provider_index: usize,
-        row_index: usize,
-        hidden_count: usize,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(provider) = self.provider(provider_index) else {
-            return div().into_any_element();
-        };
-        let models_expanded = self.settings_provider_models_expanded(&provider.id);
-        let visible_model_count = if models_expanded {
-            provider.models.len()
-        } else {
-            provider.models.len().min(AI_PROVIDER_VISIBLE_MODEL_LIMIT)
-        };
-        let mut rows = ai_provider_model_chip_rows(
-            provider,
-            visible_model_count,
-            AI_PROVIDER_MODEL_CHIPS_PER_VIRTUAL_ROW,
-        );
-        let Some(row) = rows.nth(row_index) else {
-            return div().into_any_element();
-        };
-        let is_last_row = rows.len() == 0;
-        let mut chips = div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_wrap()
-            .gap(px(4.0));
-        for item in row {
-            chips = chips.child(self.ai_provider_model_chip(item.clone()));
-        }
-        if is_last_row && hidden_count > 0 {
-            chips = chips.child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .text_size(px(self.tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(format!("+{hidden_count}")),
-            );
-        }
-        chips.into_any_element()
-    }
-
     pub(super) fn ai_provider_model_chip(&self, model: String) -> AnyElement {
+        let modern = self.tokens.is_modern_shell();
         div()
-            .rounded(px(self.tokens.radii.sm))
+            .rounded(px(if modern {
+                self.tokens.radii.modern_capsule(24.0)
+            } else {
+                self.tokens.radii.sm
+            }))
             .border_1()
-            .border_color(rgba(
-                (self.tokens.ui.border << 8) | AI_PROVIDER_MODEL_BORDER_ALPHA,
-            ))
-            .bg(rgb(self.tokens.ui.bg))
-            .px(px(6.0))
-            .py(px(2.0))
+            .border_color(if modern {
+                oxideterm_gpui_ui::control_border_color(&self.tokens)
+            } else {
+                rgba((self.tokens.ui.border << 8) | AI_PROVIDER_MODEL_BORDER_ALPHA)
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+            } else {
+                rgb(self.tokens.ui.bg)
+            })
+            .px(px(if modern { 10.0 } else { 6.0 }))
+            .py(px(if modern { 3.0 } else { 2.0 }))
             .text_size(px(self.tokens.metrics.ui_text_2xs))
-            .text_color(rgb(self.tokens.ui.text_muted))
+            .text_color(rgb(self.tokens.ui.text_secondary))
             .child(model)
             .into_any_element()
     }

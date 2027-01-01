@@ -1,4 +1,7 @@
 use super::*;
+use oxideterm_gpui_ui::confirm::{
+    ConfirmDialogVariant, ConfirmDialogView, confirm_dialog_with_focus_motion,
+};
 
 impl SftpDialogView {
     pub(super) fn render_sftp_editor_close_confirm_dialog(
@@ -6,146 +9,40 @@ impl SftpDialogView {
         name: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ui = self.sftp_ui_metrics();
-        let theme = self.tokens.ui;
-        let dialog_visible = self.sftp_view().read(cx).dialog_presence.phase()
-            == oxideterm_gpui_ui::motion::ExitPhase::Visible;
-        let backdrop_name = name.clone();
-        dismissible_dialog_backdrop()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    // Tauri IDE/SFTP save-confirm dialogs close through
-                    // onOpenChange(false) -> cancel, never discard.
-                    this.restore_editor(backdrop_name.clone(), window, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(oxideterm_gpui_ui::motion::form_transition(
-                &self.tokens,
-                "sftp-editor-close-confirm-presence",
-                {
-                    let modern = self.tokens.is_modern_shell();
-                    let dialog_radius = if modern {
-                        self.tokens.radii.modern_confirm()
-                    } else {
-                        self.tokens.radii.lg
-                    };
-                    let border_color = if modern {
-                        oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
-                    } else {
-                        rgba((theme.border << 8) | SFTP_DIALOG_BORDER_SUBTLE_ALPHA)
-                    };
-                    material_surface(&self.tokens, div(), MaterialRole::Dialog)
-                        .w(px(SFTP_DIALOG_WIDTH_SM))
-                        .max_w(relative(0.9))
-                        .overflow_hidden()
-                        .rounded(px(dialog_radius))
-                        .when(modern, |card| card.clip_rounded())
-                        .border_1()
-                        .border_color(border_color)
-                        .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
-                            &self.tokens,
-                        ))
-                }
-                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(12.0))
-                        .px(px(24.0))
-                        .pt(px(24.0))
-                        .pb(px(16.0))
-                        .child(
-                            div()
-                                .w(px(48.0))
-                                .h(px(48.0))
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .border_1()
-                                .border_color(rgba(
-                                    (theme.accent << 8) | SFTP_CONFIRM_ICON_RING_ALPHA,
-                                ))
-                                .bg(rgba((theme.accent << 8) | SFTP_CONFIRM_ICON_BG_ALPHA))
-                                .child(render_lucide_icon(
-                                    LucideIcon::HelpCircle,
-                                    24.0,
-                                    rgb(theme.accent),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(ui.text_sm))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text))
-                                .text_center()
-                                .line_height(px(20.0))
-                                .child(self.i18n.t("sftp.preview.unsaved_changes_confirm")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .border_t_1()
-                        .border_color(rgba((theme.border << 8) | SFTP_DIALOG_DIVIDER_ALPHA))
-                        .child(
-                            div()
-                                .flex_1()
-                                .py(px(10.0))
-                                .border_r_1()
-                                .border_color(rgba((theme.border << 8) | SFTP_DIALOG_DIVIDER_ALPHA))
-                                .text_center()
-                                .text_size(px(ui.text_sm))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(theme.text_muted))
-                                .hover(move |button| {
-                                    button.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text))
-                                })
-                                .cursor_pointer()
-                                .child(self.i18n.t("sftp.dialogs.cancel"))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _event, window, cx| {
-                                        this.restore_editor(name.clone(), window, cx);
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .py(px(10.0))
-                                .text_center()
-                                .text_size(px(ui.text_sm))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.accent))
-                                .hover(move |button| {
-                                    button.bg(rgba(
-                                        (theme.accent << 8) | SFTP_CONFIRM_ACTION_HOVER_ALPHA,
-                                    ))
-                                })
-                                .cursor_pointer()
-                                .child(self.i18n.t("sftp.preview.confirm"))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _event, _window, cx| {
-                                        this.close_editor(false, cx);
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }),
-                                ),
-                        ),
-                ),
-                dialog_visible,
-            ))
+        let phase = self.sftp_view().read(cx).dialog_presence.phase();
+        let dialog_visible = phase == oxideterm_gpui_ui::motion::ExitPhase::Visible;
+        let dialog = confirm_dialog_with_focus_motion(
+            &self.tokens,
+            "sftp-editor-close-confirm",
+            phase,
+            ConfirmDialogView {
+                variant: ConfirmDialogVariant::Default,
+                title: self
+                    .i18n
+                    .t("sftp.preview.unsaved_changes_confirm")
+                    .into_any_element(),
+                description: None,
+                cancel_label: self.i18n.t("sftp.dialogs.cancel").into_any_element(),
+                confirm_label: self.i18n.t("sftp.preview.confirm").into_any_element(),
+            },
+            None,
+            cx.listener(move |this, _event, window, cx| {
+                // Tauri IDE/SFTP save-confirm dialogs close through
+                // onOpenChange(false) -> cancel, never discard.
+                this.restore_editor(name.clone(), window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+            cx.listener(|this, _event, _window, cx| {
+                this.close_editor(false, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .child(dialog)
             .when(!dialog_visible, |backdrop| {
                 backdrop.child(
                     div()

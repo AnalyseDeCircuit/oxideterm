@@ -15,16 +15,6 @@ pub(crate) const PROXY_MODES: [(Mode, &str); 5] = [
 ];
 
 impl AiProviderSettingsView {
-    pub(super) fn proxy_height(&self, index: usize) -> f32 {
-        let config = &self.proxies[index];
-        let mut rows = 1;
-        if !self.session_only && config.mode == Mode::Custom {
-            rows +=
-                5 + usize::from(config.protocol == Protocol::Socks5) + 2 * usize::from(config.auth);
-        }
-        rows as f32 * 52.0
-    }
-
     fn change_proxy(
         &self,
         index: usize,
@@ -75,11 +65,9 @@ impl AiProviderSettingsView {
         let mut rows = div()
             .w_full()
             .min_w_0()
-            .px(px(16.))
-            .pb(px(12.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(10.0))
             .child(self.ai_provider_field("settings_view.ai.provider_proxy", selector));
         if self.session_only || config.mode != Mode::Custom {
             return rows.into_any_element();

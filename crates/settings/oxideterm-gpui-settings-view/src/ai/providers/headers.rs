@@ -1,20 +1,9 @@
 use super::*;
 use oxideterm_ai::provider_headers::is_valid_provider_header;
 
-const AI_PROVIDER_HEADER_ROW_HEIGHT: f32 = 38.0;
-
 impl AiProviderSettingsView {
     pub(super) fn headers_editor_open(&self, provider: &AiProviderView) -> bool {
         self.expanded_headers.contains(&provider.id) || !provider.custom_header_names.is_empty()
-    }
-
-    pub(super) fn headers_height(&self, provider: &AiProviderView) -> f32 {
-        if !self.headers_editor_open(provider) {
-            return 44.0;
-        }
-        let saved_rows = provider.custom_header_names.len() as f32 * AI_PROVIDER_HEADER_ROW_HEIGHT;
-        // Header label bar + saved rows + add-row inputs + security hint.
-        44.0 + saved_rows + 42.0 + 28.0
     }
 
     pub(super) fn ai_provider_headers(
@@ -41,9 +30,9 @@ impl AiProviderSettingsView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text_secondary))
+                            .text_color(rgb(self.tokens.ui.text))
                             .child(self.i18n.t("settings_view.mcp.extra_headers")),
                     )
                     .when(!provider.custom_header_names.is_empty(), |row| {
@@ -96,8 +85,6 @@ impl AiProviderSettingsView {
         let mut container = div()
             .w_full()
             .min_w(px(0.0))
-            .px(px(16.0))
-            .pb(px(12.0))
             .flex()
             .flex_col()
             .gap(px(8.0))

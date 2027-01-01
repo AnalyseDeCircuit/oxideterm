@@ -2,15 +2,15 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, Div, EventEmitter, MouseButton, Render, Task, Window, div, prelude::*, px,
-    relative, rgb, rgba, svg,
+    relative, rgb, rgba,
 };
 use oxideterm_gpui_ui::{
-    ConfirmDialogAction,
+    ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView,
     button::{
-        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, SplitFooterButtonEdge,
-        SplitFooterButtonOptions, ToolbarButtonOptions, split_footer_button, toolbar_button,
+        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
+        toolbar_button,
     },
-    icons::LucideIcon,
+    confirm::confirm_dialog_with_focus_motion,
     modal::{
         dialog_content, dialog_description, dialog_footer, dialog_header, dialog_title,
         dismissible_dialog_backdrop,
@@ -23,10 +23,7 @@ use oxideterm_theme::ThemeTokens;
 use crate::dialog::settings_dialog_inert_overlay;
 
 const AI_CONFIRM_DIALOG_WIDTH: f32 = 448.0;
-const AI_KEY_REMOVE_DIALOG_WIDTH: f32 = 384.0;
 const AI_CONFIRM_BULLET_SIZE: f32 = 4.0;
-const AI_CONFIRM_ICON_WRAP: f32 = 48.0;
-const AI_CONFIRM_ICON: f32 = 24.0;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AiSettingsConfirmIntent {
@@ -184,56 +181,41 @@ impl AiSettingsConfirm {
         )
     }
 
-    fn split_confirm_footer_action_button(
+    fn render_destructive_confirm_dialog(
         &self,
-        label: String,
-        action: ConfirmDialogAction,
-        destructive: bool,
-        draw_right_separator: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let ui = self.tokens.ui;
-        split_footer_button(
+        id: &'static str,
+        title: String,
+        confirm_label: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let phase = self.presence.phase();
+        let is_visible = phase == ExitPhase::Visible;
+        let dialog = confirm_dialog_with_focus_motion(
             &self.tokens,
-            label,
-            SplitFooterButtonOptions {
-                text_color: rgb(if destructive { ui.error } else { ui.text_muted }),
-                hover_text_color: rgb(if destructive { ui.error } else { ui.text }),
-                hover_background: if destructive {
-                    rgba((ui.error << 8) | 0x1a)
-                } else {
-                    rgba((ui.bg_hover << 8) | 0x80)
-                },
-                font_weight: if destructive {
-                    gpui::FontWeight::SEMIBOLD
-                } else {
-                    gpui::FontWeight::MEDIUM
-                },
-                focus_visible: self.focus == Some(action),
-                right_separator: draw_right_separator,
-                separator_color: Some(rgba((ui.border << 8) | 0x66)),
-                disabled: false,
-                loading: false,
-                height: None,
-                padding_y: Some(10.0),
-                font_size: Some(self.tokens.metrics.ui_text_sm),
-                edge: SplitFooterButtonEdge::None,
+            id,
+            phase,
+            ConfirmDialogView {
+                variant: ConfirmDialogVariant::Danger,
+                title: title.into_any_element(),
+                description: None,
+                cancel_label: self.i18n.t("common.actions.cancel").into_any_element(),
+                confirm_label: confirm_label.into_any_element(),
             },
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.begin_exit(action == ConfirmDialogAction::Confirm, cx);
+            self.focus,
+            cx.listener(|this, _event, _window, cx| {
+                this.begin_exit(false, cx);
                 cx.stop_propagation();
             }),
-        )
-    }
-
-    fn render_lucide_icon(icon: LucideIcon, size: f32, color: gpui::Rgba) -> AnyElement {
-        svg()
-            .path(icon.path())
-            .size(px(size))
-            .text_color(color)
+            cx.listener(|this, _event, _window, cx| {
+                this.begin_exit(true, cx);
+                cx.stop_propagation();
+            }),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .child(dialog)
+            .when(!is_visible, settings_dialog_inert_overlay)
             .into_any_element()
     }
 
@@ -351,88 +333,12 @@ impl AiSettingsConfirm {
     }
 
     fn render_ai_provider_key_remove_confirm_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_visible = self.presence.phase() == ExitPhase::Visible;
-        dismissible_dialog_backdrop()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    // Tauri provider-key removal uses the shared confirm
-                    // dialog; outside close cancels the pending removal.
-                    this.begin_exit(false, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(oxideterm_gpui_ui::motion::form_transition(
-                &self.tokens,
-                "ai-provider-key-remove-form",
-                dialog_content(&self.tokens)
-                    .w(px(AI_KEY_REMOVE_DIALOG_WIDTH))
-                    .max_w(relative(0.92))
-                    .rounded(px(self.tokens.radii.lg))
-                    .border_color(rgba((self.tokens.ui.border << 8) | 0x99))
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(12.0))
-                            .px(px(24.0))
-                            .pt(px(24.0))
-                            .pb(px(16.0))
-                            .child(
-                                div()
-                                    .size(px(AI_CONFIRM_ICON_WRAP))
-                                    .rounded(px(AI_CONFIRM_ICON_WRAP / 2.0))
-                                    .border_1()
-                                    .border_color(rgba((self.tokens.ui.error << 8) | 0x33))
-                                    .bg(rgba((self.tokens.ui.error << 8) | 0x1a))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Self::render_lucide_icon(
-                                        LucideIcon::AlertTriangle,
-                                        AI_CONFIRM_ICON,
-                                        rgb(self.tokens.ui.error),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_align(gpui::TextAlign::Center)
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .line_height(px(20.0))
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(self.i18n.t("settings_view.ai.remove_confirm")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .border_t_1()
-                            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-                            .child(self.split_confirm_footer_action_button(
-                                self.i18n.t("common.actions.cancel"),
-                                ConfirmDialogAction::Cancel,
-                                false,
-                                true,
-                                cx,
-                            ))
-                            .child(self.split_confirm_footer_action_button(
-                                self.i18n.t("settings_view.ai.remove"),
-                                ConfirmDialogAction::Confirm,
-                                true,
-                                false,
-                                cx,
-                            )),
-                    ),
-                is_visible,
-            ))
-            .when(!is_visible, settings_dialog_inert_overlay)
-            .into_any_element()
+        self.render_destructive_confirm_dialog(
+            "ai-provider-key-remove-confirm",
+            self.i18n.t("settings_view.ai.remove_confirm"),
+            self.i18n.t("settings_view.ai.remove"),
+            cx,
+        )
     }
 
     fn render_ai_provider_remove_confirm_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -446,88 +352,12 @@ impl AiSettingsConfirm {
                 .t("settings_view.ai.remove_provider_confirm")
                 .replace("{{name}}", provider_name)
         };
-        let is_visible = self.presence.phase() == ExitPhase::Visible;
-        dismissible_dialog_backdrop()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    // Tauri remove-provider confirm is cancellable via
-                    // Dialog onOpenChange(false).
-                    this.begin_exit(false, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .child(oxideterm_gpui_ui::motion::form_transition(
-                &self.tokens,
-                "ai-provider-remove-form",
-                dialog_content(&self.tokens)
-                    .w(px(AI_KEY_REMOVE_DIALOG_WIDTH))
-                    .max_w(relative(0.92))
-                    .rounded(px(self.tokens.radii.lg))
-                    .border_color(rgba((self.tokens.ui.border << 8) | 0x99))
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(12.0))
-                            .px(px(24.0))
-                            .pt(px(24.0))
-                            .pb(px(16.0))
-                            .child(
-                                div()
-                                    .size(px(AI_CONFIRM_ICON_WRAP))
-                                    .rounded(px(AI_CONFIRM_ICON_WRAP / 2.0))
-                                    .border_1()
-                                    .border_color(rgba((self.tokens.ui.error << 8) | 0x33))
-                                    .bg(rgba((self.tokens.ui.error << 8) | 0x1a))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Self::render_lucide_icon(
-                                        LucideIcon::AlertTriangle,
-                                        AI_CONFIRM_ICON,
-                                        rgb(self.tokens.ui.error),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_align(gpui::TextAlign::Center)
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .line_height(px(20.0))
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(title),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .border_t_1()
-                            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-                            .child(self.split_confirm_footer_action_button(
-                                self.i18n.t("common.actions.cancel"),
-                                ConfirmDialogAction::Cancel,
-                                false,
-                                true,
-                                cx,
-                            ))
-                            .child(self.split_confirm_footer_action_button(
-                                self.i18n.t("settings_view.ai.remove"),
-                                ConfirmDialogAction::Confirm,
-                                true,
-                                false,
-                                cx,
-                            )),
-                    ),
-                is_visible,
-            ))
-            .when(!is_visible, settings_dialog_inert_overlay)
-            .into_any_element()
+        self.render_destructive_confirm_dialog(
+            "ai-provider-remove-confirm",
+            title,
+            self.i18n.t("settings_view.ai.remove"),
+            cx,
+        )
     }
 }
 
