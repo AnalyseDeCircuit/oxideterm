@@ -927,3 +927,126 @@ fn ai_snapshot_ignores_panel_tmux_snapshot_owned_by_sudo_user(cx: &mut gpui::Tes
         assert!(!ai_value.to_string().contains("root-sess"));
     });
 }
+
+#[gpui::test]
+fn mux_sudo_submit_revalidates_saved_credential_eligibility(cx: &mut gpui::TestAppContext) {
+    struct MutableBridge {
+        eligible: std::sync::Mutex<Vec<MuxSudoCredentialChoice>>,
+        calls: std::sync::Mutex<Vec<(String, String)>>,
+    }
+
+    impl HostToolsSudoCredentials for MutableBridge {
+        fn saved_credentials(
+            &self,
+            _cx: &gpui::App,
+            _connection_id: &str,
+        ) -> Vec<MuxSudoCredentialChoice> {
+            self.eligible.lock().unwrap().clone()
+        }
+
+        fn credential_password(
+            &self,
+            _cx: &gpui::App,
+            scope_id: &str,
+            credential_id: &str,
+        ) -> Option<Zeroizing<String>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((scope_id.to_owned(), credential_id.to_owned()));
+            Some(Zeroizing::new("stored-secret-pw".to_owned()))
+        }
+    }
+
+    let bridge = Arc::new(MutableBridge {
+        eligible: std::sync::Mutex::new(Vec::new()),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let (entity, _id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        bridge
+            .eligible
+            .lock()
+            .unwrap()
+            .push(MuxSudoCredentialChoice {
+                scope_id: "scope-a".into(),
+                credential_id: "cred-1".into(),
+                label: "Saved sudo".into(),
+                username_hint: Some("root".into()),
+            });
+        host.set_sudo_credentials_bridge(bridge.clone());
+        host.select_mux_user("bob", cx);
+        host.open_mux_sudo_dialog_inner("bob", None, cx);
+        host.select_mux_sudo_credential(Some(0), cx);
+
+        // Credential becomes ineligible (disabled or host pattern no longer
+        // matches) after the dialog captured its choices.
+        bridge.eligible.lock().unwrap().clear();
+        host.submit_mux_sudo_password(cx);
+        assert!(
+            bridge.calls.lock().unwrap().is_empty(),
+            "ineligible saved credential secret must never be fetched"
+        );
+        assert!(!host.host_tmux.user.sudo_passwords.contains_key("bob"));
+        assert_eq!(
+            host.ui.host_mux_sudo_dialog.as_ref().and_then(|d| d.error),
+            Some(MuxSudoFailure::PasswordRequired)
+        );
+
+        // Control: once eligibility is restored, the selected credential is
+        // fetched by its (scope_id, credential_id) pair.
+        bridge
+            .eligible
+            .lock()
+            .unwrap()
+            .push(MuxSudoCredentialChoice {
+                scope_id: "scope-a".into(),
+                credential_id: "cred-1".into(),
+                label: "Saved sudo".into(),
+                username_hint: Some("root".into()),
+            });
+        host.submit_mux_sudo_password(cx);
+        assert_eq!(
+            bridge.calls.lock().unwrap().as_slice(),
+            &[("scope-a".to_owned(), "cred-1".to_owned())]
+        );
+    });
+}
+
+#[gpui::test]
+fn failed_mux_sudo_verify_worker_releases_only_current_dialog(cx: &mut gpui::TestAppContext) {
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.open_mux_sudo_dialog_inner("bob", None, cx);
+        if let Some(dialog) = host.ui.host_mux_sudo_dialog.as_mut() {
+            dialog.submitting = true;
+            dialog.password = Zeroizing::new("unverified-draft".into());
+        }
+        let epoch = host.host_tmux.user.epoch;
+        let transport = host
+            .page_command_handle()
+            .and_then(|h| h.transport_identity());
+
+        // `None` represents join.await returning Err (panic or cancellation).
+        host.finish_mux_sudo_verify(&id, "bob", epoch, transport.clone(), None, cx);
+        {
+            let dialog = host.ui.host_mux_sudo_dialog.as_ref().unwrap();
+            assert!(!dialog.submitting);
+            assert!(dialog.error.is_some());
+            assert!(dialog.password.is_empty());
+        }
+
+        // Stale failure for an older attempt must leave a newer submitting
+        // dialog untouched.
+        host.host_tmux.user.epoch = host.host_tmux.user.epoch.wrapping_add(1);
+        if let Some(dialog) = host.ui.host_mux_sudo_dialog.as_mut() {
+            dialog.submitting = true;
+            dialog.error = None;
+        }
+        host.finish_mux_sudo_verify(&id, "bob", epoch, transport, None, cx);
+        let dialog = host.ui.host_mux_sudo_dialog.as_ref().unwrap();
+        assert!(dialog.submitting);
+        assert_eq!(dialog.error, None);
+    });
+}

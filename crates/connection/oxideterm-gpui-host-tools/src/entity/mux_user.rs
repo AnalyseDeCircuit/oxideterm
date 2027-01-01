@@ -655,11 +655,22 @@ impl HostToolsEntity {
             };
             let scope_id = choice.scope_id.clone();
             let credential_id = choice.credential_id.clone();
-            match self
-                .sudo_credentials
-                .as_ref()
-                .and_then(|bridge| bridge.credential_password(cx, &scope_id, &credential_id))
-            {
+            match self.sudo_credentials.as_ref().and_then(|bridge| {
+                // Choices captured when the dialog opened can go stale while it
+                // stays open (credential disabled, host patterns or scope edited).
+                // Re-check live eligibility before fetching the secret so a
+                // now-ineligible credential never sends its password here.
+                let still_eligible = bridge
+                    .saved_credentials(cx, &connection_id)
+                    .into_iter()
+                    .any(|current| {
+                        current.scope_id == scope_id && current.credential_id == credential_id
+                    });
+                if !still_eligible {
+                    return None;
+                }
+                bridge.credential_password(cx, &scope_id, &credential_id)
+            }) {
                 Some(password) => password,
                 None => {
                     if let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut() {
@@ -788,7 +799,7 @@ impl HostToolsEntity {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn finish_mux_sudo_verify(
+    pub(super) fn finish_mux_sudo_verify(
         &mut self,
         connection_id: &str,
         target_user: &str,
@@ -797,9 +808,6 @@ impl HostToolsEntity {
         result: Option<(Zeroizing<String>, Result<bool, MuxSudoFailure>)>,
         cx: &mut Context<Self>,
     ) {
-        let Some((password, outcome)) = result else {
-            return;
-        };
         let current_transport = self
             .page_command_handle()
             .and_then(|h| h.transport_identity());
@@ -807,6 +815,23 @@ impl HostToolsEntity {
             && self.host_tmux.user.host.as_deref() == Some(connection_id)
             && self.host_tmux.user.selected_user.as_deref() == Some(target_user)
             && current_transport == verify_transport;
+        let Some((password, outcome)) = result else {
+            if current {
+                // Verification worker panicked or was cancelled: release the
+                // still-current dialog for a retry instead of leaving Submit
+                // disabled. Stale join failures must not touch newer dialogs.
+                if let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut()
+                    && dialog.target_user == target_user
+                {
+                    dialog.password.zeroize();
+                    dialog.submitting = false;
+                    dialog.error = Some(MuxSudoFailure::PasswordRequired);
+                    self.ui.focus_input(HostToolsTextInput::MuxSudoPassword);
+                }
+            }
+            cx.notify();
+            return;
+        };
         if !current {
             // `password` is Zeroizing and wipes on drop here.
             drop(password);
