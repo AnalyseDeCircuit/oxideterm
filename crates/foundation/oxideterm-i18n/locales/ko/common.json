@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "온라인 카탈로그 요청이 비활성화되었습니다. 로컬 .zip 또는 .tar.gz 플러그인 패키지를 가져와 설치하세요.",
     "wasm_runtime_unavailable": "이 OxideTerm 빌드에는 Wasm 플러그인 지원이 포함되어 있지 않습니다.",
     "empty_title": "설치된 플러그인",
-    "empty_description": "~/.oxideterm/plugins/에 플러그인 폴더를 넣어 시작하세요.",
+    "empty_description": "‘디렉토리 열기’를 클릭한 다음 압축을 푼 플러그인 폴더를 그 안에 넣으세요.",
     "footer": "{{count}}개 플러그인 설치됨",
     "active_count": "{{count}}개 활성",
     "by_author": "제작: {{author}}",

@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "オンラインカタログへの接続は無効です。ローカルの .zip または .tar.gz プラグインパッケージをインポートしてください。",
     "wasm_runtime_unavailable": "この OxideTerm ビルドでは Wasm プラグインはサポートされていません。",
     "empty_title": "インストール済みプラグイン",
-    "empty_description": "~/.oxideterm/plugins/ にプラグインフォルダを配置して始めましょう。",
+    "empty_description": "「ディレクトリを開く」をクリックし、展開したプラグインのフォルダをそこに配置してください。",
     "footer": "{{count}} 個のプラグインがインストール済み",
     "active_count": "{{count}} 個がアクティブ",
     "by_author": "作者：{{author}}",

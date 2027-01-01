@@ -1070,7 +1070,7 @@
     "offline_marketplace_desc": "Żądania do internetowego katalogu wtyczek są wyłączone. Użyj opcji Importuj pakiet, aby zainstalować lokalne archiwa .zip lub .tar.gz.",
     "wasm_runtime_unavailable": "Ta kompilacja OxideTerm nie zawiera obsługi wtyczek Wasm.",
     "empty_title": "Zainstalowane wtyczki",
-    "empty_description": "Umieść foldery wtyczek w katalogu ~/.oxideterm/plugins/, aby rozpocząć.",
+    "empty_description": "Kliknij „Otwórz katalog” i umieść w nim rozpakowany folder wtyczki.",
     "footer_one": "Zainstalowano {{count}} wtyczkę",
     "footer_few": "Zainstalowano {{count}} wtyczki",
     "footer_many": "Zainstalowano {{count}} wtyczek",

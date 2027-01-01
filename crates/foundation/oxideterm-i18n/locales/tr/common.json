@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "Çevrimiçi eklenti kataloğu istekleri devre dışı. Yerel .zip veya .tar.gz eklenti arşivlerini yüklemek için Paket İçe Aktar'ı kullanın.",
     "wasm_runtime_unavailable": "Bu OxideTerm derlemesi Wasm eklenti desteğini içermiyor.",
     "empty_title": "Yüklü Eklentiler",
-    "empty_description": "Başlamak için eklenti klasörlerini ~/.oxideterm/plugins/ dizinine yerleştirin.",
+    "empty_description": "“Dizini Aç”a tıklayın ve arşivden çıkardığınız eklenti klasörünü buraya yerleştirin.",
     "footer": "{{count}} eklenti yüklü",
     "active_count": "{{count}} etkin",
     "by_author": "{{author}} tarafından",

@@ -59,28 +59,23 @@ impl WorkspaceApp {
     }
 
     pub(super) fn confirm_native_plugin_local_install(&mut self, cx: &mut Context<Self>) {
-        if self.plugin_entity.read(cx).manager_operation_in_flight() {
-            return;
-        }
-        let pending =
-            self.update_plugin_manager_state(cx, |manager| manager.pending_local_install.take());
-        let Some(pending) = pending else {
+        let Some(pending) = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.begin_local_package_install(&self.i18n)
+        }) else {
             return;
         };
-        let plugin_id = pending.preview.manifest.id.clone();
-        let plugin_name = pending.preview.manifest.name.clone();
-        let sha256 = pending.preview.sha256.clone();
+        let plugin_id = pending.preview.manifest.id.as_str();
         let overwrite = pending.installed_version.is_some();
 
         if overwrite {
-            self.stop_acp_plugin(Some(&plugin_id), cx);
+            self.stop_acp_plugin(Some(plugin_id), cx);
             self.ai.acp.update(cx, |entity, _cx| {
-                entity.begin_plugin_update(Some(&plugin_id))
+                entity.begin_plugin_update(Some(plugin_id))
             });
         }
         let mut retired_desktops = if overwrite {
             self.remote_desktop.update(cx, |desktops, cx| {
-                desktops.stop_plugins(Some(&plugin_id), cx)
+                desktops.stop_plugins(Some(plugin_id), cx)
             })
         } else {
             Vec::new()
@@ -93,32 +88,15 @@ impl WorkspaceApp {
         }
         if overwrite {
             if let Some(worker) = self.plugin_entity.update(cx, |plugins, _| {
-                plugins.retire_security_key(Some(&plugin_id))
+                plugins.retire_security_key(Some(plugin_id))
             }) {
                 retired_desktops.push(worker);
             }
         }
         let settings_path = self.settings_store.path().to_path_buf();
-        let message = self.i18n.t("plugin.installing");
-        self.update_plugin_manager_state(cx, |manager| {
-            manager.active_install = Some(NativePluginInstallTarget {
-                expected_id: Some(plugin_id.clone()),
-                name: Some(plugin_name),
-            });
-            manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
-            manager.section_list_state.splice(0..1, 1);
+        self.plugin_entity.update(cx, |plugins, _| {
+            plugins.commit_local_package_install(settings_path, pending, retired_desktops);
         });
-        let started = self.plugin_entity.update(cx, |plugins, _| {
-            plugins.start_local_package_install(
-                settings_path,
-                plugin_id,
-                sha256,
-                pending.package_bytes,
-                overwrite,
-                retired_desktops,
-            )
-        });
-        debug_assert!(started, "manager operation gate changed before start");
         cx.notify();
     }
 

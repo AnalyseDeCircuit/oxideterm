@@ -2,8 +2,8 @@ mod operations;
 use super::*;
 pub(super) use oxideterm_gpui_plugins::plugin_manager::NativePluginManagerTab;
 use oxideterm_gpui_plugins::plugin_manager::{
-    ManagerStyle, NativePluginInstallTarget, NativePluginManagerOperationStatus,
-    NativePluginManagerState, NativePluginMarketplaceLoadState,
+    ManagerStyle, NativePluginManagerOperationStatus, NativePluginManagerState,
+    NativePluginMarketplaceLoadState,
     view::{ManagerControl, ManagerFrame, ManagerHost, ManagerRequest, ManagerTooltip},
 };
 pub(in crate::workspace) use oxideterm_gpui_settings_view::plugin_manager::PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX;
@@ -589,6 +589,7 @@ fn configure_plugin_manager_external_bridge(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxideterm_gpui_plugins::plugin_manager::NativePluginInstallTarget;
     #[gpui::test]
     fn plugin_manager_fields_receive_platform_text(cx: &mut gpui::TestAppContext) {
         use crate::workspace::session_manager::tests::isolated_workspace_fixture;

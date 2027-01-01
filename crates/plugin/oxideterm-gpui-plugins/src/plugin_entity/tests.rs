@@ -474,6 +474,63 @@ fn install_queue_serializes_requests_and_continues_after_failure(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn confirmed_local_package_installs_once_and_releases_the_manager(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = directory.path().join("settings.json");
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
+    let entity = cx.new(|cx| {
+        PluginWorkspaceEntity::new(
+            runtime.clone(),
+            plugin_host::NativePluginRegistry::discover(&settings),
+            cx,
+        )
+    });
+    let i18n = I18n::new(Locale::En);
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../editor/oxideterm-editor-syntax/tests/fixtures/elixir.zip");
+    let wake = entity.update(cx, |entity, _| {
+        assert!(entity.start_local_package_inspect(package));
+        entity.manager_delivery_tx.wake()
+    });
+    let apply_next = |cx: &mut TestAppContext| {
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), wake.wait())
+                .await
+                .unwrap();
+        });
+        entity.update(cx, |entity, cx| {
+            entity.drain_manager_deliveries(cx);
+            entity.apply_manager_deliveries(&settings, &i18n, cx);
+        });
+    };
+    apply_next(cx);
+    let id = "com.oxideterm.language.elixir";
+    entity.update(cx, |entity, _| {
+        let pending = entity.begin_local_package_install(&i18n).unwrap();
+        assert!(entity.plugin_change_in_flight(id));
+        assert!(entity.begin_local_package_install(&i18n).is_none());
+        entity.commit_local_package_install(settings.clone(), pending, Vec::new());
+    });
+    apply_next(cx);
+    entity.update(cx, |entity, _| {
+        assert!(!entity.manager_operation_in_flight());
+        assert!(entity.manager_state.pending_local_install.is_none());
+        assert!(
+            entity
+                .registry()
+                .plugins()
+                .iter()
+                .any(|p| p.manifest.id == id)
+        );
+    });
+}
+
+#[gpui::test]
 fn manager_operation_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
     let runtime = Arc::new(
         tokio::runtime::Builder::new_current_thread()

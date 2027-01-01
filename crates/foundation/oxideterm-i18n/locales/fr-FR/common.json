@@ -1064,7 +1064,7 @@
     "offline_marketplace_desc": "Les requêtes vers le catalogue en ligne sont désactivées. Importez une archive locale .zip ou .tar.gz.",
     "wasm_runtime_unavailable": "Cette version d’OxideTerm ne prend pas en charge les extensions Wasm.",
     "empty_title": "Extensions installées",
-    "empty_description": "Placez les dossiers d'extensions dans ~/.oxideterm/plugins/ pour commencer.",
+    "empty_description": "Cliquez sur « Ouvrir le dossier » et déposez-y le dossier de l’extension décompressée.",
     "footer_one": "{{count}} extension installée",
     "footer": "{{count}} extensions installées",
     "active_count_one": "{{count}} active",

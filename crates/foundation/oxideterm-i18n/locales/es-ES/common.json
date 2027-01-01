@@ -1064,7 +1064,7 @@
     "offline_marketplace_desc": "Las solicitudes al catálogo en línea están desactivadas. Usa Importar paquete para instalar archivos locales .zip o .tar.gz.",
     "wasm_runtime_unavailable": "Esta compilación de OxideTerm no incluye compatibilidad con complementos Wasm.",
     "empty_title": "Complementos instalados",
-    "empty_description": "Coloque carpetas de complementos en ~/.oxideterm/plugins/ para comenzar.",
+    "empty_description": "Haz clic en «Abrir directorio» y coloca allí la carpeta del complemento descomprimido.",
     "footer_one": "{{count}} complemento instalado",
     "footer": "{{count}} complementos instalados",
     "active_count_one": "{{count}} activo",

@@ -577,19 +577,37 @@ impl PluginWorkspaceEntity {
         true
     }
 
-    pub fn start_local_package_install(
+    /// Reserve the installer before retiring any running providers. An active
+    /// install is itself part of the gate, so check it only before claiming it.
+    pub fn begin_local_package_install(
+        &mut self,
+        i18n: &I18n,
+    ) -> Option<plugin_manager::NativePluginPendingLocalInstall> {
+        if self.manager_operation_in_flight() || self.release_shutdown_started {
+            return None;
+        }
+        let pending = self.manager_state.pending_local_install.take()?;
+        self.manager_operation_in_flight = true;
+        self.manager_state.active_install = Some(plugin_manager::NativePluginInstallTarget {
+            expected_id: Some(pending.preview.manifest.id.clone()),
+            name: Some(pending.preview.manifest.name.clone()),
+        });
+        self.manager_state.operation_status =
+            plugin_manager::NativePluginManagerOperationStatus::Busy(i18n.t("plugin.installing"));
+        self.manager_state.section_list_state.splice(0..1, 1);
+        Some(pending)
+    }
+
+    pub fn commit_local_package_install(
         &mut self,
         settings_path: PathBuf,
-        expected_id: String,
-        sha256: String,
-        package_bytes: Zeroizing<Vec<u8>>,
-        overwrite: bool,
+        pending: plugin_manager::NativePluginPendingLocalInstall,
         retired_desktops: Vec<std::thread::JoinHandle<()>>,
-    ) -> bool {
-        if self.manager_operation_in_flight() || self.release_shutdown_started {
-            return false;
-        }
-        self.manager_operation_in_flight = true;
+    ) {
+        let expected_id = pending.preview.manifest.id;
+        let sha256 = pending.preview.sha256;
+        let package_bytes = pending.package_bytes;
+        let overwrite = pending.installed_version.is_some();
         self.remote_desktop_install_pending = self
             .registry
             .plugins()
@@ -667,7 +685,6 @@ impl PluginWorkspaceEntity {
                 },
             );
         });
-        true
     }
 
     pub fn start_update_check(

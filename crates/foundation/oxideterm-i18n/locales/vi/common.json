@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "Các yêu cầu danh mục trực tuyến đã bị tắt. Dùng Nhập gói cục bộ để cài tệp .zip hoặc .tar.gz.",
     "wasm_runtime_unavailable": "Bản dựng OxideTerm này không hỗ trợ plugin Wasm.",
     "empty_title": "Plugin đã cài đặt",
-    "empty_description": "Đặt thư mục plugin vào ~/.oxideterm/plugins/ để bắt đầu.",
+    "empty_description": "Nhấp vào “Mở thư mục” rồi đặt thư mục plugin đã giải nén vào đó.",
     "footer": "Đã cài đặt {{count}} plugin",
     "active_count": "{{count}} đang hoạt động",
     "by_author": "bởi {{author}}",

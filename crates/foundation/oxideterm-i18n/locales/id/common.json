@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "Permintaan katalog plugin daring dinonaktifkan. Gunakan Impor Paket untuk memasang arsip plugin lokal .zip atau .tar.gz.",
     "wasm_runtime_unavailable": "Build OxideTerm ini tidak menyertakan dukungan plugin Wasm.",
     "empty_title": "Plugin Terpasang",
-    "empty_description": "Letakkan folder plugin di ~/.oxideterm/plugins/ untuk memulai.",
+    "empty_description": "Klik “Buka Direktori” lalu letakkan folder plugin yang telah diekstrak di sana.",
     "footer": "{{count}} plugin terpasang",
     "active_count": "{{count}} aktif",
     "by_author": "oleh {{author}}",

@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "已停用線上外掛目錄請求，可直接點選下方按鈕匯入本機 .zip 或 .tar.gz 外掛安裝套件。",
     "wasm_runtime_unavailable": "此 OxideTerm 建置不包含 Wasm 外掛支援。",
     "empty_title": "已安裝外掛",
-    "empty_description": "將外掛資料夾放入 ~/.oxideterm/plugins/ 即可開始使用。",
+    "empty_description": "按一下「開啟目錄」，將解壓縮後的外掛資料夾放入其中。",
     "footer": "已安裝 {{count}} 個外掛",
     "active_count": "{{count}} 個活躍",
     "by_author": "作者：{{author}}",

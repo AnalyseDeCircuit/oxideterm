@@ -1058,7 +1058,7 @@
     "offline_marketplace_desc": "已禁用在线插件目录请求，可直接点击下方按钮导入本地 .zip 或 .tar.gz 插件安装包。",
     "wasm_runtime_unavailable": "此 OxideTerm 构建不包含 Wasm 插件支持。",
     "empty_title": "已安装插件",
-    "empty_description": "将插件文件夹放入 ~/.oxideterm/plugins/ 即可开始使用。",
+    "empty_description": "点击“打开目录”，将解压后的插件文件夹放入其中。",
     "footer": "已安装 {{count}} 个插件",
     "active_count": "{{count}} 个活跃",
     "by_author": "作者：{{author}}",

@@ -1064,7 +1064,7 @@
     "offline_marketplace_desc": "Online-Kataloganfragen sind deaktiviert. Importieren Sie lokale .zip- oder .tar.gz-Plugin-Archive.",
     "wasm_runtime_unavailable": "Dieser OxideTerm-Build enthält keine Unterstützung für Wasm-Plugins.",
     "empty_title": "Installierte Plugins",
-    "empty_description": "Legen Sie Plugin-Ordner in ~/.oxideterm/plugins/ ab, um loszulegen.",
+    "empty_description": "Klicke auf „Verzeichnis öffnen“ und lege den entpackten Plugin-Ordner dort ab.",
     "footer_one": "{{count}} Plugin installiert",
     "footer": "{{count}} Plugins installiert",
     "active_count_one": "{{count}} aktiv",

@@ -1064,7 +1064,7 @@
     "offline_marketplace_desc": "Online plugin catalog requests are disabled. Use Import Package to install local .zip or .tar.gz plugin archives.",
     "wasm_runtime_unavailable": "This OxideTerm build does not include Wasm plugin support.",
     "empty_title": "Installed Plugins",
-    "empty_description": "Place plugin folders in ~/.oxideterm/plugins/ to get started.",
+    "empty_description": "Click “Open Directory” and place the extracted plugin folder there.",
     "footer_one": "{{count}} plugin installed",
     "footer": "{{count}} plugins installed",
     "active_count_one": "{{count}} active",
