@@ -786,6 +786,7 @@ impl HostToolsEntity {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn finish_mux_sudo_verify(
         &mut self,
         connection_id: &str,
