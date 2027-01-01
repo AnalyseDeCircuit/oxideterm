@@ -3701,6 +3701,70 @@ fn declarative_component_schema_accepts_shared_components_and_rejects_unsafe_sha
     .unwrap();
     assert!(validate_native_plugin_declarative_ui_schema(&expanded_workbench).is_ok());
 
+    let interactive_v2 = runtime_declarative_ui_schema(&serde_json::json!({
+        "componentVersion": 1,
+        "kind": "workbench",
+        "controls": [
+            { "kind": "split", "id": "main-split", "resizable": true, "minSize": 180, "maxSize": 520, "sidebarWidth": 260, "children": [
+                { "kind": "scroll", "id": "nav-scroll", "size": "fill", "children": [
+                    { "kind": "contextMenu", "id": "nav-menu", "menuItems": [
+                        { "id": "refresh", "label": "Refresh", "icon": "refresh-cw" },
+                        { "divider": true },
+                        { "id": "delete", "label": "Delete", "tone": "danger" }
+                    ], "children": [
+                        { "kind": "menuButton", "id": "actions", "label": "Actions", "menuItems": [
+                            { "id": "new", "label": "New" }
+                        ] }
+                    ] }
+                ] },
+                { "kind": "grid", "minColWidth": 200, "children": [
+                    { "kind": "chart", "id": "cpu", "variant": "line", "unit": "%", "colSpan": 2,
+                      "series": [{ "label": "CPU", "tone": "accent", "values": [12.5, 48.0, 31.2] }] }
+                ] }
+            ] },
+            { "kind": "drawer", "id": "details", "label": "Details", "side": "right", "open": true, "children": [
+                { "kind": "markdown", "text": "Inspect" }
+            ] },
+            { "kind": "modal", "id": "confirm-edit", "label": "Edit", "open": false, "children": [
+                { "kind": "divider" }
+            ] }
+        ]
+    }))
+    .unwrap();
+    assert!(validate_native_plugin_declarative_ui_schema(&interactive_v2).is_ok());
+
+    for (invalid_control, expected) in [
+        (
+            serde_json::json!({ "kind": "menuButton", "id": "m", "menuItems": [] }),
+            "requires menuItems",
+        ),
+        (
+            serde_json::json!({ "kind": "chart", "id": "c", "series": [] }),
+            "requires series",
+        ),
+        (
+            serde_json::json!({ "kind": "split", "id": "s", "resizable": true, "minSize": 400, "maxSize": 200 }),
+            "minSize/maxSize",
+        ),
+        (
+            serde_json::json!({ "kind": "drawer", "id": "d", "side": "top" }),
+            "\"left\" or \"right\"",
+        ),
+    ] {
+        let invalid = runtime_declarative_ui_schema(&serde_json::json!({
+            "componentVersion": 1,
+            "kind": "form",
+            "controls": [invalid_control]
+        }))
+        .unwrap();
+        assert!(
+            validate_native_plugin_declarative_ui_schema(&invalid)
+                .unwrap_err()
+                .contains(expected),
+            "expected error containing {expected}"
+        );
+    }
+
     let unsupported_version = runtime_declarative_ui_schema(&serde_json::json!({
         "componentVersion": 2,
         "kind": "form",

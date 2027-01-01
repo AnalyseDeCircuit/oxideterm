@@ -3,6 +3,12 @@
 
 use super::*;
 use std::rc::Rc;
+pub(super) struct PluginRowCallbacks {
+    pub on_select: Rc<dyn Fn(u64, serde_json::Value, &mut App)>,
+    pub on_activate: Rc<dyn Fn(serde_json::Value, &mut App)>,
+    pub on_context_menu: Option<Rc<dyn Fn(serde_json::Value, Point<Pixels>, &mut App)>>,
+}
+
 pub struct ControlStyle {
     pub tokens: ThemeTokens,
 }
@@ -180,7 +186,8 @@ impl ControlStyle {
             .into_any_element()
     }
 
-    pub fn render_native_plugin_table_control(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_native_plugin_table_control(
         &self,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         key: Option<u64>,
@@ -188,8 +195,11 @@ impl ControlStyle {
         rows: Arc<Vec<serde_json::Value>>,
         selected: serde_json::Value,
         focus: Option<FocusHandle>,
-        owner: Rc<dyn Fn(u64, serde_json::Value, &mut App)>,
+        callbacks: PluginRowCallbacks,
     ) -> AnyElement {
+        let owner = callbacks.on_select;
+        let on_activate = callbacks.on_activate;
+        let on_context_menu = callbacks.on_context_menu;
         let row_count = rows.len();
         let metrics = oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&self.tokens);
         let spec =
@@ -204,6 +214,7 @@ impl ControlStyle {
         let colors = native_plugin_table_colors(&self.tokens);
         let tokens = self.tokens;
         let keyboard_owner = owner.clone();
+        let keyboard_activate = on_activate.clone();
         let selectable = control.selectable && !control.disabled && !control.loading;
         let row_key = control.row_key.clone();
         let keyboard_rows = rows.clone();
@@ -262,19 +273,33 @@ impl ControlStyle {
                     metrics,
                     identity == selected && !identity.is_null(),
                 );
-                if let Some(key) = key.filter(|_| selectable) {
+                if let Some(key) = key.filter(|_| selectable || on_context_menu.is_some()) {
                     let owner = owner.clone();
+                    let activate = on_activate.clone();
+                    let context_menu = on_context_menu.clone();
                     let focus = row_focus.clone();
+                    let menu_identity = identity.clone();
                     div()
                         .id(("plugin-table-row", index))
-                        .cursor_pointer()
+                        .when(selectable, |row| row.cursor_pointer())
                         .child(element)
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            if let Some(focus) = &focus {
-                                window.focus(focus, cx);
-                            }
-                            owner(key, identity.clone(), cx);
-                            cx.stop_propagation();
+                        .when(selectable, |row| {
+                            row.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                if let Some(focus) = &focus {
+                                    window.focus(focus, cx);
+                                }
+                                owner(key, identity.clone(), cx);
+                                if event.click_count >= 2 {
+                                    activate(identity.clone(), cx);
+                                }
+                                cx.stop_propagation();
+                            })
+                        })
+                        .when_some(context_menu, |row, menu| {
+                            row.on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                                menu(menu_identity.clone(), event.position, cx);
+                                cx.stop_propagation();
+                            })
                         })
                         .into_any_element()
                 } else {
@@ -291,6 +316,13 @@ impl ControlStyle {
                         keyboard_row_key.as_ref().and_then(|field| row.get(field))
                             == Some(&keyboard_selected)
                     });
+                    if event.keystroke.key == "enter" {
+                        if !keyboard_selected.is_null() {
+                            keyboard_activate(keyboard_selected.clone(), cx);
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
                     let index = match event.keystroke.key.as_str() {
                         "up" => current.unwrap_or(0).saturating_sub(1),
                         "down" => current
@@ -337,7 +369,8 @@ impl ControlStyle {
             .into_any_element()
     }
 
-    pub fn render_native_plugin_list_control(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_native_plugin_list_control(
         &self,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         key: Option<u64>,
@@ -345,8 +378,11 @@ impl ControlStyle {
         rows: Arc<Vec<serde_json::Value>>,
         selected: serde_json::Value,
         focus: Option<FocusHandle>,
-        owner: Rc<dyn Fn(u64, serde_json::Value, &mut App)>,
+        callbacks: PluginRowCallbacks,
     ) -> AnyElement {
+        let owner = callbacks.on_select;
+        let on_activate = callbacks.on_activate;
+        let on_context_menu = callbacks.on_context_menu;
         let row_count = rows.len();
         let has_subtitles = rows
             .iter()
@@ -393,19 +429,33 @@ impl ControlStyle {
                     .unwrap_or_default();
                 let is_selected = selectable && identity == selected && !identity.is_null();
                 let element = native_plugin_list_row_element(row, tokens, is_selected);
-                if let Some(key) = key.filter(|_| selectable) {
+                if let Some(key) = key.filter(|_| selectable || on_context_menu.is_some()) {
                     let owner = owner.clone();
+                    let activate = on_activate.clone();
+                    let context_menu = on_context_menu.clone();
                     let focus = row_focus.clone();
+                    let menu_identity = identity.clone();
                     div()
                         .id(("plugin-list-row", index))
-                        .cursor_pointer()
+                        .when(selectable, |row| row.cursor_pointer())
                         .child(element)
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            if let Some(focus) = &focus {
-                                window.focus(focus, cx);
-                            }
-                            owner(key, identity.clone(), cx);
-                            cx.stop_propagation();
+                        .when(selectable, |row| {
+                            row.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                if let Some(focus) = &focus {
+                                    window.focus(focus, cx);
+                                }
+                                owner(key, identity.clone(), cx);
+                                if event.click_count >= 2 {
+                                    activate(identity.clone(), cx);
+                                }
+                                cx.stop_propagation();
+                            })
+                        })
+                        .when_some(context_menu, |row, menu| {
+                            row.on_mouse_down(MouseButton::Right, move |event, _window, cx| {
+                                menu(menu_identity.clone(), event.position, cx);
+                                cx.stop_propagation();
+                            })
                         })
                         .into_any_element()
                 } else {
@@ -751,7 +801,7 @@ impl ControlStyle {
     }
 }
 
-fn native_plugin_layout_gap(tokens: &ThemeTokens, gap: Option<&str>) -> f32 {
+pub(super) fn native_plugin_layout_gap(tokens: &ThemeTokens, gap: Option<&str>) -> f32 {
     match gap {
         Some("none") => 0.0,
         Some("compact") => tokens.spacing.one,
@@ -792,7 +842,7 @@ fn native_plugin_ui_status_tone(tone: Option<&str>) -> oxideterm_gpui_ui::Status
     }
 }
 
-fn native_plugin_ui_tone_color(tokens: &ThemeTokens, tone: Option<&str>) -> u32 {
+pub(super) fn native_plugin_ui_tone_color(tokens: &ThemeTokens, tone: Option<&str>) -> u32 {
     match tone {
         Some("success") => tokens.ui.success,
         Some("warning") => tokens.ui.warning,
@@ -1241,11 +1291,12 @@ impl SchemaLayout<'_> {
         control: &plugin_host::NativePluginDeclarativeUiControl,
         in_horizontal: bool,
     ) -> AnyElement {
-        if !matches!(
+        let is_static_layout = matches!(
             control.kind.as_str(),
-            "stack" | "row" | "columns" | "split" | "actionRow" | "card" | "toolbar"
-        ) {
-            return (self.leaf)(
+            "stack" | "row" | "columns" | "grid" | "actionRow" | "card" | "toolbar"
+        ) || (control.kind == "split" && !control.resizable);
+        if !is_static_layout {
+            let leaf = (self.leaf)(
                 section_id,
                 control,
                 LeafLayout {
@@ -1253,6 +1304,7 @@ impl SchemaLayout<'_> {
                     in_horizontal,
                 },
             );
+            return apply_control_layout_constraints(leaf, control);
         }
         let gap = native_plugin_layout_gap(&self.tokens, control.gap.as_deref());
         let child_horizontal = matches!(control.kind.as_str(), "row" | "toolbar");
@@ -1298,6 +1350,32 @@ impl SchemaLayout<'_> {
                         .map(|child| div().min_w_0().flex_1().flex_basis(px(340.0)).child(child)),
                 )
                 .into_any_element(),
+            "grid" => {
+                let min_col = control
+                    .min_col_width
+                    .map(|w| (w as f32).clamp(120.0, 640.0))
+                    .unwrap_or(220.0);
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_stretch()
+                    .gap(px(gap))
+                    .children(children.into_iter().enumerate().map(|(idx, child)| {
+                        let span = control
+                            .children
+                            .get(idx)
+                            .and_then(|c| c.col_span)
+                            .unwrap_or(1)
+                            .clamp(1, 4) as f32;
+                        let basis = min_col * span + gap * (span - 1.0);
+                        let mut cell = div().min_w_0().flex_basis(px(basis)).child(child);
+                        cell.style().flex_grow = Some(span);
+                        cell
+                    }))
+                    .into_any_element()
+            }
             "split" => {
                 let vertical = control.direction.as_deref() == Some("vertical");
                 let fill = control.size.as_deref() == Some("fill");
@@ -1388,7 +1466,7 @@ impl SchemaLayout<'_> {
                 .into_any_element()
             }
             "row" => {
-                let row = div()
+                let mut row = div()
                     .w_full()
                     .min_w_0()
                     .flex()
@@ -1396,11 +1474,8 @@ impl SchemaLayout<'_> {
                     .flex_wrap()
                     .gap(px(gap))
                     .children(children);
-                if has_labeled_form_child {
-                    row.items_end().into_any_element()
-                } else {
-                    row.items_center().into_any_element()
-                }
+                row = apply_flex_alignment(row, control, has_labeled_form_child);
+                row.into_any_element()
             }
             "card" => {
                 let mut card = oxideterm_gpui_ui::semantic_surface(
@@ -1465,13 +1540,14 @@ impl SchemaLayout<'_> {
                 }
             }
             _ => {
-                let stack = div()
+                let mut stack = div()
                     .w_full()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(gap))
                     .children(children);
+                stack = apply_flex_alignment(stack, control, false);
                 if control.size.as_deref() == Some("fill") {
                     stack.flex_1().min_h_0().overflow_hidden()
                 } else {
@@ -1480,6 +1556,7 @@ impl SchemaLayout<'_> {
                 .into_any_element()
             }
         };
+        let layout = apply_control_layout_constraints(layout, control);
         if !header_in_card && let Some(title) = &control.label {
             let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new().compact();
             if let Some(description) = &control.description {
@@ -1504,4 +1581,59 @@ impl SchemaLayout<'_> {
             layout
         }
     }
+}
+
+fn apply_flex_alignment(
+    mut container: Div,
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+    default_items_end: bool,
+) -> Div {
+    container = match control.align.as_deref() {
+        Some("start") => container.items_start(),
+        Some("center") => container.items_center(),
+        Some("end") => container.items_end(),
+        Some("stretch") => container.items_stretch(),
+        _ if control.kind == "row" => {
+            if default_items_end {
+                container.items_end()
+            } else {
+                container.items_center()
+            }
+        }
+        _ => container,
+    };
+    match control.justify.as_deref() {
+        Some("start") => container.justify_start(),
+        Some("center") => container.justify_center(),
+        Some("end") => container.justify_end(),
+        Some("between") => container.justify_between(),
+        Some("around") => container.justify_around(),
+        _ => container,
+    }
+}
+
+fn apply_control_layout_constraints(
+    element: AnyElement,
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> AnyElement {
+    let has_width = control.width.is_some();
+    let has_max_width = control.max_width.is_some();
+    let has_grow = control.flex_grow.is_some_and(|g| g.is_finite() && g >= 0.0);
+    // Avoid wrapping overlays or unconstrained controls so layout flex rules stay exact.
+    if (!has_width && !has_max_width && !has_grow)
+        || matches!(control.kind.as_str(), "modal" | "drawer")
+    {
+        return element;
+    }
+    let mut wrapper = div().min_w_0().child(element);
+    if let Some(width) = control.width.filter(|w| w.is_finite() && *w > 0.0) {
+        wrapper = wrapper.w(px(width as f32)).flex_none();
+    }
+    if let Some(max_width) = control.max_width.filter(|w| w.is_finite() && *w > 0.0) {
+        wrapper = wrapper.max_w(px(max_width as f32));
+    }
+    if let Some(grow) = control.flex_grow.filter(|g| g.is_finite() && *g >= 0.0) {
+        wrapper.style().flex_grow = Some(grow as f32);
+    }
+    wrapper.into_any_element()
 }

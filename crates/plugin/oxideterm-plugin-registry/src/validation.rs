@@ -1402,10 +1402,15 @@ fn validate_native_plugin_declarative_control_options(
         }
     }
     if let Some(direction) = control.direction.as_deref() {
+        let allowed = if control.kind == "scroll" {
+            &["horizontal", "vertical", "both"][..]
+        } else {
+            &["horizontal", "vertical"][..]
+        };
         validate_one_of(
             "runtime.declarativeUi.controls.direction",
             direction,
-            &["horizontal", "vertical"],
+            allowed,
         )?;
     }
     if control
@@ -1460,15 +1465,18 @@ fn validate_native_plugin_declarative_control_options(
     }
     if let Some(variant) = control.variant.as_deref() {
         let allowed = match control.kind.as_str() {
-            "button" | "iconButton" | "icon-button" => &[
+            "button" | "iconButton" | "icon-button" | "menuButton" | "menu-button" => &[
                 "default",
+                "primary",
                 "secondary",
                 "outline",
                 "ghost",
                 "destructive",
+                "danger",
                 "link",
             ][..],
             "card" => &["panel", "inset", "inspector"][..],
+            "chart" => &["line", "bar", "sparkline"][..],
             _ => &["default"][..],
         };
         validate_one_of("runtime.declarativeUi.controls.variant", variant, allowed)?;
@@ -1527,12 +1535,70 @@ fn validate_native_plugin_declarative_control_options(
             control.kind
         ));
     }
+    if matches!(
+        control.kind.as_str(),
+        "menuButton" | "menu-button" | "contextMenu" | "context-menu"
+    ) && control.menu_items.as_ref().is_none_or(Vec::is_empty)
+    {
+        return Err(format!(
+            "Runtime declarative UI control kind \"{}\" requires menuItems",
+            control.kind
+        ));
+    }
+    if let Some(items) = &control.menu_items {
+        for item in items {
+            if item.divider {
+                continue;
+            }
+            if item.id.trim().is_empty() || item.label.trim().is_empty() {
+                return Err(format!(
+                    "Runtime declarative UI control \"{}\" menuItems require non-empty id and label",
+                    control.kind
+                ));
+            }
+        }
+    }
+    if control.kind == "chart" {
+        let Some(series) = control.series.as_ref().filter(|s| !s.is_empty()) else {
+            return Err(
+                "Runtime declarative UI control kind \"chart\" requires series".to_string(),
+            );
+        };
+        for item in series {
+            if item.label.trim().is_empty() {
+                return Err("Runtime declarative UI chart series requires a label".to_string());
+            }
+            if item.values.iter().any(|v| !v.is_finite()) {
+                return Err(
+                    "Runtime declarative UI chart series values must be finite numbers".to_string(),
+                );
+            }
+        }
+    }
+    if let (Some(min), Some(max)) = (control.min_size, control.max_size)
+        && (!min.is_finite() || !max.is_finite() || min < 0.0 || min > max)
+    {
+        return Err(format!(
+            "Runtime declarative UI control \"{}\" has invalid minSize/maxSize bounds",
+            control.kind
+        ));
+    }
+    if let Some(side) = control.side.as_deref()
+        && !matches!(side, "left" | "right")
+    {
+        return Err(format!(
+            "Runtime declarative UI control \"{}\" side must be \"left\" or \"right\"",
+            control.kind
+        ));
+    }
     if !control.children.is_empty()
         && !matches!(
             control.kind.as_str(),
             "stack"
                 | "row"
                 | "columns"
+                | "grid"
+                | "scroll"
                 | "split"
                 | "actionRow"
                 | "card"
@@ -1540,6 +1606,10 @@ fn validate_native_plugin_declarative_control_options(
                 | "disclosure"
                 | "toolbar"
                 | "tabs"
+                | "contextMenu"
+                | "context-menu"
+                | "modal"
+                | "drawer"
         )
     {
         return Err(format!(
@@ -1591,6 +1661,12 @@ pub(crate) fn native_plugin_declarative_control_requires_id(kind: &str) -> bool 
             | "button"
             | "iconButton"
             | "icon-button"
+            | "menuButton"
+            | "menu-button"
+            | "contextMenu"
+            | "context-menu"
+            | "modal"
+            | "drawer"
     )
 }
 

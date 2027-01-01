@@ -291,3 +291,102 @@ fn connection_form_drafts_keep_secrets_out_of_saved_config_and_isolate_profiles(
         [("root/host".into(), serde_json::json!("other.local"))].into()
     );
 }
+
+#[test]
+fn interactive_split_menu_chart_and_localization_respect_bounds_and_cleanup() {
+    use super::{
+        PluginOpenMenu, PluginSplitDrag, interactive::chart_bounds, localize_native_plugin_schema,
+    };
+
+    let mut schema: crate::plugin_host::NativePluginDeclarativeUiSchema =
+        serde_json::from_value(serde_json::json!({
+            "translations": {
+                "zh-CN": {
+                    "refresh": "刷新",
+                    "cpu": "处理器",
+                    "pct": "%"
+                }
+            },
+            "controls": [
+                {
+                    "kind": "split",
+                    "id": "main",
+                    "resizable": true,
+                    "minSize": 160,
+                    "maxSize": 400,
+                    "sidebarWidth": 240
+                },
+                {
+                    "kind": "menuButton",
+                    "id": "ops",
+                    "menuItems": [{ "id": "r", "label": "@refresh" }]
+                },
+                {
+                    "kind": "chart",
+                    "id": "m",
+                    "unit": "@pct",
+                    "series": [{ "label": "@cpu", "values": [10.0, 42.5] }]
+                }
+            ]
+        }))
+        .unwrap();
+    localize_native_plugin_schema(&mut schema, oxideterm_i18n::Locale::ZhCn);
+    assert_eq!(
+        schema.controls[1].menu_items.as_ref().unwrap()[0].label,
+        "刷新"
+    );
+    assert_eq!(
+        schema.controls[2].series.as_ref().unwrap()[0].label,
+        "处理器"
+    );
+    assert_eq!(schema.controls[2].unit.as_deref(), Some("%"));
+
+    let mut ui = NativePluginUiState::default();
+    let split_ctx =
+        native_plugin_ui_control_context("plugin.demo", "tab", "dash", "root", &schema.controls[0]);
+    let split_key = ui.sync_control(split_ctx.clone(), &schema.controls[0], 1);
+    assert_eq!(ui.split_size(split_key, 240.0, 160.0, 400.0), 240.0);
+    ui.begin_split_drag(PluginSplitDrag {
+        control_key: split_key,
+        context: Some(split_ctx.clone()),
+        vertical: false,
+        start_pos: 240.0,
+        start_size: 240.0,
+        min_size: 160.0,
+        max_size: 400.0,
+    });
+    assert_eq!(
+        ui.update_split_drag(gpui::point(px(900.0), px(0.0))),
+        Some(400.0)
+    );
+    assert_eq!(ui.finish_split_drag().map(|(_, s)| s), Some(400.0));
+    ui.reset_split_size(split_key);
+    assert_eq!(ui.split_size(split_key, 240.0, 160.0, 400.0), 240.0);
+
+    let menu_ctx =
+        native_plugin_ui_control_context("plugin.demo", "tab", "dash", "root", &schema.controls[1]);
+    let menu_key = ui.sync_control(menu_ctx.clone(), &schema.controls[1], 1);
+    ui.open_menu_overlay(PluginOpenMenu {
+        control_key: menu_key,
+        context: menu_ctx,
+        event_name: "menuAction",
+        row_key: None,
+        position: gpui::point(px(10.0), px(20.0)),
+        items: schema.controls[1].menu_items.clone().unwrap(),
+    });
+    assert!(ui.open_menu.is_some());
+    // Stale generation drops both split size and open menu for removed controls.
+    ui.finish_surface_render("plugin.demo", "tab", "dash", 2);
+    assert!(ui.open_menu.is_none());
+
+    let flat = [crate::plugin_host::NativePluginDeclarativeUiChartSeries {
+        label: "flat".into(),
+        tone: None,
+        values: vec![5.0, 5.0],
+    }];
+    assert_eq!(chart_bounds(&flat), (0.0, 6.0));
+    assert_eq!(
+        chart_bounds(schema.controls[2].series.as_deref().unwrap()),
+        (10.0, 42.5)
+    );
+}

@@ -18,6 +18,7 @@ use std::{
 use zeroize::Zeroizing;
 mod controls;
 mod data_grid;
+mod interactive;
 mod text_area;
 mod text_workbench;
 pub mod view;
@@ -104,6 +105,27 @@ enum BatchTabStop {
     Action(FocusHandle),
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct PluginOpenMenu {
+    pub control_key: u64,
+    pub context: NativePluginUiControlContext,
+    pub event_name: &'static str,
+    pub row_key: Option<serde_json::Value>,
+    pub position: Point<Pixels>,
+    pub items: Vec<plugin_host::NativePluginDeclarativeUiMenuItem>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PluginSplitDrag {
+    pub control_key: u64,
+    pub context: Option<NativePluginUiControlContext>,
+    pub vertical: bool,
+    pub start_pos: f32,
+    pub start_size: f32,
+    pub min_size: f32,
+    pub max_size: f32,
+}
+
 #[derive(Default)]
 pub struct NativePluginUiState {
     controls: HashMap<u64, NativePluginUiControlState>,
@@ -115,6 +137,10 @@ pub struct NativePluginUiState {
     data_grids: HashMap<u64, data_grid::NativePluginDataGridEntry>,
     collapsed_sections: HashMap<u64, bool>,
     tree_expanded: HashMap<u64, HashSet<String>>,
+    split_sizes: HashMap<u64, f32>,
+    active_split_drag: Option<PluginSplitDrag>,
+    scroll_handles: HashMap<u64, ScrollHandle>,
+    pub(crate) open_menu: Option<PluginOpenMenu>,
     pub focused_input: Option<u64>,
     pub open_select: Option<u64>,
     select_window: Option<gpui::WindowId>,
@@ -506,6 +532,24 @@ impl NativePluginUiState {
             .retain(|key, _| self.controls.contains_key(key));
         self.tree_expanded
             .retain(|key, _| self.controls.contains_key(key));
+        self.split_sizes
+            .retain(|key, _| self.controls.contains_key(key));
+        self.scroll_handles
+            .retain(|key, _| self.controls.contains_key(key));
+        if self
+            .active_split_drag
+            .as_ref()
+            .is_some_and(|drag| !self.controls.contains_key(&drag.control_key))
+        {
+            self.active_split_drag = None;
+        }
+        if self
+            .open_menu
+            .as_ref()
+            .is_some_and(|menu| !self.controls.contains_key(&menu.control_key))
+        {
+            self.open_menu = None;
+        }
         self.workbenches
             .retain(|key, _| self.controls.contains_key(key));
         self.select_anchors
@@ -578,6 +622,71 @@ impl NativePluginUiState {
         };
         state.draft = NativePluginUiControlDraft::Value(value);
         true
+    }
+
+    pub(crate) fn split_size(
+        &self,
+        key: u64,
+        default_size: f32,
+        min_size: f32,
+        max_size: f32,
+    ) -> f32 {
+        self.split_sizes
+            .get(&key)
+            .copied()
+            .unwrap_or(default_size)
+            .clamp(min_size, max_size)
+    }
+
+    pub(crate) fn reset_split_size(&mut self, key: u64) {
+        self.split_sizes.remove(&key);
+    }
+
+    pub(crate) fn begin_split_drag(&mut self, drag: PluginSplitDrag) {
+        self.active_split_drag = Some(drag);
+    }
+
+    pub(crate) fn is_dragging_split(&self) -> Option<bool> {
+        self.active_split_drag.as_ref().map(|drag| drag.vertical)
+    }
+
+    pub(crate) fn update_split_drag(&mut self, position: Point<Pixels>) -> Option<f32> {
+        let drag = self.active_split_drag.as_ref()?;
+        let cursor = if drag.vertical {
+            f32::from(position.y)
+        } else {
+            f32::from(position.x)
+        };
+        let next =
+            (drag.start_size + (cursor - drag.start_pos)).clamp(drag.min_size, drag.max_size);
+        let prev = self.split_sizes.insert(drag.control_key, next);
+        (prev != Some(next)).then_some(next)
+    }
+
+    pub(crate) fn finish_split_drag(
+        &mut self,
+    ) -> Option<(Option<NativePluginUiControlContext>, f32)> {
+        let drag = self.active_split_drag.take()?;
+        let final_size = self
+            .split_sizes
+            .get(&drag.control_key)
+            .copied()
+            .unwrap_or(drag.start_size)
+            .clamp(drag.min_size, drag.max_size);
+        Some((drag.context, final_size))
+    }
+
+    pub(crate) fn scroll_handle(&mut self, key: u64) -> ScrollHandle {
+        self.scroll_handles.entry(key).or_default().clone()
+    }
+
+    pub(crate) fn open_menu_overlay(&mut self, menu: PluginOpenMenu) {
+        self.open_select = None;
+        self.open_menu = Some(menu);
+    }
+
+    pub(crate) fn close_menu_overlay(&mut self) -> bool {
+        self.open_menu.take().is_some()
     }
 }
 
@@ -728,6 +837,27 @@ pub fn localize_native_plugin_schema(
             }
             for s in c.secret_scope.iter_mut().flatten() {
                 text(s, messages);
+            }
+            if let Some(items) = &mut c.menu_items {
+                for item in items {
+                    text(&mut item.label, messages);
+                    if let Some(shortcut) = &mut item.shortcut {
+                        text(shortcut, messages);
+                    }
+                }
+            }
+            if let Some(series) = &mut c.series {
+                for item in series {
+                    text(&mut item.label, messages);
+                }
+            }
+            if let Some(categories) = &mut c.categories {
+                for category in categories {
+                    text(category, messages);
+                }
+            }
+            if let Some(unit) = &mut c.unit {
+                text(unit, messages);
             }
             if !grid {
                 for s in c.row_key.iter_mut().chain(c.columns.iter_mut().flatten()) {
