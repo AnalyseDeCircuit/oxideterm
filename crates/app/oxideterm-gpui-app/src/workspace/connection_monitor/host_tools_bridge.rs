@@ -554,6 +554,37 @@ pub(in crate::workspace) struct HostMuxSudoCredentialsBridge {
     pub(in crate::workspace) node_router: oxideterm_ssh::NodeRouter,
 }
 
+impl HostMuxSudoCredentialsBridge {
+    pub(in crate::workspace) fn new(
+        connection_store: oxideterm_connections::ConnectionStore,
+        node_router: oxideterm_ssh::NodeRouter,
+    ) -> Self {
+        Self {
+            connection_store,
+            node_router,
+        }
+    }
+}
+
+impl WorkspaceApp {
+    /// ConnectionStore is a copy-on-write value: credential edits replace the
+    /// workspace's store handle. Refresh the bridge with a fresh handle here so
+    /// saved sudo choices stay current without the bridge ever borrowing
+    /// WorkspaceApp during key handling or HostToolsEntity updates.
+    pub(in crate::workspace) fn refresh_mux_sudo_credentials_bridge(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let bridge = std::sync::Arc::new(HostMuxSudoCredentialsBridge::new(
+            self.connection_store.clone(),
+            self.node_router.clone(),
+        ));
+        self.host_tools.update(cx, |host_tools, _| {
+            host_tools.set_sudo_credentials_bridge(bridge);
+        });
+    }
+}
+
 impl HostToolsSudoCredentials for HostMuxSudoCredentialsBridge {
     fn saved_credentials(&self, _cx: &App, connection_id: &str) -> Vec<MuxSudoCredentialChoice> {
         // Only independently owned store/router handles are touched here. This

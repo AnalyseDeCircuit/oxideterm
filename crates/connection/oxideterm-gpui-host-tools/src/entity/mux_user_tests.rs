@@ -543,8 +543,21 @@ fn stale_password_failure_keeps_new_verified_password_until_current_generation_f
 ) {
     use super::mux_user::MuxSudoCaptureInfo;
 
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let runtime_handle = runtime.handle().clone();
     let (entity, id) = fixture_entity_with_remote(cx, "Linux");
     let (sender, stale_delivery) = entity.update(cx, |host, cx| {
+        host.visibility = HostToolsVisibility::VisibleSidebar;
+        host.monitoring.tmux_enabled = true;
+        host.messages = Some(HostToolsMessages::default());
+        host.lifecycle_runtime = Some(runtime_handle);
+        if let HostBackend::Desktop(desktop) = &host.backend {
+            desktop
+                .registry
+                .mark_state_without_event(&id, oxideterm_ssh::ConnectionState::Active);
+        }
         host.select_mux_user("bob", cx);
         host.host_tmux
             .user
@@ -582,6 +595,7 @@ fn stale_password_failure_keeps_new_verified_password_until_current_generation_f
         };
         host.host_tmux.snapshot_running = Some(running.clone());
         host.host_tmux.snapshot_in_flight = true;
+        host.test_snapshot_dispatches = Some(Vec::new());
         (
             host.reliable_delivery_tx.clone(),
             HostTmuxSnapshotDelivery {
@@ -613,6 +627,13 @@ fn stale_password_failure_keeps_new_verified_password_until_current_generation_f
         assert!(
             host.host_tmux.snapshot_running.is_none(),
             "completed old capture still releases its own matching slot"
+        );
+    });
+    entity.read_with(cx, |host, _| {
+        assert_eq!(
+            host.test_snapshot_dispatches.as_deref(),
+            Some(&[ContextSidebarTool::Tmux][..]),
+            "stale failure after verification must dispatch a fresh snapshot"
         );
     });
 

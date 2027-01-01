@@ -42,6 +42,7 @@ impl WorkspaceApp {
             self.clear_ime_selection();
         }
         if outcome.store_changed {
+            self.refresh_mux_sudo_credentials_bridge(cx);
             self.queue_cloud_sync_dirty_refresh(cx);
         }
     }

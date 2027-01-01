@@ -611,10 +611,10 @@ impl WorkspaceApp {
             host_tools
                 .set_ssh_consumer_context(node_router.clone(), ssh_consumer_prompt_handler.clone());
             host_tools.set_sudo_credentials_bridge(std::sync::Arc::new(
-                crate::workspace::connection_monitor::HostMuxSudoCredentialsBridge {
-                    connection_store: connection_store.clone(),
-                    node_router: node_router.clone(),
-                },
+                crate::workspace::connection_monitor::HostMuxSudoCredentialsBridge::new(
+                    connection_store.clone(),
+                    node_router.clone(),
+                ),
             ));
             host_tools.set_messages(host_tools_messages);
             host_tools.select_tool(

@@ -946,7 +946,12 @@ impl HostToolsEntity {
                 {
                     // An older capture ran with a superseded password. Its
                     // failure must neither evict the newer verified password
-                    // nor re-open a prompt the user already answered.
+                    // nor re-open a prompt the user already answered. The
+                    // refresh after verification may have been skipped because
+                    // this old capture still held the slot (or dropped on the
+                    // provider path); the caller has now freed that slot, so
+                    // retry with the current password.
+                    self.request_snapshot(HostSnapshotFeedback::Silent, true, cx);
                     cx.notify();
                     return;
                 }
