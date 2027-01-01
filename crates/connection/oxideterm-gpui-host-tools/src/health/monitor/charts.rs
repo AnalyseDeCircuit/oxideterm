@@ -52,6 +52,7 @@ pub(crate) fn render_usage_bar(
         .h(px(height))
         .rounded_full()
         .overflow_hidden()
+        .clip_rounded()
         .bg(monitor_bar_track_color(tokens))
         .child(
             div()
@@ -80,6 +81,7 @@ pub(crate) fn render_stacked_memory_bar(
         .h(px(height))
         .rounded_full()
         .overflow_hidden()
+        .clip_rounded()
         .bg(monitor_bar_track_color(tokens))
         .flex()
         .flex_row()
@@ -255,7 +257,7 @@ fn paint_sparkline_canvas(
     .into_any_element()
 }
 
-/// Embedded live CPU area chart inside the Hero CPU tile.
+/// Embedded live CPU area chart inside the vitals CPU column.
 pub(crate) fn render_cpu_hero_sparkline(
     history: &[ResourceTrendSample],
     cpu_level: MonitorValueLevel,
@@ -273,23 +275,17 @@ pub(crate) fn render_cpu_hero_sparkline(
         _ => ui.accent,
     };
     let series = vec![(trend_points(&samples, 100.0), color_hex, 0xe0, 0x26)];
-    let radius = if tokens.is_modern_shell() {
-        oxideterm_theme::UiRadii::modern_concentric(tokens.radii.lg, 6.0)
-    } else {
-        tokens.radii.sm
-    };
     div()
         .w_full()
         .h(px(height))
-        .rounded(px(radius))
+        .rounded(px(tokens.radii.sm))
         .overflow_hidden()
-        .bg(rgba(
-            (ui.bg_sunken << 8) | if ui.is_light() { 0x45 } else { 0x55 },
-        ))
-        .child(paint_sparkline_canvas(series, false, ui, 1.5, true))
+        .clip_rounded()
+        .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
+        .child(paint_sparkline_canvas(series, false, ui, 1.5, false))
 }
 
-/// Dual-series live network area chart with an inline peak scale watermark.
+/// Dual-series live network area chart with an unobtrusive peak scale watermark.
 pub(crate) fn render_network_area_chart(
     history: &[ResourceTrendSample],
     tokens: &ThemeTokens,
@@ -327,33 +323,21 @@ pub(crate) fn render_network_area_chart(
             ));
         }
     }
-    let radius = if tokens.is_modern_shell() {
-        oxideterm_theme::UiRadii::modern_concentric(tokens.radii.lg, 6.0)
-    } else {
-        tokens.radii.sm
-    };
     div()
         .relative()
         .w_full()
-        .h(px(48.0))
-        .rounded(px(radius))
+        .h(px(42.0))
+        .rounded(px(tokens.radii.sm))
         .overflow_hidden()
-        .bg(rgba(
-            (ui.bg_sunken << 8) | if ui.is_light() { 0x45 } else { 0x55 },
-        ))
-        .border_1()
-        .border_color(crate::helpers::host_tools_divider(tokens))
+        .clip_rounded()
+        .bg(oxideterm_gpui_ui::control_soft_fill_color(tokens))
         .child(paint_sparkline_canvas(series, idle_network, ui, 1.5, true))
         .when(!idle_network, |chart| {
             chart.child(
                 div()
                     .absolute()
-                    .top(px(3.0))
-                    .right(px(6.0))
-                    .px(px(4.0))
-                    .py(px(1.0))
-                    .rounded(px(tokens.radii.xs.min(4.0)))
-                    .bg(rgba((ui.bg << 8) | if ui.is_light() { 0xcc } else { 0xa6 }))
+                    .top(px(2.0))
+                    .right(px(5.0))
                     .font_family(mono_font_family.clone())
                     .font_features(oxideterm_gpui_ui::tabular_nums_features())
                     .text_size(px(9.5))

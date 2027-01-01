@@ -597,17 +597,10 @@ impl HostToolsEntity {
         let stacked_layout = render.sidebar_width <= COMPACT_MONITOR_STACKED_LAYOUT_MAX_WIDTH;
         let dual_hero = render.sidebar_width >= MONITOR_DUAL_HERO_MIN_WIDTH;
 
-        let mut stack = div()
-            .w_full()
-            .min_w_0()
-            .px(px(10.0))
-            .py(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0));
+        let mut sections: Vec<AnyElement> = Vec::with_capacity(6);
 
-        // 1. Focal hero vitals: CPU + Memory side by side (stacking only on ultra-narrow sidebars).
-        let cpu_card = self.render_cpu_hero_card(
+        // 1. Focal vitals: CPU + Memory side by side with a hairline divider (stacking on ultra-narrow sidebars).
+        let cpu_section = self.render_cpu_hero_card(
             metrics,
             connection_id,
             &history,
@@ -615,51 +608,72 @@ impl HostToolsEntity {
             render,
             cx,
         );
-        let mem_card = render_memory_hero_card(metrics, render);
-        let hero_grid = if dual_hero {
+        let mem_section = render_memory_hero_card(metrics, render);
+        let divider = crate::helpers::host_tools_divider(&render.tokens);
+        let hero_section = if dual_hero {
             div()
                 .w_full()
                 .min_w_0()
                 .flex()
                 .flex_row()
-                .gap(px(8.0))
-                .child(div().flex_1().min_w_0().child(cpu_card))
-                .child(div().flex_1().min_w_0().child(mem_card))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .border_r_1()
+                        .border_color(divider)
+                        .child(cpu_section),
+                )
+                .child(div().flex_1().min_w_0().child(mem_section))
+                .into_any_element()
         } else {
             div()
                 .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
-                .child(cpu_card)
-                .child(mem_card)
+                .child(cpu_section)
+                .child(div().border_t_1().border_color(divider).child(mem_section))
+                .into_any_element()
         };
-        stack = stack.child(hero_grid);
+        sections.push(hero_section);
 
-        // 2. Expandable per-core breakdown directly below the hero vitals.
+        // 2. Expandable per-core breakdown directly below the vitals.
         if cpu_cores_expanded && !metrics.cpu_per_core.is_empty() {
-            stack = stack.child(render_cpu_cores_card(metrics, render));
+            sections.push(render_cpu_cores_card(metrics, render).into_any_element());
         }
 
         // 3. Network throughput + live dual-series area chart + interfaces.
-        if let Some(network_card) = render_network_card(metrics, &history, stacked_layout, render) {
-            stack = stack.child(network_card);
+        if let Some(network_section) =
+            render_network_card(metrics, &history, stacked_layout, render)
+        {
+            sections.push(network_section.into_any_element());
         }
 
         // 4. Storage capacity + live disk I/O + mounts.
-        if let Some(storage_card) = render_storage_card(metrics, render) {
-            stack = stack.child(storage_card);
+        if let Some(storage_section) = render_storage_card(metrics, render) {
+            sections.push(storage_section.into_any_element());
         }
 
         // 5. GPUs (when present).
-        if let Some(gpu_card) = render_gpu_summary_card(metrics, render) {
-            stack = stack.child(gpu_card);
+        if let Some(gpu_section) = render_gpu_summary_card(metrics, render) {
+            sections.push(gpu_section.into_any_element());
         }
 
         // 6. Top memory processes with subtle inline proportion bars.
-        if let Some(process_card) = render_top_processes_card(metrics, render) {
-            stack = stack.child(process_card);
+        if let Some(process_section) = render_top_processes_card(metrics, render) {
+            sections.push(process_section.into_any_element());
+        }
+
+        let mut stack = div().w_full().min_w_0().pb_2().flex().flex_col();
+        for (index, section) in sections.into_iter().enumerate() {
+            stack = stack.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .when(index > 0, |el| el.border_t_1().border_color(divider))
+                    .child(section),
+            );
         }
 
         let scroll_handle = self.monitor_scroll_handle();
@@ -722,10 +736,10 @@ impl HostToolsEntity {
         });
         let show_sparkline = has_cpu_trend_series(history);
 
-        let card = monitor_card(tokens)
+        let card = monitor_section()
             .h_full()
             .justify_between()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .child(
                 div()
                     .w_full()
@@ -771,18 +785,20 @@ impl HostToolsEntity {
                 div()
                     .font_family(render.mono_font_family.clone())
                     .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                    .text_size(px(20.0))
-                    .line_height(px(24.0))
+                    .text_size(px(16.0))
+                    .line_height(px(20.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(hero_value_color(level, &ui))
                     .child(value_text),
             )
             .child(if show_sparkline {
-                render_cpu_hero_sparkline(history, level, tokens, 30.0)
+                render_cpu_hero_sparkline(history, level, tokens, 24.0)
             } else {
                 div()
-                    .py(px(4.0))
-                    .child(render_usage_bar(cpu_pct, level, tokens, 5.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .child(render_usage_bar(cpu_pct, level, tokens, 4.0))
             })
             .child(
                 div()
@@ -853,27 +869,10 @@ fn format_percent_compact(percent: Option<f64>) -> String {
     )
 }
 
-/// Shared card chrome for Host Monitor telemetry blocks in both Classic and Modern modes.
-fn monitor_card(tokens: &ThemeTokens) -> Div {
-    let modern = tokens.is_modern_shell();
-    div()
-        .w_full()
-        .min_w_0()
-        .p(px(10.0))
-        .flex()
-        .flex_col()
-        .rounded(px(if modern {
-            tokens.radii.lg
-        } else {
-            tokens.radii.md
-        }))
-        .border_1()
-        .border_color(crate::helpers::host_tools_divider(tokens))
-        .bg(if modern {
-            rgb(tokens.ui.bg_secondary)
-        } else {
-            rgba((tokens.ui.bg_panel << 8) | 0xb8)
-        })
+/// Flush section padding shared across Host Monitor telemetry blocks so the
+/// sidebar inherits wallpaper and frosted glass continuously like peer panels.
+fn monitor_section() -> Div {
+    div().w_full().min_w_0().px_3().py_2p5().flex().flex_col()
 }
 
 fn card_section_label(label: &str, tokens: &ThemeTokens) -> Div {
@@ -931,10 +930,10 @@ fn render_memory_hero_card(metrics: &ResourceMetrics, render: &MonitorRenderCont
             )
         });
 
-    monitor_card(tokens)
+    monitor_section()
         .h_full()
         .justify_between()
-        .gap(px(6.0))
+        .gap(px(5.0))
         .child(
             div()
                 .w_full()
@@ -963,8 +962,8 @@ fn render_memory_hero_card(metrics: &ResourceMetrics, render: &MonitorRenderCont
             div()
                 .font_family(render.mono_font_family.clone())
                 .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                .text_size(px(20.0))
-                .line_height(px(24.0))
+                .text_size(px(16.0))
+                .line_height(px(20.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(hero_value_color(level, &ui))
                 .child(format_percent_compact(mem_pct)),
@@ -972,13 +971,13 @@ fn render_memory_hero_card(metrics: &ResourceMetrics, render: &MonitorRenderCont
         .child(
             div()
                 .w_full()
-                .h(px(30.0))
+                .h(px(24.0))
                 .flex()
                 .flex_col()
                 .justify_center()
-                .gap(px(5.0))
+                .gap(px(4.0))
                 .child(render_stacked_memory_bar(
-                    mem_pct, cached_pct, level, tokens, 6.0,
+                    mem_pct, cached_pct, level, tokens, 5.0,
                 ))
                 .when_some(
                     metrics
@@ -992,7 +991,7 @@ fn render_memory_hero_card(metrics: &ResourceMetrics, render: &MonitorRenderCont
                             swap_pct,
                             percent_level(swap_pct),
                             tokens,
-                            3.0,
+                            2.5,
                         ))
                     },
                 ),
@@ -1040,7 +1039,7 @@ fn render_cpu_cores_card(metrics: &ResourceMetrics, render: &MonitorRenderContex
         }
         grid = grid.child(row);
     }
-    monitor_card(tokens)
+    monitor_section()
         .gap(px(6.0))
         .child(
             div()
@@ -1090,7 +1089,7 @@ fn render_network_card(
     )
     .text_size(px(tokens.metrics.ui_text_xs));
 
-    let mut card = monitor_card(tokens).gap(px(8.0)).child(
+    let mut card = monitor_section().gap(px(7.0)).child(
         div()
             .w_full()
             .min_w_0()
@@ -1118,9 +1117,7 @@ fn render_network_card(
         let mut list = div()
             .w_full()
             .min_w_0()
-            .pt(px(6.0))
-            .border_t_1()
-            .border_color(crate::helpers::host_tools_divider(tokens))
+            .pt(px(2.0))
             .flex()
             .flex_col()
             .gap(px(4.0));
@@ -1259,7 +1256,7 @@ fn render_storage_card(metrics: &ResourceMetrics, render: &MonitorRenderContext)
     } else {
         "profiler.panel.mounts"
     };
-    let mut card = monitor_card(tokens).gap(px(8.0)).child(
+    let mut card = monitor_section().gap(px(7.0)).child(
         div()
             .w_full()
             .min_w_0()
@@ -1356,8 +1353,8 @@ fn render_gpu_summary_card(
         ));
     }
     Some(
-        monitor_card(tokens)
-            .gap(px(8.0))
+        monitor_section()
+            .gap(px(7.0))
             .child(card_section_label(
                 &render.i18n.t("profiler.panel.gpus"),
                 tokens,
@@ -1427,7 +1424,7 @@ fn render_capacity_meter_row(
                         ),
                 ),
         )
-        .child(render_usage_bar(percent, level, tokens, 4.5))
+        .child(render_usage_bar(percent, level, tokens, 4.0))
 }
 
 fn render_top_processes_card(
@@ -1475,6 +1472,7 @@ fn render_top_processes_card(
                 .h(px(24.0))
                 .rounded(px(row_radius))
                 .overflow_hidden()
+                .clip_rounded()
                 .child(
                     // Subtle right-anchored proportion bar makes relative memory share scannable.
                     div()
@@ -1532,7 +1530,7 @@ fn render_top_processes_card(
     }
 
     Some(
-        monitor_card(tokens)
+        monitor_section()
             .gap(px(6.0))
             .child(
                 div()

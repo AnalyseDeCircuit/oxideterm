@@ -170,6 +170,8 @@ pub fn node_hover_action_button(
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let theme = tokens.ui;
+    let tooltip_tokens = *tokens;
+    let tooltip_label = label.clone();
     let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
     div()
         .id(id)
@@ -184,15 +186,18 @@ pub fn node_hover_action_button(
         )))
         .role(gpui::Role::Button)
         .aria_label(label)
+        .tooltip(move |_window, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(
+                tooltip_tokens,
+                tooltip_label.clone(),
+                None,
+                cx,
+            )
+        })
         .cursor_pointer()
         .text_color(rgb(theme.text_muted))
         .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text_heading)))
-        .child(
-            svg()
-                .path(icon.path())
-                .size(px(12.0))
-                .text_color(rgb(theme.text_muted)),
-        )
+        .child(svg().path(icon.path()).size(px(12.0)))
         .on_mouse_down(MouseButton::Left, on_press)
         .on_click(|_, _, cx| cx.stop_propagation())
         .into_any_element()
