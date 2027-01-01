@@ -55,10 +55,23 @@ impl Render for AiChatHeaderView {
             return div().into_any_element();
         };
         let ai = self.state.read(cx);
+        let active_id = ai.conversation_state().active_conversation_id.as_deref();
         let title = ai
             .conversation_state()
             .active_conversation()
             .map(|chat| chat.title.clone());
+        let workbench_open = ai.chat_ui().conversation_list_open;
+        let mut bg_approval = false;
+        let mut bg_streaming = false;
+        let mut bg_unread = false;
+        for c in &ai.conversation_state().conversations {
+            if !c.archived && active_id != Some(c.id.as_str()) {
+                let live = ai.conversation_live_status(&c.id);
+                bg_approval |= live.awaiting_approval;
+                bg_streaming |= live.streaming;
+                bg_unread |= live.unread;
+            }
+        }
         let new_disabled = ai.chat_initialization_error().is_some();
         let tokens = frame.tokens;
         let modern = tokens.is_modern_shell();
@@ -107,7 +120,23 @@ impl Render for AiChatHeaderView {
                 cx.stop_propagation();
             }),
         );
-        let title_is_none = title.is_none();
+        let trigger_label = if workbench_open {
+            title
+                .clone()
+                .unwrap_or_else(|| frame.i18n.t("ai.chat.conversations"))
+        } else {
+            title.unwrap_or_else(|| frame.i18n.t("ai.chat.conversations"))
+        };
+        let bg_dot_color = if bg_approval {
+            Some(tokens.ui.warning)
+        } else if bg_streaming {
+            Some(tokens.ui.accent)
+        } else if bg_unread {
+            Some(tokens.ui.success)
+        } else {
+            None
+        };
+        let title_anchor = self.anchor.clone();
         let more_anchor = self.anchor.clone();
         div()
             .w_full()
@@ -132,31 +161,51 @@ impl Render for AiChatHeaderView {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .when_some(title, |row, title| {
-                        let title_anchor = self.anchor.clone();
-                        row.child(select_anchor_probe(
-                            SelectAnchorId::AiConversationList,
-                            div()
-                                .max_w_full()
-                                .min_w_0()
-                                .h(px(22.0))
-                                .px(px(6.0))
-                                .rounded(px(if modern {
-                                    tokens.radii.modern_row()
-                                } else {
-                                    tokens.radii.sm
-                                }))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .cursor_pointer()
-                                .text_size(px(tokens.metrics.ui_text_xs))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(tokens.ui.text_secondary))
-                                .hover(move |style| {
-                                    style.bg(hover_bg).text_color(rgb(tokens.ui.text))
+                    .child(select_anchor_probe(
+                        SelectAnchorId::AiConversationList,
+                        div()
+                            .max_w_full()
+                            .min_w_0()
+                            .h(px(22.0))
+                            .px(px(6.0))
+                            .rounded(px(if modern {
+                                tokens.radii.modern_row()
+                            } else {
+                                tokens.radii.sm
+                            }))
+                            .when(workbench_open, |btn| btn.bg(hover_bg))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .cursor_pointer()
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if workbench_open {
+                                rgb(tokens.ui.text)
+                            } else {
+                                rgb(tokens.ui.text_secondary)
+                            })
+                            .hover(move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text)))
+                            .when(workbench_open, |btn| {
+                                btn.child(
+                                    svg()
+                                        .path(LucideIcon::ArrowLeft.path())
+                                        .size(px(12.0))
+                                        .flex_none()
+                                        .text_color(rgb(tokens.ui.text_muted)),
+                                )
+                            })
+                            .child(div().min_w_0().truncate().child(trigger_label))
+                            .when(!workbench_open, |btn| {
+                                btn.when_some(bg_dot_color, |btn, color| {
+                                    btn.child(
+                                        div()
+                                            .size(px(5.5))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(rgb(color)),
+                                    )
                                 })
-                                .child(div().min_w_0().truncate().child(title))
                                 .child(
                                     svg()
                                         .path(LucideIcon::ChevronDown.path())
@@ -164,35 +213,25 @@ impl Render for AiChatHeaderView {
                                         .flex_none()
                                         .text_color(rgb(tokens.ui.text_muted)),
                                 )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        let open =
-                                            !this.state.read(cx).chat_ui().conversation_list_open;
-                                        (this.request)(
-                                            AiChatHeaderRequest::OpenPopover(
-                                                AiChatPopover::ConversationList,
-                                                open,
-                                            ),
-                                            window,
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                            move |anchor, window, cx| title_anchor(anchor, window, cx),
-                        ))
-                    })
-                    .when(title_is_none, |row| {
-                        row.child(
-                            div()
-                                .px(px(4.0))
-                                .text_size(px(tokens.metrics.ui_text_2xs))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(tokens.ui.text_muted))
-                                .child(frame.i18n.t("ai.chat.header")),
-                        )
-                    }),
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    let open =
+                                        !this.state.read(cx).chat_ui().conversation_list_open;
+                                    (this.request)(
+                                        AiChatHeaderRequest::OpenPopover(
+                                            AiChatPopover::ConversationList,
+                                            open,
+                                        ),
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        move |anchor, window, cx| title_anchor(anchor, window, cx),
+                    )),
             )
             .child(
                 div()

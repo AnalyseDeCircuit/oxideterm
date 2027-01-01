@@ -1058,7 +1058,8 @@
       "font_group_builtin": "内置字体",
       "font_group_system": "系统字体",
       "font_search_placeholder": "搜索字体...",
-      "font_no_matches": "未找到匹配字体"
+      "font_no_matches": "未找到匹配字体",
+      "command_marks_outline": "显示命令大纲"
     },
     "appearance": {
       "mode": "外观模式",
@@ -1957,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "读取当前对话被压缩前的历史原文",
       "tool_policy_read_other_conversation": "检索并读取其他历史对话",
       "tool_policy_send_conversation_message": "向其他对话发送消息",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "显示对话大纲"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 连接时自动打开 SFTP",

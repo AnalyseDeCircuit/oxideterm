@@ -40,7 +40,9 @@ impl WorkspaceApp {
                             app.ai
                                 .state
                                 .update(cx, |ai, _| ai.set_chat_popover_open(popover, open));
-                            if popover == AiChatPopover::Menu {
+                            if popover == AiChatPopover::Menu
+                                || (popover == AiChatPopover::ConversationList && open)
+                            {
                                 window.focus(&app.focus_handle, cx);
                             }
                             cx.notify();

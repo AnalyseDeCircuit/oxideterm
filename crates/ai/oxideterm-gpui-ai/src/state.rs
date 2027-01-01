@@ -68,7 +68,29 @@ pub mod history;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_command;
 pub use crate::knowledge::page::KNOWLEDGE_DOCUMENT_PAGE_SIZE;
-pub use history::HistoryStatus;
+pub use history::{ConversationSearchState, HistoryStatus};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AiConversationFilter {
+    #[default]
+    All,
+    CurrentSession,
+    ActiveOrPending,
+    Archived,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AiConversationLiveStatus {
+    pub streaming: bool,
+    pub awaiting_approval: bool,
+    pub unread: bool,
+}
+
+impl AiConversationLiveStatus {
+    pub fn is_active(self) -> bool {
+        self.streaming || self.awaiting_approval
+    }
+}
 
 #[cfg(target_family = "wasm")]
 pub use crate::stream::PendingQuestion as AiPendingUserQuestion;
@@ -548,7 +570,19 @@ impl AiWorkspaceEntity {
 
     pub fn set_chat_popover_open(&mut self, popover: AiChatPopover, open: bool) {
         match popover {
-            AiChatPopover::ConversationList => self.chat_ui.conversation_list_open = open,
+            AiChatPopover::ConversationList => {
+                self.chat_ui.conversation_list_open = open;
+                if open {
+                    self.focus_conversation_search();
+                    self.chat_ui.conversation_highlight_index = Some(0);
+                    self.chat_ui.conversation_batch_delete_armed = false;
+                } else {
+                    self.blur_conversation_search();
+                    self.chat_ui.conversation_highlight_index = None;
+                    self.chat_ui.conversation_batch_delete_armed = false;
+                    self.clear_conversation_selection();
+                }
+            }
             AiChatPopover::Menu => self.chat_ui.menu_open = open,
             AiChatPopover::Reasoning => self.chat_ui.reasoning_menu_open = open,
             AiChatPopover::Safety => self.chat_ui.safety_menu_open = open,
@@ -558,6 +592,10 @@ impl AiWorkspaceEntity {
 
     pub fn close_chat_popovers(&mut self) {
         self.chat_ui.conversation_list_open = false;
+        self.chat_ui.conversation_search_focused = false;
+        self.chat_ui.conversation_highlight_index = None;
+        self.chat_ui.conversation_batch_delete_armed = false;
+        self.clear_conversation_selection();
         self.chat_ui.menu_open = false;
         self.chat_ui.reasoning_menu_open = false;
         self.chat_ui.safety_menu_open = false;
@@ -621,6 +659,103 @@ impl AiWorkspaceEntity {
             text,
         );
         true
+    }
+
+    pub fn replace_conversation_search(
+        &mut self,
+        replacement_range: Option<std::ops::Range<usize>>,
+        text: &str,
+    ) -> bool {
+        if !self.chat_ui.conversation_search_focused {
+            return false;
+        }
+        replace_utf16(
+            &mut self.chat_ui.conversation_search_query,
+            replacement_range,
+            text,
+        );
+        self.chat_ui.conversation_highlight_index = Some(0);
+        self.chat_ui.conversation_batch_delete_armed = false;
+        true
+    }
+
+    pub fn pop_conversation_search(&mut self) -> bool {
+        if !self.chat_ui.conversation_search_focused {
+            return false;
+        }
+        let popped = self.chat_ui.conversation_search_query.pop().is_some();
+        if popped {
+            self.chat_ui.conversation_highlight_index = Some(0);
+            self.chat_ui.conversation_batch_delete_armed = false;
+        }
+        popped
+    }
+
+    pub fn focus_conversation_search(&mut self) {
+        self.chat_ui.conversation_search_focused = true;
+        self.chat_ui.renaming_conversation_focused = false;
+        self.chat_ui.input_focused = false;
+        self.chat_ui.footer_focus = None;
+        self.chat_ui.editing_message_focused = false;
+    }
+
+    pub fn blur_conversation_search(&mut self) {
+        self.chat_ui.conversation_search_focused = false;
+    }
+
+    pub fn sync_conversation_search(
+        &mut self,
+        current_scope: Option<&oxideterm_ai::AiConversationSessionScope>,
+    ) {
+        let trimmed = self.chat_ui.conversation_search_query.trim();
+        if trimmed.is_empty() {
+            if self.conversation_search_state().active {
+                self.clear_conversation_search();
+            }
+            return;
+        }
+        let archived = match self.chat_ui.conversation_filter {
+            AiConversationFilter::Archived => Some(true),
+            _ => Some(false),
+        };
+        let session_scope = (self.chat_ui.conversation_filter
+            == AiConversationFilter::CurrentSession)
+            .then(|| current_scope.cloned())
+            .flatten()
+            .filter(|scope| !scope.is_empty());
+        let query = oxideterm_ai::ConversationSearchQuery {
+            text: self.chat_ui.conversation_search_query.clone(),
+            archived,
+            pinned_only: false,
+            session_scope,
+            limit: 80,
+        };
+        self.request_conversation_search(query);
+    }
+
+    pub fn move_conversation_highlight(&mut self, delta: isize, count: usize) {
+        if count == 0 {
+            self.chat_ui.conversation_highlight_index = None;
+            return;
+        }
+        let current = self.chat_ui.conversation_highlight_index.unwrap_or(0);
+        let next = if delta >= 0 {
+            (current + delta as usize) % count
+        } else {
+            let step = delta.unsigned_abs() % count;
+            (current + count - step) % count
+        };
+        self.chat_ui.conversation_highlight_index = Some(next);
+    }
+
+    pub fn set_conversation_highlight_edge(&mut self, last: bool, count: usize) {
+        self.chat_ui.conversation_highlight_index =
+            (count > 0).then_some(if last { count - 1 } else { 0 });
+    }
+
+    pub fn set_conversation_batch_delete_armed(&mut self, armed: bool) {
+        self.chat_ui.conversation_batch_delete_armed =
+            armed && !self.chat_ui.selected_conversation_ids.is_empty();
     }
 
     pub fn chat_autocomplete_items(
@@ -738,6 +873,7 @@ impl AiWorkspaceEntity {
 
     pub fn focus_conversation_rename(&mut self) {
         self.chat_ui.renaming_conversation_focused = true;
+        self.chat_ui.conversation_search_focused = false;
         self.chat_ui.input_focused = false;
         self.chat_ui.footer_focus = None;
         self.chat_ui.editing_message_focused = false;
@@ -1761,9 +1897,10 @@ impl AiWorkspaceEntity {
                     .position(|conversation| conversation.id == previous)
             });
         if let Some(previous_index) = previous_index.filter(|index| {
-            !self
-                .loading_conversations
-                .contains(&self.conversation_state.conversations[*index].id)
+            self.history_reader().is_some()
+                && !self
+                    .loading_conversations
+                    .contains(&self.conversation_state.conversations[*index].id)
                 && !self
                     .history_has_unsaved_messages(&self.conversation_state.conversations[*index].id)
         }) {
@@ -1787,23 +1924,68 @@ impl AiWorkspaceEntity {
     }
 
     pub fn delete_conversation(&mut self, id: &str) -> bool {
-        self.unseen_replies.remove(id);
-        self.history.deleted_conversations.insert(id.to_owned());
-        self.history_deleted(id);
-        self.chat_ui.input_usage.get_mut().remove(id);
-        self.chat_ui.prompt_cache_stats.remove(id);
-        self.chat_ui.live_turn_replays.remove(id);
-        self.queued_chat_turns.remove(id);
-        self.chat_launches.remove(id);
-        self.chat_drafts.remove(id);
-        self.chat_image_drafts.remove(id);
-        self.pending_image_requests.remove(id);
-        self.agents.host.remove_conversation(id);
+        // Clear-all also supplies durable IDs outside the loaded list pages.
+        self.remove_conversations(&HashSet::from([id]));
+        !self.conversation_state.conversations.is_empty()
+    }
+
+    pub fn delete_conversations(&mut self, ids: &[String]) -> usize {
+        let requested: HashSet<_> = ids.iter().map(String::as_str).collect();
+        self.include_search_heads(&requested);
+        let ids: HashSet<_> = self
+            .conversation_state
+            .conversations
+            .iter()
+            .filter_map(|c| requested.get(c.id.as_str()).copied())
+            .collect();
+        if !ids.is_empty() {
+            for &id in &ids {
+                if self.conversation_is_loading(id)
+                    || self.conversation_live_status(id).streaming
+                    || self.compaction_in_progress(id)
+                    || self.history.compaction_loads.contains_key(id)
+                {
+                    self.cancel_chat_stream_for(id);
+                }
+            }
+            self.remove_conversations(&ids);
+            self.reset_chat_after_conversation_delete(
+                !self.conversation_state.conversations.is_empty(),
+            );
+            self.persist_chat_state();
+        }
+        ids.len()
+    }
+
+    fn remove_conversations(&mut self, ids: &HashSet<&str>) {
+        self.history_batch_deleted(ids);
+        self.agents
+            .local_commands
+            .retain(|(id, _, _), _| !ids.contains(id.as_str()));
+        for &id in ids {
+            self.unseen_replies.remove(id);
+            self.history.deleted_conversations.insert(id.to_owned());
+            self.history.pages.remove(id);
+            self.history.branches.remove(id);
+            self.history.model_contexts.remove(id);
+            self.history.launches.remove(id);
+            self.chat_ui.selected_conversation_ids.remove(id);
+            self.chat_ui.input_usage.get_mut().remove(id);
+            self.chat_ui.prompt_cache_stats.remove(id);
+            self.chat_ui.live_turn_replays.remove(id);
+            self.queued_chat_turns.remove(id);
+            self.chat_launches.remove(id);
+            self.chat_drafts.remove(id);
+            self.chat_image_drafts.remove(id);
+            self.pending_image_requests.remove(id);
+            self.safety_modes_by_conversation.remove(id);
+            self.agents.host.remove_conversation(id);
+        }
         let removed: HashSet<_> = self
             .agents
             .records
             .values()
-            .filter(|record| record.snapshot.conversation_id == id)
+            .filter(|record| ids.contains(record.snapshot.conversation_id.as_str()))
             .map(|record| record.snapshot.run.run_id.clone())
             .collect();
         self.agents.records.retain(|run, _| !removed.contains(run));
@@ -1836,69 +2018,132 @@ impl AiWorkspaceEntity {
         {
             self.close_agent_detail();
         }
-        let active_deleted = self.conversation_state.active_conversation_id.as_deref() == Some(id);
-        self.conversation_state.delete_conversation(id);
-        if active_deleted {
-            let draft = self
-                .conversation_state
-                .active_conversation_id
-                .as_ref()
-                .and_then(|id| self.chat_drafts.remove(id))
-                .map(|draft| draft.to_string())
-                .unwrap_or_default();
-            self.set_chat_draft(draft);
-            self.chat_ui.images = self
-                .conversation_state
-                .active_conversation_id
-                .as_ref()
-                .and_then(|id| self.chat_image_drafts.remove(id))
-                .unwrap_or_default();
+        self.conversation_state
+            .conversations
+            .retain(|c| !ids.contains(c.id.as_str()));
+        if self
+            .conversation_state
+            .active_conversation_id
+            .as_deref()
+            .is_some_and(|id| ids.contains(id))
+        {
+            // Never stash the deleted draft under the next active conversation.
+            self.conversation_state.active_conversation_id = None;
+            self.chat_ui.images.clear();
+            self.set_chat_draft(String::new());
+            self.select_next_unarchived_conversation();
         }
-        self.safety_modes_by_conversation.remove(id);
-        if self.chat_ui.renaming_conversation_id.as_deref() == Some(id) {
+        if self
+            .chat_ui
+            .renaming_conversation_id
+            .as_deref()
+            .is_some_and(|id| ids.contains(id))
+        {
             self.clear_conversation_rename();
         }
-        !self.conversation_state.conversations.is_empty()
+        self.reconcile_conversation_search();
     }
 
     pub fn show_archived_conversations(&mut self, archived: bool) {
         self.close_chat_popovers();
-        if !self.conversation_list_page(archived).initialized {
-            self.request_conversation_list_page(archived);
-        }
-        self.chat_ui.show_archived_conversations = archived;
+        self.set_conversation_filter(if archived {
+            AiConversationFilter::Archived
+        } else {
+            AiConversationFilter::All
+        });
         self.chat_ui.conversation_list_open = true;
     }
 
+    pub fn set_conversation_filter(&mut self, filter: AiConversationFilter) {
+        if filter != self.chat_ui.conversation_filter {
+            self.clear_conversation_selection();
+        }
+        let archived = filter == AiConversationFilter::Archived;
+        self.chat_ui.conversation_filter = filter;
+        self.chat_ui.show_archived_conversations = archived;
+        if !self.conversation_list_page(archived).initialized {
+            self.request_conversation_list_page(archived);
+        }
+    }
+
+    pub fn toggle_conversation_multi_select(&mut self) {
+        self.chat_ui.conversation_multi_select = !self.chat_ui.conversation_multi_select;
+        self.chat_ui.selected_conversation_ids.clear();
+        self.chat_ui.conversation_batch_delete_armed = false;
+    }
+
+    pub fn toggle_conversation_selection(&mut self, id: &str) {
+        self.chat_ui.conversation_multi_select = true;
+        self.chat_ui.conversation_batch_delete_armed = false;
+        if !self.chat_ui.selected_conversation_ids.remove(id) {
+            self.include_search_heads(&HashSet::from([id]));
+            self.chat_ui.selected_conversation_ids.insert(id.to_owned());
+        }
+    }
+
+    pub fn select_all_conversations(&mut self, ids: &[String]) {
+        self.chat_ui.conversation_multi_select = true;
+        self.chat_ui.conversation_batch_delete_armed = false;
+        let refs: HashSet<_> = ids.iter().map(String::as_str).collect();
+        self.include_search_heads(&refs);
+        self.chat_ui.selected_conversation_ids = ids.iter().cloned().collect();
+    }
+
+    pub fn clear_selected_conversations(&mut self) {
+        self.chat_ui.selected_conversation_ids.clear();
+        self.chat_ui.conversation_batch_delete_armed = false;
+    }
+
+    pub fn clear_conversation_selection(&mut self) {
+        self.chat_ui.conversation_multi_select = false;
+        self.chat_ui.selected_conversation_ids.clear();
+        self.chat_ui.conversation_batch_delete_armed = false;
+    }
+
     pub fn set_conversation_archived(&mut self, id: &str, archived: bool) {
-        let Some(conversation) = self
+        self.set_conversations_archived(&[id.to_owned()], archived);
+    }
+
+    pub fn set_conversations_archived(&mut self, ids: &[String], archived: bool) -> usize {
+        let ids: HashSet<_> = ids.iter().map(String::as_str).collect();
+        self.include_search_heads(&ids);
+        let mut changed = 0;
+        let mut reselect = false;
+        for item in &mut self.conversation_state.conversations {
+            if item.archived != archived && ids.contains(item.id.as_str()) {
+                item.archived = archived;
+                self.history.mark_metadata_changed(&item.id);
+                self.chat_ui.selected_conversation_ids.remove(&item.id);
+                reselect |= archived
+                    && self.conversation_state.active_conversation_id.as_ref() == Some(&item.id);
+                changed += 1;
+            }
+        }
+        if reselect {
+            self.select_next_unarchived_conversation();
+        }
+        if changed > 0 {
+            self.reconcile_conversation_search();
+            self.persist_chat_state();
+        }
+        changed
+    }
+
+    fn select_next_unarchived_conversation(&mut self) {
+        if let Some(next) = self
             .conversation_state
             .conversations
-            .iter_mut()
-            .find(|item| item.id == id)
-        else {
-            return;
-        };
-        conversation.archived = archived;
-        self.history_metadata_changed(id);
-        if archived && self.conversation_state.active_conversation_id.as_deref() == Some(id) {
-            let next = self
-                .conversation_state
-                .conversations
-                .iter()
-                .find(|item| !item.archived)
-                .map(|item| item.id.clone());
-            if let Some(next) = next {
-                self.select_conversation(next);
-            } else {
-                self.stash_active_chat_draft();
-                self.cancel_history_page_loads();
-                self.conversation_state.active_conversation_id = None;
-                self.set_chat_draft(String::new());
-            }
-            self.reset_chat_for_conversation_selection();
+            .iter()
+            .find(|c| !c.archived)
+        {
+            self.select_conversation(next.id.clone());
+        } else {
+            self.stash_active_chat_draft();
+            self.cancel_history_page_loads();
+            self.conversation_state.active_conversation_id = None;
+            self.set_chat_draft(String::new());
         }
-        self.persist_chat_state();
+        self.reset_chat_for_conversation_selection();
     }
 
     pub fn rename_conversation(&mut self, id: &str, title: String, now_ms: i64) {
@@ -1909,10 +2154,17 @@ impl AiWorkspaceEntity {
     }
 
     pub fn clear_conversations(&mut self) {
+        self.clear_conversation_search();
+        self.clear_conversation_selection();
         self.unseen_replies.clear();
-        for conversation in &self.conversation_state.conversations {
-            self.history_deleted(&conversation.id);
-        }
+        self.history_batch_deleted(
+            &self
+                .conversation_state
+                .conversations
+                .iter()
+                .map(|conversation| conversation.id.as_str())
+                .collect(),
+        );
         self.conversation_state.clear_conversations();
         self.chat_ui.input_usage.get_mut().clear();
         self.chat_ui.prompt_cache_stats.clear();
@@ -4336,6 +4588,13 @@ pub struct AiChatWorkspaceState {
         HashMap<String, HashMap<String, (u64, oxideterm_ai::stream_state::AiLiveTurnReplay)>>,
     pub conversation_list_open: bool,
     pub show_archived_conversations: bool,
+    pub conversation_filter: AiConversationFilter,
+    pub conversation_search_query: String,
+    pub conversation_search_focused: bool,
+    pub conversation_highlight_index: Option<usize>,
+    pub conversation_multi_select: bool,
+    pub conversation_batch_delete_armed: bool,
+    pub selected_conversation_ids: HashSet<String>,
     pub menu_open: bool,
     pub reasoning_menu_open: bool,
     pub safety_menu_open: bool,
@@ -4407,6 +4666,13 @@ impl AiChatWorkspaceState {
             live_turn_replays: HashMap::new(),
             conversation_list_open: false,
             show_archived_conversations: false,
+            conversation_filter: AiConversationFilter::All,
+            conversation_search_query: String::new(),
+            conversation_search_focused: false,
+            conversation_highlight_index: None,
+            conversation_multi_select: false,
+            conversation_batch_delete_armed: false,
+            selected_conversation_ids: HashSet::new(),
             menu_open: false,
             reasoning_menu_open: false,
             safety_menu_open: false,
@@ -4762,6 +5028,51 @@ mod entity_tests {
                     .archived
             );
             assert_eq!(ai.chat_ui.draft.as_str(), "unfinished draft");
+        });
+    }
+
+    #[gpui::test]
+    fn batch_archive_restore_and_delete_select_only_survivors_and_keep_pins(
+        cx: &mut TestAppContext,
+    ) {
+        let entity = cx.new(|cx| {
+            AiWorkspaceEntity::new(test_runtime(), oxideterm_ai::AiProviderKeyStore::new(), cx)
+        });
+        entity.update(cx, |ai, _| {
+            for id in ["keep", "b", "a"] {
+                ai.conversation_state
+                    .create_conversation(id.into(), None, 1, None);
+            }
+            ai.set_conversation_pinned("b", true);
+            ai.set_chat_draft("draft a".into());
+            let ids = ["a", "b", "a", "missing"].map(String::from);
+            assert_eq!(ai.set_conversations_archived(&ids, true), 2);
+            assert_eq!(
+                ai.conversation_state.active_conversation_id.as_deref(),
+                Some("keep")
+            );
+            assert_eq!(ai.set_conversations_archived(&ids, false), 2);
+            ai.request_conversation_search(oxideterm_ai::ConversationSearchQuery {
+                pinned_only: true,
+                archived: Some(false),
+                ..Default::default()
+            });
+            let hits = &ai.conversation_search_state().hits;
+            assert_eq!(
+                hits.iter()
+                    .map(|h| h.head.conversation.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["b"]
+            );
+            ai.select_conversation("a".into());
+            assert_eq!(ai.chat_ui.draft.as_str(), "draft a");
+            assert_eq!(ai.delete_conversations(&ids), 2);
+            assert_eq!(
+                ai.conversation_state.active_conversation_id.as_deref(),
+                Some("keep")
+            );
+            assert_eq!(ai.conversation_state.conversations.len(), 1);
+            assert!(ai.conversation_search_state().hits.is_empty());
         });
     }
 
@@ -6227,12 +6538,47 @@ mod entity_tests {
         let (second_tx, mut second_rx) = tokio::sync::oneshot::channel();
         entity.update(cx, |ai, _cx| {
             assert!(ai.register_tool_approval(first, "same-id".into(), first_tx));
+            assert_eq!(
+                ai.conversation_live_status("first"),
+                AiConversationLiveStatus {
+                    streaming: true,
+                    awaiting_approval: true,
+                    unread: false,
+                }
+            );
+            assert_eq!(
+                ai.conversation_live_status("second"),
+                AiConversationLiveStatus {
+                    streaming: true,
+                    awaiting_approval: false,
+                    unread: false,
+                }
+            );
             assert!(ai.register_tool_approval(second, "same-id".into(), second_tx));
             assert!(!ai.chat_stream_matches(first, "second", "reply-second"));
             ai.cancel_chat_stream_for("first");
             assert!(ai.chat_stream_matches(second, "second", "reply-second"));
             assert!(!ai.resolve_tool_approval(first, "same-id", true));
             assert!(ai.resolve_tool_approval(second, "same-id", true));
+            assert_eq!(
+                ai.conversation_live_status("first"),
+                AiConversationLiveStatus::default()
+            );
+            ai.apply_stream_event_state(
+                second,
+                "second",
+                "reply-second",
+                oxideterm_ai::AiStreamEvent::Done,
+                None,
+            );
+            assert_eq!(
+                ai.conversation_live_status("second"),
+                AiConversationLiveStatus {
+                    streaming: false,
+                    awaiting_approval: false,
+                    unread: true,
+                }
+            );
         });
         assert_eq!(first_rx.try_recv().unwrap(), false);
         assert_eq!(second_rx.try_recv().unwrap(), true);

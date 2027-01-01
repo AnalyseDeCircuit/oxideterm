@@ -1058,7 +1058,8 @@
       "font_group_builtin": "내장 글꼴",
       "font_group_system": "시스템 글꼴",
       "font_search_placeholder": "글꼴 검색...",
-      "font_no_matches": "일치하는 글꼴이 없습니다"
+      "font_no_matches": "일치하는 글꼴이 없습니다",
+      "command_marks_outline": "명령 개요 표시"
     },
     "appearance": {
       "mode": "화면 모드",
@@ -1957,7 +1958,8 @@
       "tool_policy_read_conversation_transcript": "현재 대화의 압축 전 원본 기록 읽기",
       "tool_policy_read_other_conversation": "다른 대화 목록 조회 및 읽기",
       "tool_policy_send_conversation_message": "다른 대화로 메시지 보내기",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "대화 개요 표시"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 연결 시 SFTP 자동 열기",

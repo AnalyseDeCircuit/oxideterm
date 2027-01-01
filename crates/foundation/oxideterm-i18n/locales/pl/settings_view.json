@@ -1062,7 +1062,8 @@
       "font_group_builtin": "Wbudowane",
       "font_group_system": "Czcionki systemowe",
       "font_search_placeholder": "Szukaj czcionek...",
-      "font_no_matches": "Brak pasujących czcionek"
+      "font_no_matches": "Brak pasujących czcionek",
+      "command_marks_outline": "Pokaż konspekt poleceń"
     },
     "appearance": {
       "mode": "Tryb wyglądu",
@@ -2003,7 +2004,8 @@
       "tool_policy_read_conversation_transcript": "Odczytuj skompresowaną historię bieżącej rozmowy",
       "tool_policy_read_other_conversation": "Wyświetlaj i odczytuj inne rozmowy",
       "tool_policy_send_conversation_message": "Wysyłaj wiadomości do innych rozmów",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Pokaż konspekt rozmowy"
     },
     "sftp": {
       "auto_open_on_connect": "Automatycznie otwieraj SFTP po połączeniu SSH",

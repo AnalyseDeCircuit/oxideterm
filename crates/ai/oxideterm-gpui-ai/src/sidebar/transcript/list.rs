@@ -59,6 +59,8 @@ impl AiAssistantSidebarView {
             .filter(|c| !c.messages.is_empty())
         else {
             self.rows = None;
+            self.outline_open = false;
+            self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
             self.tool_scrolls.get_mut().clear();
             return self.render_ai_sidebar_empty_chat(cx);
         };
@@ -149,6 +151,14 @@ impl AiAssistantSidebarView {
                         .any(|page| page.descriptions.contains_key(id))
             });
             let id = chat.id.clone();
+            if self
+                .rows
+                .as_ref()
+                .is_some_and(|prev| prev.conversation != id)
+            {
+                self.outline_open = false;
+                self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
+            }
             self.rows = Some(Rc::new(ChatRows {
                 conversation: id.clone(),
                 structure: shape,
@@ -181,6 +191,15 @@ impl AiAssistantSidebarView {
         .w_full()
         .h_full();
         let entity = cx.entity();
+        let outline_prompts = prompts.clone();
+        let outline_state = state.clone();
+        let outline_conversation_id = conversation_id.clone();
+        let show_outline = self.frame().show_conversation_outline
+            && outline_prompts.len() >= AI_CHAT_OUTLINE_MIN_TURNS;
+        if !show_outline && self.outline_open {
+            self.outline_open = false;
+            self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
+        }
         let sticky = ai_sticky_prompt_overlay(
             list.into_any_element(),
             state,
@@ -192,12 +211,32 @@ impl AiAssistantSidebarView {
                 })
             },
         );
+        let outline = show_outline.then(|| {
+            let outline_entity = cx.entity();
+            let right_inset = self.frame().scrollbar_right_inset;
+            ai_chat_outline_overlay(
+                outline_state,
+                outline_prompts,
+                right_inset,
+                move |active_index, viewport_size, _, cx| {
+                    outline_entity.update(cx, |this, cx| {
+                        this.render_ai_chat_outline_overlay(
+                            &outline_conversation_id,
+                            active_index,
+                            viewport_size,
+                            cx,
+                        )
+                    })
+                },
+            )
+        });
         div()
             .relative()
             .size_full()
             .min_h_0()
             .child(sticky)
             .child(scrollbar)
+            .children(outline)
             .into_any_element()
     }
 

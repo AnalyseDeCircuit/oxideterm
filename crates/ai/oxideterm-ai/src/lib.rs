@@ -23,6 +23,12 @@ pub mod chat_tools;
 mod context_sanitizer;
 mod context_window;
 mod context_window_catalog;
+mod conversation_workbench;
+pub use conversation_workbench::{
+    AiConversationSessionScope, ConversationSearchHit, ConversationSearchQuery,
+    ai_conversation_session_scope, format_conversation_markdown, search_in_memory_conversations,
+    store_ai_conversation_session_scope,
+};
 mod images;
 #[cfg(not(target_family = "wasm"))]
 mod key_store;

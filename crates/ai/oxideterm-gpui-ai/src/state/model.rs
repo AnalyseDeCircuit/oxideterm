@@ -306,6 +306,7 @@ mod acp_model_selection_tests {
     fn discovered_model_choice_is_stored_for_the_next_real_session() {
         let mut conversation = AiConversation {
             archived: false,
+            pinned: false,
             id: "conversation-1".to_string(),
             title: "Conversation".to_string(),
             messages: Vec::new(),
@@ -361,6 +362,7 @@ mod acp_model_selection_tests {
     fn reasoning_level_is_scoped_to_the_conversation_without_erasing_other_metadata() {
         let mut conversation = AiConversation {
             archived: false,
+            pinned: false,
             id: "conversation-1".to_string(),
             title: "Conversation".to_string(),
             messages: Vec::new(),

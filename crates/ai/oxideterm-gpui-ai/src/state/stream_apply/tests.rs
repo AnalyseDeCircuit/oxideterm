@@ -362,6 +362,7 @@ fn approval_arguments_keep_only_a_locally_redacted_command() {
 fn acp_session_started_ignores_stale_generation_and_persists_current_metadata() {
     let mut conversations = vec![AiConversation {
         archived: false,
+        pinned: false,
         id: "conv-1".to_string(),
         title: "Conversation".to_string(),
         messages: Vec::new(),
@@ -483,6 +484,7 @@ fn acp_session_started_ignores_stale_generation_and_persists_current_metadata() 
 fn acp_handoff_cursor_advances_only_for_the_matching_agent() {
     let mut conversation = AiConversation {
         archived: false,
+        pinned: false,
         id: "conv-1".to_string(),
         title: "Conversation".to_string(),
         messages: vec![AiChatMessage {

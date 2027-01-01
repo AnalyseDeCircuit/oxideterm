@@ -4,37 +4,46 @@ impl AiAssistantSidebarView {
             .relative()
             .bg(self.frame().panel_background);
         let panel = if self.frame().composer.enabled {
-            let enabled = self.state.read(cx).history_ready();
-            panel
-                .child(self.views.header.clone())
-                .children(self.render_ai_compaction_notice(cx))
-                .child(self.views.background.clone())
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .id("ai-sidebar-scroll")
-                                .w_full()
-                                .min_w_0()
-                                .flex_1()
-                                .h_full()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .child(self.body.clone()),
-                        ),
-                )
-                .children(self.render_ai_history_status(cx))
-                .child(self.render_ai_context_warning_banners(cx))
-                .child(self.render_ai_sidebar_model_bar(cx))
-                .child(self.render_ai_sidebar_input(enabled, cx))
+            let (enabled, workbench_open) = {
+                let ai = self.state.read(cx);
+                (ai.history_ready(), ai.chat_ui().conversation_list_open)
+            };
+            if workbench_open {
+                panel
+                    .child(self.views.header.clone())
+                    .child(self.render_ai_conversation_workbench(cx))
+            } else {
+                panel
+                    .child(self.views.header.clone())
+                    .children(self.render_ai_compaction_notice(cx))
+                    .child(self.views.background.clone())
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .id("ai-sidebar-scroll")
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .h_full()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.body.clone()),
+                            ),
+                    )
+                    .children(self.render_ai_history_status(cx))
+                    .child(self.render_ai_context_warning_banners(cx))
+                    .child(self.render_ai_sidebar_model_bar(cx))
+                    .child(self.render_ai_sidebar_input(enabled, cx))
+            }
         } else {
             panel.child(self.render_ai_sidebar_disabled(cx))
         };

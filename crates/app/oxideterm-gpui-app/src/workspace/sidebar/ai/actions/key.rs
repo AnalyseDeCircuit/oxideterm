@@ -21,6 +21,7 @@ fn sidebar_input_target(input: AiSidebarInput) -> WorkspaceImeTarget {
         AiSidebarInput::Rename => WorkspaceImeTarget::AiConversationRename,
         AiSidebarInput::MessageEdit => WorkspaceImeTarget::AiMessageEdit,
         AiSidebarInput::ModelSearch => WorkspaceImeTarget::AiModelSelectorSearch,
+        AiSidebarInput::ConversationSearch => WorkspaceImeTarget::AiConversationSearch,
     }
 }
 
@@ -36,7 +37,9 @@ impl WorkspaceApp {
         } else {
             Vec::new()
         };
-        let target = if self.ai.state.read(cx).chat_ui().editing_message_focused {
+        let target = if self.ai.state.read(cx).chat_ui().conversation_search_focused {
+            WorkspaceImeTarget::AiConversationSearch
+        } else if self.ai.state.read(cx).chat_ui().editing_message_focused {
             WorkspaceImeTarget::AiMessageEdit
         } else {
             WorkspaceImeTarget::AiChatInput
@@ -90,6 +93,43 @@ impl WorkspaceApp {
             }
             AiSidebarKey::CancelEdit => self.cancel_edit_ai_message(cx),
             AiSidebarKey::SaveEdit => self.save_ai_message_edit(cx),
+            AiSidebarKey::CloseConversationWorkbench => {
+                self.ai.state.update(cx, |ai, cx| {
+                    ai.set_chat_popover_open(
+                        oxideterm_gpui_ai::state::AiChatPopover::ConversationList,
+                        false,
+                    );
+                    cx.notify();
+                });
+                self.ime_marked_text = None;
+                self.clear_ime_selection();
+                cx.notify();
+            }
+            AiSidebarKey::ClearConversationSearch => {
+                self.clear_ai_conversation_search(cx);
+            }
+            AiSidebarKey::ConversationSearchChanged => {
+                self.sync_ai_conversation_search(cx);
+                self.show_active_input_caret(cx);
+                cx.notify();
+            }
+            AiSidebarKey::MoveConversationHighlight(delta) => {
+                let count = self.visible_ai_workbench_count(cx);
+                self.ai.state.update(cx, |ai, cx| {
+                    ai.move_conversation_highlight(delta, count);
+                    cx.notify();
+                });
+            }
+            AiSidebarKey::ConversationHighlightEdge(last) => {
+                let count = self.visible_ai_workbench_count(cx);
+                self.ai.state.update(cx, |ai, cx| {
+                    ai.set_conversation_highlight_edge(last, count);
+                    cx.notify();
+                });
+            }
+            AiSidebarKey::SelectHighlightedConversation => {
+                self.select_highlighted_ai_conversation(cx);
+            }
         }
         true
     }

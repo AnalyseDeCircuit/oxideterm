@@ -1,7 +1,7 @@
 use super::{HostReply, HostTask};
 use oxideterm_ai::{
-    ConversationHead, HistoryContentCursor, HistoryContentPage, HistoryCursor, HistoryMessageView,
-    HistoryPage, MessagePage,
+    ConversationHead, ConversationSearchHit, ConversationSearchQuery, HistoryContentCursor,
+    HistoryContentPage, HistoryCursor, HistoryMessageView, HistoryPage, MessagePage,
 };
 use std::sync::Arc;
 
@@ -104,6 +104,17 @@ pub trait AiHistoryReader {
         None
     }
     fn conversation_head(&self, id: &str) -> Result<Option<ConversationHead>, HistoryReadFailed>;
+    fn search_conversations(
+        &self,
+        query: ConversationSearchQuery,
+        reply: HistoryReply<Vec<ConversationSearchHit>>,
+    ) -> HostTask;
+    fn export_conversation(
+        &self,
+        conversation: String,
+        branch: String,
+        reply: HistoryReply<oxideterm_ai::AiConversation>,
+    ) -> HostTask;
     fn archive(
         &self,
         conversation: String,
@@ -248,6 +259,24 @@ impl AiHistoryReader for DesktopHistoryReader {
         self.store
             .conversation_head(id)
             .map_err(|_| HistoryReadFailed)
+    }
+    fn search_conversations(
+        &self,
+        query: ConversationSearchQuery,
+        reply: HistoryReply<Vec<ConversationSearchHit>>,
+    ) -> HostTask {
+        self.read(move |store| store.search_conversations(&query), reply)
+    }
+    fn export_conversation(
+        &self,
+        conversation: String,
+        branch: String,
+        reply: HistoryReply<oxideterm_ai::AiConversation>,
+    ) -> HostTask {
+        self.read(
+            move |store| store.export_conversation(&conversation, &branch),
+            reply,
+        )
     }
     fn archive(
         &self,

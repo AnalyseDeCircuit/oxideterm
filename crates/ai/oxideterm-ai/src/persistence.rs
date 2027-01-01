@@ -627,6 +627,7 @@ fn conversation_from_meta(meta: ConversationMeta) -> AiConversation {
         .map(str::to_string);
     AiConversation {
         archived: meta.archived,
+        pinned: meta.pinned,
         id: meta.id,
         title: meta.title,
         messages: Vec::new(),
@@ -660,6 +661,7 @@ fn meta_from_conversation(conversation: &AiConversation) -> ConversationMeta {
     });
     ConversationMeta {
         archived: conversation.archived,
+        pinned: conversation.pinned,
         id: conversation.id.clone(),
         title: conversation.title.clone(),
         created_at: conversation.created_at_ms,
@@ -1354,6 +1356,8 @@ pub struct ConversationMeta {
     pub turn_count: Option<usize>,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[cfg(test)]

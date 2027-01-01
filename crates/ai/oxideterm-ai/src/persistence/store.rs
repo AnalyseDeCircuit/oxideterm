@@ -538,7 +538,7 @@ pub(super) fn page_keys(
     )
 }
 
-fn range_descriptors(
+pub(super) fn range_descriptors(
     tx: &redb::ReadTransaction,
     conversation: &str,
     branch_id: &str,

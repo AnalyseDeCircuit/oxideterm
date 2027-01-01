@@ -7,6 +7,7 @@ use oxideterm_ai::{ConversationStore, HistoryWriteState, HistoryWriter};
 use std::cell::RefCell;
 mod archives;
 mod conversations;
+pub use conversations::ConversationSearchState;
 mod pages;
 pub use pages::HistoryViewOwner;
 static NEXT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -261,6 +262,7 @@ pub struct AiHistoryState {
     pub store: Option<ConversationStore>,
     conversation_lists: [conversations::ConversationListPage; 2],
     conversation_list_epoch: u64,
+    conversation_search: ConversationSearchState,
     pub(super) deleted_conversations: HashSet<String>,
     #[cfg(not(target_family = "wasm"))]
     pub writer: Option<HistoryWriter>,
@@ -320,6 +322,11 @@ enum Delivery {
         bool,
         Result<Vec<oxideterm_ai::ConversationHead>, ()>,
     ),
+    SearchResults(
+        u64,
+        u64,
+        Result<Vec<oxideterm_ai::ConversationSearchHit>, ()>,
+    ),
     #[cfg(not(target_family = "wasm"))]
     Progress(u64, usize, usize),
     Written(u64, StreamBases),
@@ -350,6 +357,7 @@ impl Default for AiHistoryState {
             store: None,
             conversation_lists: Default::default(),
             conversation_list_epoch: 0,
+            conversation_search: Default::default(),
             deleted_conversations: HashSet::new(),
             #[cfg(not(target_family = "wasm"))]
             writer: None,
@@ -395,6 +403,14 @@ impl Default for AiHistoryState {
         }
     }
 }
+impl AiHistoryState {
+    pub(super) fn mark_metadata_changed(&self, conversation: &str) {
+        let mut changes = self.changes.borrow_mut();
+        let version = changes.next();
+        changes.metadata.insert(conversation.into(), version);
+    }
+}
+
 impl Drop for AiHistoryState {
     fn drop(&mut self) {
         self.migration_cancel
@@ -421,24 +437,6 @@ impl Drop for AiHistoryState {
         if let Some(task) = self.status_watch.take() {
             task.abort();
         }
-    }
-}
-
-fn metadata(conversation: &AiConversation) -> AiConversation {
-    AiConversation {
-        archived: conversation.archived,
-        id: conversation.id.clone(),
-        title: conversation.title.clone(),
-        messages: Vec::new(),
-        created_at_ms: conversation.created_at_ms,
-        updated_at_ms: conversation.updated_at_ms,
-        origin: conversation.origin.clone(),
-        profile_id: conversation.profile_id.clone(),
-        message_count: conversation.message_count,
-        turn_count: conversation.turn_count,
-        session_id: conversation.session_id.clone(),
-        session_metadata: conversation.session_metadata.clone(),
-        messages_loaded: false,
     }
 }
 
@@ -645,6 +643,12 @@ impl AiWorkspaceEntity {
                         && epoch == self.history.conversation_list_epoch =>
                 {
                     self.apply_conversation_list(archived, result);
+                }
+                Delivery::SearchResults(generation, epoch, result)
+                    if generation == self.history.generation
+                        && epoch == self.history.conversation_search.epoch =>
+                {
+                    self.apply_conversation_search(result);
                 }
                 Delivery::Archive(delivery) => self.apply_history_archive(delivery),
                 #[cfg(not(target_family = "wasm"))]
@@ -944,7 +948,8 @@ impl AiWorkspaceEntity {
         profile: Option<String>,
     ) -> String {
         if let Some(previous) = self.conversation_state.active_conversation_id.clone() {
-            if !self.loading_conversations.contains(&previous)
+            if self.history_reader().is_some()
+                && !self.loading_conversations.contains(&previous)
                 && !self.history_has_unsaved_messages(&previous)
             {
                 self.history.pages.remove(&previous);
@@ -1147,9 +1152,7 @@ impl AiWorkspaceEntity {
         {
             return;
         }
-        let mut changes = self.history.changes.borrow_mut();
-        let version = changes.next();
-        changes.metadata.insert(conversation.into(), version);
+        self.history.mark_metadata_changed(conversation);
     }
 
     pub fn history_title_changed(&self, conversation: &str) {
@@ -1179,17 +1182,26 @@ impl AiWorkspaceEntity {
         changes.created.insert(conversation.into(), version);
     }
     pub fn history_deleted(&self, conversation: &str) {
+        self.history_batch_deleted(&HashSet::from([conversation]));
+    }
+    pub(super) fn history_batch_deleted(&self, ids: &HashSet<&str>) {
         let mut changes = self.history.changes.borrow_mut();
-        let version = changes.next();
-        changes.deleted.insert(conversation.into(), version);
-        changes.messages.remove(conversation);
+        for &id in ids {
+            let version = changes.next();
+            changes.deleted.insert(id.into(), version);
+            changes.messages.remove(id);
+            changes.metadata.remove(id);
+            changes.created.remove(id);
+        }
         changes
             .full_messages
-            .retain(|(id, _), _| id != conversation);
-        changes.stream_bases.retain(|(id, _), _| id != conversation);
-        changes.metadata.remove(conversation);
-        changes.created.remove(conversation);
-        changes.events.retain(|(id, _, _), _| id != conversation);
+            .retain(|(id, _), _| !ids.contains(id.as_str()));
+        changes
+            .stream_bases
+            .retain(|(id, _), _| !ids.contains(id.as_str()));
+        changes
+            .events
+            .retain(|(id, _, _), _| !ids.contains(id.as_str()));
     }
     pub fn history_load_failed(&mut self) {
         self.chat_initialization_error = Some(AiChatInitializationError {
@@ -1481,22 +1493,24 @@ impl AiWorkspaceEntity {
                 .find(|conversation| &conversation.id == id)
             {
                 operations.push(HistoryMutation::Create {
-                    conversation: metadata(conversation),
+                    conversation: conversation.metadata_only(),
                     revision: *version,
                 });
             }
         }
-        for (id, version) in &changes.metadata {
-            if let Some(conversation) = self
-                .conversation_state
-                .conversations
-                .iter()
-                .find(|conversation| &conversation.id == id)
-            {
-                operations.push(HistoryMutation::Metadata {
-                    conversation: metadata(conversation),
-                    revision: *version,
-                });
+        if !changes.metadata.is_empty() {
+            let mut remaining = changes.metadata.len();
+            for conversation in &self.conversation_state.conversations {
+                if let Some(version) = changes.metadata.get(&conversation.id) {
+                    operations.push(HistoryMutation::Metadata {
+                        conversation: conversation.metadata_only(),
+                        revision: *version,
+                    });
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
             }
         }
         operations.extend(changes.extra.iter().map(|(_, operation)| operation.clone()));

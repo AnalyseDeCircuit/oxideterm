@@ -209,9 +209,22 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
     }
 
     pub fn delete_ai_conversation(&mut self, id: &str, cx: &mut App) {
-        let generations = self.state.read(cx).conversation_stream_generations(id);
-        self.state
-            .update(cx, |ai, _cx| ai.cancel_chat_stream_for(id));
+        self.delete_ai_conversations(&[id.to_owned()], cx);
+    }
+
+    pub fn delete_ai_conversations(&mut self, ids: &[String], cx: &mut App) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let mut generations = Vec::new();
+        for id in ids {
+            generations.extend(self.state.read(cx).conversation_stream_generations(id));
+        }
+        self.state.update(cx, |ai, _cx| {
+            for id in ids {
+                ai.cancel_chat_stream_for(id);
+            }
+        });
         self.authority.update(cx, |runtime, _cx| {
             for generation in generations {
                 runtime.finish_tool_session(
@@ -221,27 +234,28 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             }
         });
         self.background.update(cx, |tasks, _cx| {
-            tasks.cancel_owner(id);
+            for id in ids {
+                tasks.cancel_owner(id);
+            }
         });
         self.acp.update(cx, |entity, _cx| {
-            entity.close_thread(id, false);
+            for id in ids {
+                entity.close_thread(id, false);
+            }
         });
-        let has_conversations = self.state.update(cx, |ai, _cx| {
-            let has_conversations = ai.delete_conversation(id);
-            ai.persist_chat_state();
-            has_conversations
+        let deleted = self.state.update(cx, |ai, cx| {
+            let deleted = ai.delete_conversations(ids);
+            cx.notify();
+            deleted
         });
-        self.state.update(cx, |ai, _cx| {
-            ai.reset_chat_after_conversation_delete(has_conversations);
-            _cx.notify();
-        });
-        if let Some(mut context) = oxideterm_audit::AuditContext::current_request()
-            .or_else(oxideterm_audit::AuditContext::current)
+        if deleted > 0
+            && let Some(mut context) = oxideterm_audit::AuditContext::current_request()
+                .or_else(oxideterm_audit::AuditContext::current)
         {
             if context.source == oxideterm_audit::AuditSource::Application {
                 context.source = oxideterm_audit::AuditSource::User;
             }
-            context.target = Some(oxideterm_audit::redact(id));
+            context.target = ids.first().map(|id| oxideterm_audit::redact(id));
             context.observe(
                 oxideterm_audit::AuditCategory::Automation,
                 "ai_conversation_delete",
@@ -251,6 +265,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
                 oxideterm_audit::AuditAuthorization::NotRequired,
             );
         }
+        deleted
     }
 
     pub fn clear_ai_conversations(&mut self, cx: &mut App) {

@@ -8,8 +8,7 @@ pub fn has_floating_sidebar_overlay(
     has_autocomplete: impl FnOnce() -> bool,
 ) -> bool {
     let chat = state.chat_ui();
-    chat.conversation_list_open
-        || chat.menu_open
+    chat.menu_open
         || state.model_selector_is_open(crate::state::AiModelSelectorScope::Sidebar)
         || chat.reasoning_menu_open
         || chat.safety_menu_open
@@ -39,27 +38,7 @@ pub fn render_floating_sidebar_overlay(
     let panel_right = f32::from(panel_anchor.bounds.right());
     let panel_width = f32::from(panel_anchor.bounds.size.width);
 
-    let (corner, anchor_x, anchor_y, popup, dismiss_from_outside) = if state
-        .chat_ui()
-        .conversation_list_open
-    {
-        let top = anchors
-            .get(&SelectAnchorId::AiConversationList)
-            .map(|anchor| f32::from(anchor.bounds.bottom()) + AI_FLOATING_GAP)
-            .unwrap_or_else(|| f32::from(panel_anchor.bounds.top()) + AI_CHAT_PANEL_HEADER_HEIGHT);
-        let dropdown_width = (panel_width - AI_TOP_FLOATING_INSET_X * 2.0).max(0.0);
-        (
-            Corner::TopLeft,
-            panel_left + AI_TOP_FLOATING_INSET_X,
-            top,
-            AiSidebarLayer::new(
-                transcript,
-                AiSidebarLayerKind::Conversations(dropdown_width),
-            )
-            .into_any_element(),
-            true,
-        )
-    } else if state.chat_ui().menu_open {
+    let (corner, anchor_x, anchor_y, popup, dismiss_from_outside) = if state.chat_ui().menu_open {
         let anchor = anchors.get(&SelectAnchorId::AiChatMenu).copied()?;
         let chat_menu_width = transcript.read(cx).ai_chat_menu_width();
         let left = ai_sidebar_popup_left(

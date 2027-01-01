@@ -1060,7 +1060,8 @@
       "font_group_builtin": "Integradas",
       "font_group_system": "Fontes do sistema",
       "font_search_placeholder": "Pesquisar fontes...",
-      "font_no_matches": "Nenhuma fonte encontrada"
+      "font_no_matches": "Nenhuma fonte encontrada",
+      "command_marks_outline": "Mostrar resumo de comandos"
     },
     "appearance": {
       "mode": "Modo de aparência",
@@ -1980,7 +1981,8 @@
       "tool_policy_read_conversation_transcript": "Ler histórico compactado da conversa atual",
       "tool_policy_read_other_conversation": "Listar e ler outras conversas",
       "tool_policy_send_conversation_message": "Enviar mensagens para outras conversas",
-      "page_mcp": "MCP"
+      "page_mcp": "MCP",
+      "conversation_outline": "Mostrar resumo da conversa"
     },
     "sftp": {
       "auto_open_on_connect": "Abrir SFTP automaticamente ao conectar via SSH",

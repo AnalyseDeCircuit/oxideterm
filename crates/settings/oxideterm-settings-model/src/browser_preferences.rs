@@ -98,6 +98,8 @@ pub struct BrowserPreferences {
     disclaimer_accepted: bool,
     ai_enabled: bool,
     ai_confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ai_show_conversation_outline: Option<bool>,
     appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wallpaper: Option<WallpaperSettings>,
@@ -295,6 +297,7 @@ impl BrowserPreferences {
             disclaimer_accepted: settings.onboarding_disclaimer_accepted,
             ai_enabled: settings.ai.enabled,
             ai_confirmed: settings.ai.enabled_confirmed,
+            ai_show_conversation_outline: Some(settings.ai.show_conversation_outline),
             appearance: Appearance {
                 theme: settings.appearance.theme.clone(),
                 manual_scheme: settings.appearance.manual_scheme,
@@ -378,6 +381,9 @@ impl BrowserPreferences {
         settings.onboarding_disclaimer_accepted = self.disclaimer_accepted;
         settings.ai.enabled = self.ai_enabled;
         settings.ai.enabled_confirmed = self.ai_confirmed;
+        if let Some(show_outline) = self.ai_show_conversation_outline {
+            settings.ai.show_conversation_outline = show_outline;
+        }
         settings.appearance.theme = self.appearance.theme;
         settings.appearance.manual_scheme = self.appearance.manual_scheme;
         settings.appearance.follow_system_appearance = self.appearance.follow_system_appearance;

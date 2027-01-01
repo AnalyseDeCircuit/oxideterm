@@ -184,6 +184,8 @@ pub struct AiConversation {
     pub turn_count: usize,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 fn default_messages_loaded() -> bool {

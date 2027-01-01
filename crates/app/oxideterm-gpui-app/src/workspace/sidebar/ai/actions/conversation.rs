@@ -82,6 +82,19 @@ impl AiChatActions for WorkspaceApp {
         WorkspaceApp::launch_prepared_queued_turn(self, pending, cx);
     }
     fn launch_chat_turn(&mut self, turn: AiPendingChatStream, cx: &mut Self::Cx<'_>) {
+        if let Some(scope) = self.active_ai_session_scope(cx) {
+            self.ai.state.update(cx, |ai, _| {
+                if let Some(conv) = ai
+                    .conversation_state()
+                    .conversations
+                    .iter()
+                    .find(|c| c.id == turn.conversation_id)
+                    && oxideterm_ai::ai_conversation_session_scope(conv).is_empty()
+                {
+                    ai.bind_conversation_session_scope(&turn.conversation_id, &scope);
+                }
+            });
+        }
         self.start_ai_chat_stream_after_api_key_lookup(
             turn.conversation_id,
             turn.config,
@@ -165,9 +178,17 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         self.ensure_ai_chat_initialized(cx);
-        self.ai
+        let scope = self.active_ai_session_scope(cx);
+        let id = self
+            .ai
             .state
-            .update(cx, |ai, cx| ai.create_sidebar_conversation(title, cx))
+            .update(cx, |ai, cx| ai.create_sidebar_conversation(title, cx));
+        if let (Some(id), Some(scope)) = (&id, &scope) {
+            self.ai.state.update(cx, |ai, _| {
+                ai.bind_conversation_session_scope(id, scope);
+            });
+        }
+        id
     }
 
     fn launch_prepared_queued_turn(

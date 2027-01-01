@@ -1,11 +1,6 @@
-use oxideterm_gpui_ui::{
-    context_menu::{ContextMenuActionableStyle, context_menu_action, context_menu_actionable_row},
-    modal::rounded_shell_child_radius,
+use oxideterm_gpui_ui::context_menu::{
+    ContextMenuActionableStyle, context_menu_action, context_menu_actionable_row,
 };
-pub const AI_CONVERSATION_ROW_HEIGHT: f32 = 46.0; // Tauri ConversationItem: px-3 py-1.5, title + mono meta.
-pub const AI_CONVERSATION_EMPTY_HEIGHT: f32 = 52.0; // Tauri empty row p-4 text-center.
-pub const AI_CONVERSATION_MAX_HEIGHT: f32 = 256.0; // Tauri max-h-64.
-pub const AI_CHAT_PANEL_HEADER_HEIGHT: f32 = 36.0; // Tauri AiChatPanel min-h-[36px].
 pub const AI_TOP_FLOATING_INSET_X: f32 = 8.0; // Tauri left-2/right-2 and right-0 within the chat panel.
 pub const AI_FLOATING_GAP: f32 = 4.0; // Tauri mt-0.5/mb-1 style popup gap.
 pub const AI_CHAT_MENU_WIDTH: f32 = 160.0; // Tauri w-40.
@@ -13,18 +8,9 @@ pub const AI_MODEL_SELECTOR_DROPDOWN_WIDTH: f32 = 256.0; // Tauri w-64.
 pub const AI_REASONING_MENU_WIDTH: f32 = 220.0; // Compact VS Code-style effort menu.
 pub const AI_CONTEXT_POPOVER_WIDTH: f32 = 280.0; // Tauri-sized compact context popover.
 
-struct AiConversationListRow {
-    id: Arc<str>,
-    title: String,
-    cli_origin: bool,
-    turn_count: usize,
-    updated_at_ms: i64,
-    active: bool,
-    archived: bool,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AiHeaderAction {
+    ToggleConversationOutline,
     ArchivedConversations,
     NewChat,
     Settings,
@@ -72,563 +58,8 @@ impl AiAssistantSidebarView {
 }
 
 impl AiAssistantSidebarView {
-    pub fn render_ai_conversation_dropdown(
-        &self,
-        dropdown_width: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let show_archived = self.state.read(cx).chat_ui().show_archived_conversations;
-        let page = self.state.read(cx).conversation_list_page(show_archived);
-        let loading = page.loading();
-        let failed = page.failed;
-        let has_more = page.has_more;
-        let conversations = &self.state.read(cx).conversation_state().conversations;
-        let mut order: Vec<_> = conversations
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| (c.archived == show_archived).then_some(i))
-            .collect();
-        order.sort_unstable_by(|&i, &j| {
-            let (a, b) = (&conversations[i], &conversations[j]);
-            (b.updated_at_ms, &b.id).cmp(&(a.updated_at_ms, &a.id))
-        });
-        let count = order.len();
-        let dropdown_height = (count as f32 * AI_CONVERSATION_ROW_HEIGHT
-            + 36.0
-            + if loading || failed || has_more {
-                36.0
-            } else {
-                0.0
-            })
-        .clamp(
-            AI_CONVERSATION_EMPTY_HEIGHT + 36.0,
-            AI_CONVERSATION_MAX_HEIGHT,
-        );
-        let scroll_handle = self.conversation_scroll.0.borrow().base_handle.clone();
-        let mut list = div()
-            .id("ai-conversation-dropdown-scroll")
-            .w_full()
-            .flex()
-            .flex_col()
-            .h_full()
-            .min_h_0()
-            // Conversation dropdown mirrors a browser popover list: wheel input
-            // stays with the overlay and cannot scroll the message/sidebar body.
-            .on_scroll(|_, _, cx| cx.stop_propagation());
-
-        list = list.child(
-            div()
-                .flex_none()
-                .h(px(36.0))
-                .px(px(12.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(self.i18n.t(if show_archived {
-                            "ai.chat.archived_conversations"
-                        } else {
-                            "ai.chat.conversations"
-                        })),
-                )
-                .child(
-                    div()
-                        .cursor_pointer()
-                        .text_size(px(11.0))
-                        .text_color(rgb(self.tokens.ui.accent))
-                        .child(self.i18n.t(if show_archived {
-                            "ai.chat.show_active"
-                        } else {
-                            "ai.chat.archived_conversations"
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.state.update(cx, |ai, _| {
-                                    ai.show_archived_conversations(!show_archived)
-                                });
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        ),
-                ),
-        );
-        if order.is_empty() && !loading && !failed {
-            list = list.child(
-                div()
-                    .p(px(16.0))
-                    .text_center()
-                    .text_size(px(13.0))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::PlainDocument,
-                        "ai-conversation-list",
-                        "empty",
-                        self.i18n.t(if show_archived {
-                            "ai.chat.no_archived_conversations"
-                        } else {
-                            "ai.chat.no_conversations"
-                        }),
-                        self.tokens.ui.text_muted,
-                        cx,
-                    )),
-            );
-        } else {
-            let owner = cx.entity();
-            list = list.child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        oxideterm_gpui_ui::virtual_list::tauri_virtual_uniform_list(
-                            "ai-conversation-rows",
-                            count,
-                            self.conversation_scroll.clone(),
-                            TauriVirtualListSpec::new(px(AI_CONVERSATION_ROW_HEIGHT), 2),
-                            move |range, _, app| {
-                                owner.update(app, |view, cx| {
-                                    range
-                                        .filter_map(|i| {
-                                            let state = view.state.read(cx).conversation_state();
-                                            let c = state.conversations.get(*order.get(i)?)?;
-                                            let row = AiConversationListRow {
-                                                archived: c.archived,
-                                                id: Arc::from(c.id.as_str()),
-                                                title: c.title.clone(),
-                                                cli_origin: c.origin == "cli",
-                                                turn_count: c.turn_count,
-                                                updated_at_ms: c.updated_at_ms,
-                                                active: state.active_conversation_id.as_ref()
-                                                    == Some(&c.id),
-                                            };
-                                            Some(view.render_ai_conversation_item(
-                                                row,
-                                                i + 1 == count && !loading && !failed && !has_more,
-                                                cx,
-                                            ))
-                                        })
-                                        .collect::<Vec<_>>()
-                                })
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .child(oxideterm_gpui_ui::scroll::vertical_scrollbar_layer(
-                        "ai-conversation-dropdown-scrollbar",
-                        &scroll_handle,
-                    )),
-            );
-        }
-        if loading || failed || has_more {
-            list = list.child(
-                div()
-                    .id("ai-conversation-list-next")
-                    .flex_none()
-                    .h(px(36.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.0))
-                    .text_color(rgb(self.tokens.ui.accent))
-                    .child(self.i18n.t(if loading {
-                        "ai.chat.context_loading"
-                    } else if failed {
-                        "ai.chat.list_retry"
-                    } else {
-                        "ai.chat.list_more"
-                    }))
-                    .when(!loading, |row| {
-                        row.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.update(cx, |ai, _| {
-                                    ai.request_conversation_list_page(show_archived)
-                                });
-                                cx.notify();
-                            }))
-                    }),
-            );
-        }
-        let modern = self.tokens.is_modern_shell();
-        let dropdown_radius = if modern {
-            self.tokens.radii.modern_menu()
-        } else {
-            self.tokens.radii.md
-        };
-        let dropdown_border = if modern {
-            oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
-        } else {
-            rgb(self.tokens.ui.border)
-        };
-        material_surface(&self.tokens, div(), MaterialRole::Popover)
-            .w(px(dropdown_width))
-            .h(px(dropdown_height))
-            .relative()
-            .rounded(px(dropdown_radius))
-            .when(modern, |dropdown| dropdown.clip_rounded())
-            .border_1()
-            .border_color(dropdown_border)
-            .shadow(oxideterm_gpui_ui::surface::theme_overlay_shadow(
-                &self.tokens,
-            ))
-            // Keep rounded clipping on a shell separate from the inner scroll
-            // owner; setting overflow-hidden on the scroll owner disables it.
-            .overflow_hidden()
-            .child(list)
-            .into_any_element()
-    }
-
-    fn render_ai_conversation_item(
-        &self,
-        conversation: AiConversationListRow,
-        is_last: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rename = &self.frame().overlay.rename;
-        let (is_renaming, rename_draft, rename_focused) = {
-            let ai = self.state.read(cx);
-            let chat = ai.chat_ui();
-            let is_renaming =
-                chat.renaming_conversation_id.as_deref() == Some(conversation.id.as_ref());
-            (
-                is_renaming,
-                is_renaming
-                    .then(|| chat.renaming_conversation_draft.clone())
-                    .unwrap_or_default(),
-                is_renaming && chat.renaming_conversation_focused,
-            )
-        };
-        let title = conversation.title;
-        let rename_id = conversation.id.clone();
-        let rename_title = title.clone();
-        let archive_id = conversation.id.clone();
-        let archived = conversation.archived;
-        let archive_label = self.i18n.t(if archived {
-            "ai.chat.restore_conversation"
-        } else {
-            "ai.chat.archive_conversation"
-        });
-        let archive_tokens = self.tokens;
-        let delete_id = conversation.id.clone();
-        let id = conversation.id;
-        let is_active = conversation.active;
-        let meta = format!(
-            "{} · {}",
-            self.ai_conversation_turns_label(conversation.turn_count),
-            time_label(
-                conversation.updated_at_ms,
-                &self.i18n.t("ai.chat.today"),
-                &self.i18n.t("ai.chat.yesterday"),
-            )
-        );
-        let title_control = if is_renaming && let Some(field) = &rename.field {
-            div()
-                .min_w_0()
-                .flex_1()
-                .h(px(20.0))
-                .child(field.clone())
-                .into_any_element()
-        } else if is_renaming {
-            let set_anchor = self.bindings.text_anchor.clone();
-            let input = text_input_with_viewport_and_content_align(
-                &self.tokens,
-                TextInputView {
-                    value: &rename_draft,
-                    placeholder: String::new(),
-                    focused: rename_focused,
-                    caret_visible: rename.caret_visible,
-                    secret: false,
-                    selected_all: false,
-                    selected_range: rename.selected_range.clone(),
-                    marked_text: rename.marked.as_deref(),
-                },
-                TextInputContentAlign::Start,
-                &rename.viewport,
-                rename.active_offset,
-            )
-            .h(px(20.0))
-            .px(px(4.0))
-            .rounded(px(self.tokens.radii.sm))
-            .border_color(rgba((self.tokens.ui.accent << 8) | 0x66))
-            .bg(rgba((self.tokens.ui.bg << 8) | 0x80))
-            .text_size(px(12.0))
-            .font_weight(gpui::FontWeight::BOLD)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.state.update(cx, |ai, _cx| {
-                        ai.focus_conversation_rename();
-                        ai.set_model_selector_search_focused(false);
-                    });
-                    (this.bindings.request)(
-                        AiTranscriptRequest::RenamePointer(event.clone()),
-                        Some(window),
-                        cx,
-                    );
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_move(cx.listener(
-                |this, event: &gpui::MouseMoveEvent, window, cx| {
-                    (this.bindings.request)(
-                        AiTranscriptRequest::RenameDrag(event.clone()),
-                        Some(window),
-                        cx,
-                    );
-                },
-            ));
-            text_input_anchor_probe(rename.anchor, input, move |anchor, window, cx| {
-                set_anchor(anchor, window, cx)
-            })
-            .into_any_element()
-        } else {
-            div()
-                // The title owns the row's remaining width so truncation
-                // preserves text instead of collapsing to an ellipsis.
-                .min_w_0()
-                .flex_1()
-                .truncate()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(if is_active {
-                    rgb(self.tokens.ui.text)
-                } else {
-                    rgb(self.tokens.ui.text_muted)
-                })
-                .child(title)
-                .into_any_element()
-        };
-        let rename_tooltip = if is_renaming {
-            self.i18n.t("ai.chat.save_conversation_title")
-        } else {
-            self.i18n.t("ai.chat.rename_conversation")
-        };
-        let rename_tooltip_label = rename_tooltip;
-        let rename_tooltip_tokens = self.tokens;
-        let rename_button = div()
-            .id(format!("ai-conversation-rename-{id}"))
-            .flex_none()
-            .size(px(24.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(self.tokens.radii.md))
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .hover(|style| {
-                style
-                    .bg(rgba((self.tokens.ui.accent << 8) | 0x1a))
-                    .text_color(rgb(self.tokens.ui.accent))
-            })
-            .child(Self::render_lucide_icon(
-                if is_renaming {
-                    LucideIcon::Check
-                } else {
-                    LucideIcon::Pencil
-                },
-                13.0,
-                if is_renaming {
-                    rgb(self.tokens.ui.accent)
-                } else {
-                    rgb(self.tokens.ui.text_muted)
-                },
-            ))
-            .tooltip(move |_window, cx| {
-                oxideterm_gpui_ui::tooltip::tooltip_view(
-                    rename_tooltip_tokens,
-                    rename_tooltip_label.clone(),
-                    None,
-                    cx,
-                )
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    if is_renaming {
-                        (this.bindings.request)(AiTranscriptRequest::SaveRename, None, cx);
-                    } else {
-                        (this.bindings.request)(
-                            AiTranscriptRequest::BeginRename(
-                                rename_id.to_string(),
-                                rename_title.clone(),
-                            ),
-                            Some(window),
-                            cx,
-                        );
-                    }
-                    cx.stop_propagation();
-                }),
-            );
-        div()
-            .w_full()
-            .flex_none()
-            .h(px(AI_CONVERSATION_ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(px(12.0))
-            .py(px(6.0))
-            .border_l_2()
-            .border_color(if is_active {
-                rgb(self.tokens.ui.accent)
-            } else {
-                rgba(0x00000000)
-            })
-            .bg(if is_active {
-                rgba((self.tokens.ui.accent << 8) | 0x0d)
-            } else {
-                rgba(0x00000000)
-            })
-            // Only the bottom row meets the rounded outer shell.
-            .when(is_last, |row| {
-                row.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
-            })
-            .cursor_pointer()
-            .when(!is_active, |row| {
-                row.hover(|style| style.bg(rgba((self.tokens.ui.bg_panel << 8) | 0x66)))
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .pr(px(8.0))
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .min_w_0()
-                            .when(conversation.cli_origin, |row| {
-                                row.child(
-                                    div()
-                                        .size(px(16.0))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(self.tokens.radii.md))
-                                        .border_1()
-                                        .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-                                        .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xb3))
-                                        .child(Self::render_lucide_icon(
-                                            LucideIcon::Terminal,
-                                            10.0,
-                                            rgb(self.tokens.ui.text_muted),
-                                        )),
-                                )
-                            })
-                            .child(title_control),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_2xs))
-                            .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
-                            .child(meta),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(rename_button)
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "ai-conversation-archive-{archive_id}"
-                            )))
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.md))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgba((self.tokens.ui.accent << 8) | 0x1a)))
-                            .child(Self::render_lucide_icon(
-                                if archived {
-                                    LucideIcon::RotateCcw
-                                } else {
-                                    LucideIcon::Archive
-                                },
-                                13.0,
-                                rgb(self.tokens.ui.text_muted),
-                            ))
-                            .tooltip(move |_, cx| {
-                                oxideterm_gpui_ui::tooltip::tooltip_view(
-                                    archive_tokens,
-                                    archive_label.clone(),
-                                    None,
-                                    cx,
-                                )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.state.update(cx, |ai, _| {
-                                        ai.set_conversation_archived(&archive_id, !archived)
-                                    });
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.md))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .hover(|style| {
-                                style
-                                    .bg(rgba((self.tokens.ui.error << 8) | 0x1a))
-                                    .text_color(rgb(self.tokens.ui.error))
-                            })
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Trash2,
-                                13.0,
-                                rgb(self.tokens.ui.text_muted),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    (this.bindings.request)(
-                                        AiTranscriptRequest::DeleteConversation(
-                                            delete_id.to_string(),
-                                        ),
-                                        None,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, _window, cx| {
-                    this.state.update(cx, |ai, _| {
-                        ai.select_conversation(id.to_string());
-                        ai.reset_chat_for_conversation_selection();
-                    });
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
-    }
-
     pub fn ai_chat_menu_width(&self) -> f32 {
+        let outline = self.i18n.t("ai.chat.conversation_outline");
         let archived = self.i18n.t("ai.chat.archived_conversations");
         let settings = self.i18n.t("ai.chat.settings");
         let clear_all = self.i18n.t("ai.chat.clear_all");
@@ -637,7 +68,12 @@ impl AiAssistantSidebarView {
             AI_CHAT_MENU_WIDTH,
             280.0,
             true,
-            [archived.as_str(), settings.as_str(), clear_all.as_str()],
+            [
+                outline.as_str(),
+                archived.as_str(),
+                settings.as_str(),
+                clear_all.as_str(),
+            ],
         )
     }
 
@@ -654,6 +90,7 @@ impl AiAssistantSidebarView {
         } else {
             rgb(self.tokens.ui.border)
         };
+        let outline_enabled = self.frame().show_conversation_outline;
         material_surface(&self.tokens, div(), MaterialRole::Popover)
             .w(px(menu_width))
             .py(px(if modern { 4.0 } else { 2.0 }))
@@ -665,9 +102,18 @@ impl AiAssistantSidebarView {
                 &self.tokens,
             ))
             .child(self.render_ai_chat_menu_item(
+                LucideIcon::ListTree,
+                self.i18n.t("ai.chat.conversation_outline"),
+                false,
+                Some(outline_enabled),
+                AiHeaderAction::ToggleConversationOutline,
+                cx,
+            ))
+            .child(self.render_ai_chat_menu_item(
                 LucideIcon::Archive,
                 self.i18n.t("ai.chat.archived_conversations"),
                 false,
+                None,
                 AiHeaderAction::ArchivedConversations,
                 cx,
             ))
@@ -675,6 +121,7 @@ impl AiAssistantSidebarView {
                 LucideIcon::Settings,
                 self.i18n.t("ai.chat.settings"),
                 false,
+                None,
                 AiHeaderAction::Settings,
                 cx,
             ))
@@ -682,6 +129,7 @@ impl AiAssistantSidebarView {
                 LucideIcon::Trash2,
                 self.i18n.t("ai.chat.clear_all"),
                 true,
+                None,
                 AiHeaderAction::NewChat,
                 cx,
             ))
@@ -693,6 +141,7 @@ impl AiAssistantSidebarView {
         icon: LucideIcon,
         label: String,
         destructive: bool,
+        checked: Option<bool>,
         action: AiHeaderAction,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -724,7 +173,7 @@ impl AiAssistantSidebarView {
                     rgb(self.tokens.ui.text_muted)
                 },
             ))
-            .child(div().truncate().child(
+            .child(div().flex_1().min_w_0().truncate().child(
                 // Conversation menu rows are commands; text should not intercept row click.
                 self.render_display_text_with_role(
                     SelectableTextRole::NonSelectable,
@@ -738,7 +187,14 @@ impl AiAssistantSidebarView {
                     },
                     cx,
                 ),
-            ));
+            ))
+            .when_some(checked, |row, is_checked| {
+                row.child(if is_checked {
+                    Self::render_lucide_icon(LucideIcon::Check, 13.0, rgb(self.tokens.ui.accent))
+                } else {
+                    div().w(px(13.0)).h(px(13.0)).into_any_element()
+                })
+            });
         // Chat menu actions share the same disabled/loading action guard as
         // file and session context menus.
         self.render_ai_menu_action(
@@ -751,6 +207,13 @@ impl AiAssistantSidebarView {
                 rgba((self.tokens.ui.border << 8) | 0x1a)
             }),
             move |this, _event, window, cx| match action {
+                AiHeaderAction::ToggleConversationOutline => {
+                    (this.bindings.request)(
+                        AiTranscriptRequest::ToggleConversationOutline,
+                        Some(window),
+                        cx,
+                    );
+                }
                 AiHeaderAction::ArchivedConversations => {
                     this.state.update(cx, |ai, _| {
                         ai.show_archived_conversations(true);

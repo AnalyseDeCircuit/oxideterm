@@ -9,7 +9,7 @@ pub const HISTORY_PAGE_SIZE: usize = 50;
 pub const HISTORY_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub const CONTENT_CHUNK_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ConversationHead {
     pub conversation: AiConversation,
     pub revision: u64,

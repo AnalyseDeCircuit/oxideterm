@@ -480,6 +480,35 @@ fn message_window(
     Ok((page, before, after))
 }
 impl AiHistoryReader for History {
+    fn search_conversations(
+        &self,
+        query: ConversationSearchQuery,
+        reply: HistoryReply<Vec<ConversationSearchHit>>,
+    ) -> HostTask {
+        let store = self.0.borrow();
+        let rows = store
+            .heads
+            .values()
+            .filter(|head| query.includes(&head.conversation))
+            .map(|head| {
+                let branch = store.messages(&head.conversation.id, &head.active_branch)?;
+                Ok((head.clone(), branch.iter().map(|row| &row.view.message)))
+            })
+            .collect::<Result<Vec<_>, HistoryReadFailed>>();
+        let result = rows.map(|rows| query.search_in_memory_conversations(rows));
+        drop(store);
+        reply(result);
+        done()
+    }
+    fn export_conversation(
+        &self,
+        conversation: String,
+        branch: String,
+        reply: HistoryReply<AiConversation>,
+    ) -> HostTask {
+        reply(self.branch(&conversation, &branch));
+        done()
+    }
     fn conversation_head(&self, id: &str) -> Result<Option<ConversationHead>, HistoryReadFailed> {
         Ok(self.0.borrow().heads.get(id).cloned())
     }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use oxideterm_ai::{
     AiChatMessage, AiChatMessageMetadata, AiChatRole, AiChatStreamConfig, AiMessageBranches,
@@ -6,10 +6,82 @@ use oxideterm_ai::{
     stream_state::{AiCompactionPlan, ai_compaction_original_count, ai_latest_summary_round_id},
 };
 
-use super::{AiWorkspaceEntity, ai_message_backend_for_stream};
+use super::{AiConversationLiveStatus, AiWorkspaceEntity, ai_message_backend_for_stream};
 use crate::transcript::{ai_summary_source_transcript_ref, ai_transcript_boundary_id};
 
 impl AiWorkspaceEntity {
+    pub fn conversation_live_status(&self, id: &str) -> AiConversationLiveStatus {
+        let streaming = self
+            .chat_stream_runs
+            .values()
+            .any(|run| run.conversation_id == id);
+        let pending = self
+            .pending_tool_approvals
+            .keys()
+            .chain(self.pending_acp_permission_choices.keys())
+            .chain(self.pending_tool_candidate_selections.keys())
+            .chain(self.pending_user_questions.keys())
+            .chain(self.pending_cursor_requests.keys());
+        #[cfg(not(target_family = "wasm"))]
+        let pending = pending
+            .chain(self.host_questions.keys())
+            .chain(self.host_cursors.keys());
+        let awaiting_approval = streaming
+            && pending.into_iter().any(|(generation, _)| {
+                self.chat_stream_runs
+                    .get(generation)
+                    .is_some_and(|run| run.conversation_id == id)
+            });
+        AiConversationLiveStatus {
+            streaming,
+            awaiting_approval,
+            unread: self.unseen_replies.contains(id),
+        }
+    }
+
+    pub fn set_conversation_pinned(&mut self, id: &str, pinned: bool) {
+        self.include_search_heads(&HashSet::from([id]));
+        let Some(item) = self
+            .conversation_state
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == id && c.pinned != pinned)
+        else {
+            return;
+        };
+        item.pinned = pinned;
+        self.history_metadata_changed(id);
+        self.reconcile_conversation_search();
+        self.persist_chat_state();
+    }
+
+    pub fn bind_conversation_session_scope(
+        &mut self,
+        id: &str,
+        scope: &oxideterm_ai::AiConversationSessionScope,
+    ) -> bool {
+        if scope.is_empty() {
+            return false;
+        }
+        self.include_search_heads(&HashSet::from([id]));
+        let Some(item) = self
+            .conversation_state
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == id)
+        else {
+            return false;
+        };
+        if oxideterm_ai::ai_conversation_session_scope(item) == *scope {
+            return false;
+        }
+        oxideterm_ai::store_ai_conversation_session_scope(item, scope);
+        self.history_metadata_changed(id);
+        self.reconcile_conversation_search();
+        self.persist_chat_state();
+        true
+    }
+
     pub fn create_chat_conversation(
         &mut self,
         id: String,
