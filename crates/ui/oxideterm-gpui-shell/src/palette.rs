@@ -249,8 +249,11 @@ impl PaletteStyle {
     ) -> AnyElement {
         let viewport = window.viewport_size();
         let compact = palette.content != PaletteContent::Commands;
-        let anchored_bubble = palette.content == PaletteContent::TabScopes && anchor.is_some();
         let modern = self.tokens.is_modern_shell();
+        // Anchor tab-scope switching as a trigger-bound popover bubble only in
+        // Modern shell; Classic shell keeps the centered compact palette.
+        let anchored_bubble =
+            modern && palette.content == PaletteContent::TabScopes && anchor.is_some();
         let bubble_placement = anchor.filter(|_| anchored_bubble).map(|bounds| {
             let viewport_w = f32::from(viewport.width);
             let viewport_h = f32::from(viewport.height);
@@ -291,20 +294,16 @@ impl PaletteStyle {
             } else {
                 self.tokens.radii.modern_palette()
             }
-        } else if anchored_bubble {
-            self.tokens.radii.lg.max(12.0)
         } else {
             self.tokens.radii.lg
         };
-        let divider_color = if modern || anchored_bubble {
+        let divider_color = if modern {
             oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false)
         } else {
             rgba((self.tokens.ui.border << 8) | 0x59)
         };
         let footer_bg = if modern {
             rgba(0x00000000)
-        } else if anchored_bubble {
-            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
         } else {
             rgba((self.tokens.ui.bg_panel << 8) | 0x26)
         };
@@ -320,11 +319,8 @@ impl PaletteStyle {
         };
 
         let panel_shell = if let Some((width, _, _, _)) = bubble_placement {
-            let border_color = if modern {
-                oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens)
-            } else {
-                rgb(self.tokens.ui.border)
-            };
+            let border_color =
+                oxideterm_gpui_ui::surface::modern_popover_border_color(&self.tokens);
             let surface = oxideterm_gpui_ui::surface::material_surface(
                 &self.tokens,
                 div(),
@@ -339,7 +335,7 @@ impl PaletteStyle {
             .w(px(width))
             .overflow_hidden()
             .rounded(px(shell_radius))
-            .when(modern, |s| s.clip_rounded())
+            .clip_rounded()
             .border_1()
             .border_color(border_color)
             .font_family(oxideterm_gpui_ui::tauri_ui_font_family(
