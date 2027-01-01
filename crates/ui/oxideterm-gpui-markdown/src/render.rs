@@ -1879,6 +1879,229 @@ impl RenderOnce for CodeCopyAction {
     }
 }
 
+#[derive(IntoElement)]
+struct TableCopyAction {
+    key: SharedString,
+    group: SharedString,
+    table_markdown: std::sync::Arc<str>,
+    tokens: ThemeTokens,
+    opts: MarkdownOptions,
+}
+
+impl RenderOnce for TableCopyAction {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(
+            SharedString::from(format!("markdown-table-copy:{}", self.key)),
+            cx,
+            |_, _| CodeCopyState::default(),
+        );
+        let copied = state.read(cx).copied;
+        let light = self.tokens.ui.is_light();
+        let modern = self.tokens.is_modern_shell();
+        let surface_hex = if light {
+            self.tokens.ui.bg_card
+        } else {
+            self.tokens.ui.bg_elevated
+        };
+        let (icon, label, base_color, hover_color) = if copied {
+            let success = style::hex_to_hsla(self.tokens.ui.success);
+            (
+                "lucide/check.svg",
+                self.opts.code_copied_label.clone(),
+                success,
+                success,
+            )
+        } else {
+            (
+                "lucide/copy.svg",
+                self.opts.code_copy_label.clone(),
+                style::code_action_color(&self.tokens),
+                style::text_color(&self.tokens),
+            )
+        };
+        let table_markdown = self.table_markdown;
+        let inset = if self.opts.compact_tables { 2.0 } else { 4.0 };
+        let pill = render_code_action_button(
+            Some(icon),
+            label,
+            base_color,
+            hover_color,
+            &self.tokens,
+            &self.opts,
+        )
+        .border_1()
+        .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
+        .bg(gpui::rgba(
+            (surface_hex << 8) | if light { 0xeb } else { 0xe6 },
+        ))
+        .when(modern, |btn| {
+            btn.shadow(oxideterm_gpui_ui::modern_control_shadow(&self.tokens))
+        })
+        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(table_markdown.to_string()));
+            state.update(cx, |state, cx| state.mark_copied(cx));
+            cx.stop_propagation();
+        });
+
+        div()
+            .absolute()
+            .top(px(inset))
+            .right(px(inset))
+            .when(!copied, |wrap| {
+                wrap.opacity(0.0)
+                    .group_hover(self.group, |style| style.opacity(1.0))
+            })
+            .child(pill)
+    }
+}
+
+fn format_markdown_table(
+    headers: &[Vec<Block>],
+    alignments: &[TableAlignment],
+    rows: &[Vec<Vec<Block>>],
+) -> String {
+    let col_count = table_column_count(headers, rows);
+    if col_count == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity((rows.len() + 2) * col_count * 12);
+    let write_row = |out: &mut String, cells: &[Vec<Block>]| {
+        out.push('|');
+        for ci in 0..col_count {
+            out.push(' ');
+            if let Some(cell) = cells.get(ci) {
+                let raw = table_cell_markdown_text(cell);
+                push_escaped_table_cell(out, raw.trim());
+            }
+            out.push_str(" |");
+        }
+    };
+
+    write_row(&mut out, headers);
+    out.push('\n');
+    out.push('|');
+    for ci in 0..col_count {
+        let sep = match alignment_for_column(alignments, ci) {
+            TableAlignment::Left => " :--- |",
+            TableAlignment::Center => " :---: |",
+            TableAlignment::Right => " ---: |",
+            TableAlignment::None => " --- |",
+        };
+        out.push_str(sep);
+    }
+    for row in rows {
+        out.push('\n');
+        write_row(&mut out, row);
+    }
+    out
+}
+
+fn push_escaped_table_cell(out: &mut String, text: &str) {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str("<br>");
+            }
+            '\n' => out.push_str("<br>"),
+            '|' => out.push_str("\\|"),
+            other => out.push(other),
+        }
+    }
+}
+
+fn table_cell_markdown_text(blocks: &[Block]) -> String {
+    let mut parts = Vec::new();
+    for block in blocks {
+        let text = match block {
+            Block::Located { block, .. } => {
+                table_cell_markdown_text(std::slice::from_ref(block.as_ref()))
+            }
+            Block::Heading { inlines, .. } | Block::Paragraph { inlines } => {
+                table_inlines_markdown_text(inlines)
+            }
+            Block::CodeBlock { code, .. } => code.trim().to_string(),
+            Block::Html(html) => html.trim().to_string(),
+            Block::HtmlContainer { blocks, .. }
+            | Block::Blockquote { blocks, .. }
+            | Block::Details { blocks, .. } => table_cell_markdown_text(blocks),
+            Block::OrderedList { items, .. } | Block::UnorderedList { items } => items
+                .iter()
+                .map(|item| {
+                    let mut text = table_inlines_markdown_text(&item.inlines);
+                    let child = table_cell_markdown_text(&item.children);
+                    if !child.is_empty() {
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.push_str(&child);
+                    }
+                    text
+                })
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Block::Table { headers, rows, .. } => headers
+                .iter()
+                .chain(rows.iter().flatten())
+                .map(|cell| table_cell_markdown_text(cell))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
+            Block::HorizontalRule => "---".to_string(),
+        };
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    parts.join("\n")
+}
+
+fn table_inlines_markdown_text(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(text) | Inline::Html(text) => out.push_str(text),
+            Inline::Code(code) => {
+                out.push('`');
+                out.push_str(code);
+                out.push('`');
+            }
+            Inline::Bold(children)
+            | Inline::Italic(children)
+            | Inline::Strikethrough(children)
+            | Inline::Kbd(children)
+            | Inline::Subscript(children)
+            | Inline::Superscript(children)
+            | Inline::Underline(children)
+            | Inline::Highlight(children)
+            | Inline::Link { text: children, .. } => {
+                out.push_str(&table_inlines_markdown_text(children));
+            }
+            Inline::Image { alt, .. } => out.push_str(alt),
+            Inline::Math { latex, display } => {
+                if *display {
+                    out.push_str("$$");
+                    out.push_str(latex);
+                    out.push_str("$$");
+                } else {
+                    out.push('$');
+                    out.push_str(latex);
+                    out.push('$');
+                }
+            }
+            Inline::FootnoteReference { index, .. } => {
+                out.push_str(&format!("[^{index}]"));
+            }
+            Inline::LineBreak => out.push('\n'),
+        }
+    }
+    out
+}
+
 fn render_code_action_label(
     label: impl Into<SharedString>,
     tokens: &ThemeTokens,
@@ -2368,7 +2591,16 @@ fn render_selectable_table(
         }
     });
 
-    div()
+    let table_markdown: std::sync::Arc<str> = if let Some(view) = &opts.row_window {
+        view.layout
+            .markdown_table
+            .get_or_init(|| format_markdown_table(headers, alignments, rows).into())
+            .clone()
+    } else {
+        format_markdown_table(headers, alignments, rows).into()
+    };
+    let table_group = SharedString::from(format!("markdown-table-group:{path}"));
+    let table_scroller = div()
         .id(SharedString::from(format!("markdown-table:{path}")))
         .text_size(style::body_font_size(opts))
         .font(style::body_font(opts))
@@ -2401,7 +2633,23 @@ fn render_selectable_table(
                 .when_some(opts.row_window.as_ref(), |table, view| {
                     table.child(div().h(px(view.after)))
                 }),
-        )
+        );
+
+    div()
+        .group(table_group.clone())
+        .relative()
+        .w_full()
+        .min_w_0()
+        .child(table_scroller)
+        .when(!table_markdown.is_empty(), |wrapper| {
+            wrapper.child(TableCopyAction {
+                key: SharedString::from(path.to_string()),
+                group: table_group,
+                table_markdown,
+                tokens: *tokens,
+                opts: opts.clone(),
+            })
+        })
         .into_any_element()
 }
 
@@ -4316,5 +4564,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn format_markdown_table_preserves_alignments_escapes_pipes_and_pads_ragged_rows() {
+        let headers = vec![
+            vec![Block::Paragraph {
+                inlines: vec![Inline::Text("Service".into())],
+            }],
+            vec![Block::Paragraph {
+                inlines: vec![Inline::Text("Command".into())],
+            }],
+            vec![Block::Paragraph {
+                inlines: vec![Inline::Text("Notes".into())],
+            }],
+        ];
+        let alignments = vec![
+            TableAlignment::Left,
+            TableAlignment::Center,
+            TableAlignment::Right,
+        ];
+        let rows = vec![
+            vec![
+                vec![Block::Paragraph {
+                    inlines: vec![Inline::Text("a|b".into())],
+                }],
+                vec![Block::Paragraph {
+                    inlines: vec![Inline::Code("ls -la".into())],
+                }],
+                vec![Block::Paragraph {
+                    inlines: vec![
+                        Inline::Text("line1".into()),
+                        Inline::LineBreak,
+                        Inline::Text("line2".into()),
+                    ],
+                }],
+            ],
+            // Ragged row with fewer cells than headers must still emit all columns.
+            vec![vec![Block::Paragraph {
+                inlines: vec![Inline::Text("only-first".into())],
+            }]],
+        ];
+        let formatted = format_markdown_table(&headers, &alignments, &rows);
+        assert_eq!(
+            formatted,
+            "| Service | Command | Notes |\n| :--- | :---: | ---: |\n| a\\|b | `ls -la` | line1<br>line2 |\n| only-first |  |  |"
+        );
     }
 }

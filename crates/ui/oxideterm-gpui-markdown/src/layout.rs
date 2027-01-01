@@ -149,6 +149,7 @@ struct MeasuredGeometry {
 pub(crate) struct RowLayout {
     pub heights: RefCell<BlockHeights>,
     pub widths: std::cell::OnceCell<Vec<f32>>,
+    pub markdown_table: std::cell::OnceCell<std::sync::Arc<str>>,
     pub header: f32,
 }
 
@@ -194,6 +195,7 @@ impl RowLayout {
         Some(Self {
             heights: RefCell::new(BlockHeights::new(&sizes, gap)),
             widths: Default::default(),
+            markdown_table: Default::default(),
             header,
         })
     }
