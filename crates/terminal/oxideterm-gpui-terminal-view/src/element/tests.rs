@@ -1417,6 +1417,58 @@ fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
             (2, 5, "12:34:57"),
         ]
     );
+
+    // Collapsing physical lines 2..=26 leaves a summary but no timestamp for it.
+    let mut rows = combined.snapshot.lines[..3].to_vec();
+    rows[0].absolute_line = -99;
+    rows[1].absolute_line = -98;
+    rows[1].source_id = 0;
+    rows[1].cells = Default::default();
+    rows[1].refresh_signature();
+    rows[2].absolute_line = -73;
+    let folded = element(snapshot(75, rows))
+        .row_timestamps(combined.row_timestamps.clone())
+        .timestamp_precision(oxideterm_settings::TerminalTimestampPrecision::Seconds)
+        .line_numbers_enabled(true)
+        .gutter_buffer_lines(103)
+        .line_number_origin(Some(99));
+    let layout = folded.layout_for_rows(0..3, Some(&mut cache));
+    assert_eq!(
+        layout
+            .timestamp_runs
+            .iter()
+            .map(|run| (run.row, run.col, run.text.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 0, "  1"),
+            (0, 5, "12:34:56"),
+            (1, 0, "  2"),
+            (2, 0, " 27"),
+            (2, 5, "12:34:57"),
+        ]
+    );
+
+    // A long-line viewport already carries the physical index of each first segment.
+    let mut logical = snapshot(
+        8,
+        vec![
+            row_with_text_and_cursor(0, "wrapped", 0),
+            row_with_text_and_cursor(3, "", 0),
+        ],
+    );
+    logical.cursor_row = 1;
+    let logical = element(logical)
+        .line_numbers_enabled(true)
+        .line_number_origin(Some(0));
+    let layout = logical.layout_for_rows(0..2, Some(&mut cache));
+    assert_eq!(
+        layout
+            .timestamp_runs
+            .iter()
+            .map(|run| run.text.trim())
+            .collect::<Vec<_>>(),
+        ["1", "4"]
+    );
 }
 
 #[test]

@@ -1104,6 +1104,13 @@ impl Render for TerminalPane {
                 .clone()
         });
         let logical = self.logical_viewport();
+        // Logical rows already count from the oldest retained physical row.
+        // Folded rows still use grid coordinates, even when fetched from history.
+        let line_number_origin = if logical.is_some() {
+            Some(0)
+        } else {
+            self.command_folding.line_number_origin()
+        };
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -1179,6 +1186,7 @@ impl Render for TerminalPane {
         .row_timestamps(row_timestamps)
         .timestamp_precision(self.preferences.timestamp_precision)
         .line_numbers_enabled(self.terminal_line_numbers_enabled)
+        .line_number_origin(line_number_origin)
         .gutter_buffer_lines(self.gutter_buffer_lines())
         .transparent_background(has_wallpaper || glass_base)
         .ghost_text(self.terminal_ghost_text())

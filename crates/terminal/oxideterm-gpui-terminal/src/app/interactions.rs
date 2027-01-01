@@ -2229,12 +2229,22 @@ impl TerminalPane {
     }
 
     pub(super) fn nearest_search_match(&self, matches: &[TerminalSearchMatch]) -> Option<usize> {
-        let origin = self.snapshot.scrollback_lines as i64;
-        let top = self.displayed_absolute_line(0) as i64 - origin;
-        let bottom = self.logical_viewport().map_or_else(
-            || self.displayed_absolute_line(self.snapshot.rows.saturating_sub(1)) as i64 - origin,
-            |view| i64::from(view.physical_bottom_line),
-        );
+        let (top, bottom) = if let Some(view) = self.logical_viewport() {
+            (
+                i64::from(view.physical_top_line),
+                i64::from(view.physical_bottom_line),
+            )
+        } else {
+            let frame = self.painted_viewport().0;
+            let first = frame.scrollback_lines.saturating_sub(frame.display_offset);
+            let origin = self.snapshot.scrollback_lines as i64;
+            // Map the exclusive end so a summary on the last row covers its entire output.
+            let end = first + frame.rows.min(frame.lines.len());
+            (
+                self.command_folding.physical_line(first) as i64 - origin,
+                self.command_folding.physical_line(end) as i64 - origin - 1,
+            )
+        };
         // Resolved matches are ordered and non-overlapping. Only the last row
         // above the viewport and the first match reaching past it can win.
         let end = |hit: &TerminalSearchMatch| {

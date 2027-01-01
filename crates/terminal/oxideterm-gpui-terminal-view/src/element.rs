@@ -172,6 +172,7 @@ pub struct TerminalElement<H> {
     row_timestamps: Option<Arc<TerminalRowTimestampStore>>,
     timestamp_precision: oxideterm_settings::TerminalTimestampPrecision,
     line_numbers_enabled: bool,
+    line_number_origin: Option<usize>,
     gutter_buffer_lines: usize,
     layout_cache: Option<Rc<RefCell<TerminalLayoutCache>>>,
     performance_metrics_enabled: bool,
@@ -1039,6 +1040,7 @@ impl<H: 'static> TerminalElement<H> {
             row_timestamps: None,
             timestamp_precision: oxideterm_settings::TerminalTimestampPrecision::Milliseconds,
             line_numbers_enabled: false,
+            line_number_origin: None,
             ghost_text: None,
             layout_cache: None,
             performance_metrics_enabled: false,
@@ -1345,6 +1347,20 @@ impl<H: 'static> TerminalElement<H> {
     pub fn line_numbers_enabled(mut self, enabled: bool) -> Self {
         self.line_numbers_enabled = enabled;
         self
+    }
+
+    /// Physical buffer index of grid line zero. Ordinary frames use their own history.
+    pub fn line_number_origin(mut self, origin: Option<usize>) -> Self {
+        self.line_number_origin = origin;
+        self
+    }
+
+    fn numbered_cursor_row(&self) -> Option<usize> {
+        // A folded or unwrapped viewport can include history and the live cursor together.
+        let row = self.snapshot.cursor_row;
+        (row < self.snapshot.lines.len()
+            && (self.snapshot.display_offset == 0 || self.line_number_origin.is_some()))
+        .then_some(row)
     }
 
     /// Keep the grid origin aligned with the PTY even when the displayed
@@ -1740,10 +1756,8 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             .input
                             .as_ref()
                             .is_some_and(|input| input.focus_handle.is_focused(window));
-                        let current_cursor_row = (pane_focused
-                            && self.snapshot.display_offset == 0
-                            && self.snapshot.cursor_row < self.snapshot.lines.len())
-                        .then_some(self.snapshot.cursor_row);
+                        let current_cursor_row =
+                            self.numbered_cursor_row().filter(|_| pane_focused);
                         paint_highlighted_line_numbers(
                             &layout.timestamp_runs,
                             &interaction.selections,
