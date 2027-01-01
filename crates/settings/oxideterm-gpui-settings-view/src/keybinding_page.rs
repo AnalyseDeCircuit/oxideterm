@@ -705,6 +705,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
         cx: &App,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
         let table_surface = div()
             .w_full()
             .min_w(px(0.0))
@@ -712,6 +713,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             .border_1()
             .border_color(self.keybinding_surface_border())
             .overflow_hidden()
+            .when(modern, |table| table.clip_rounded())
             .child(
                 div()
                     .h(px(40.0))
@@ -719,10 +721,11 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                     .flex()
                     .items_center()
                     .justify_between()
-                    // Tauri relies on `overflow-hidden` on the rounded table.
-                    // GPUI can leave child paint visible at the mask edge, so
-                    // round the header explicitly to preserve the browser clip.
-                    .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                    // Modern table cards clip via `.clip_rounded()`; keep manual top
+                    // rounding only for classic mode where overflow is rectangular.
+                    .when(!modern, |header| {
+                        header.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                    })
                     .bg(self.keybinding_header_background())
                     .border_b_1()
                     .border_color(self.keybinding_surface_border())
@@ -819,7 +822,7 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
             .when(!is_last, |row| {
                 row.border_b_1().border_color(self.keybinding_row_divider())
             })
-            .when(is_last, |row| {
+            .when(is_last && !self.tokens.is_modern_shell(), |row| {
                 row.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
             })
             .when(recording, |row| row.bg(rgba((theme.accent << 8) | 0x0d)))

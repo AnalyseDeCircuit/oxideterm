@@ -157,13 +157,14 @@ impl ConnectionFormView {
         let step_count = editor.steps.len();
         let can_add = step_count < oxideterm_terminal::login::MAX_STEPS;
 
+        let modern = self.tokens.is_modern_shell();
         let header_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(radius);
         let mut steps_header = div()
             .w_full()
             .min_w_0()
             .px(px(12.0))
             .py(px(8.0))
-            .rounded_t(px(header_radius))
+            .when(!modern, |header| header.rounded_t(px(header_radius)))
             .bg(rgba((theme.bg_panel << 8) | 0x80))
             .border_b_1()
             .border_color(rgba((theme.border << 8) | 0x99))
@@ -453,6 +454,7 @@ impl ConnectionFormView {
             .border_color(rgba((theme.border << 8) | 0xb3))
             .bg(rgb(theme.bg_card))
             .overflow_hidden()
+            .when(modern, |card| card.clip_rounded())
             .flex()
             .flex_col()
             .child(steps_header)

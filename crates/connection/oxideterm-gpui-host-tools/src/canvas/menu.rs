@@ -182,9 +182,11 @@ impl ConnectionCanvasView {
                 .py_2()
                 .border_b_1()
                 .border_color(rgba((theme.border << 8) | TOPOLOGY_PANEL_BORDER_ALPHA_50))
-                // Match Tauri menu clipping: the header paints at the top
-                // edge but must still follow the rounded shell.
-                .rounded_t(px(rounded_shell_child_radius(menu_radius)))
+                // Modern menu clips via `.clip_rounded()`; keep manual top rounding
+                // only for classic mode.
+                .when(!modern, |header| {
+                    header.rounded_t(px(rounded_shell_child_radius(menu_radius)))
+                })
                 .bg(rgba((theme.bg << 8) | 0x80))
                 .child(
                     div()
@@ -226,9 +228,11 @@ impl ConnectionCanvasView {
                 .py(px(6.0))
                 .border_t_1()
                 .border_color(rgba((theme.border << 8) | TOPOLOGY_PANEL_BORDER_ALPHA_50))
-                // Footer paint is flush with the popover bottom; keep it
-                // inside the same rounded menu boundary as the browser UI.
-                .rounded_b(px(rounded_shell_child_radius(frame.tokens.radii.lg)))
+                // Modern menu clips via `.clip_rounded()`; keep manual bottom rounding
+                // only for classic mode.
+                .when(!modern, |footer| {
+                    footer.rounded_b(px(rounded_shell_child_radius(frame.tokens.radii.lg)))
+                })
                 .bg(rgba((theme.bg << 8) | 0x4d))
                 .text_align(gpui::TextAlign::Center)
                 .text_size(px(frame.tokens.metrics.ui_text_2xs))

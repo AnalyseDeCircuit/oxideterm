@@ -320,7 +320,8 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
                 has_background,
                 card_alpha,
             ))
-            .overflow_hidden();
+            .overflow_hidden()
+            .when(modern, |card| card.clip_rounded());
         let container = if has_background || modern {
             container
         } else {
@@ -446,21 +447,18 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
         let theme = self.tokens.ui;
         let metrics = welcome_workbench_metrics(self.tokens);
         let card_alpha = oxideterm_gpui_ui::theme_glass_card_background_alpha(self.tokens);
-        let card_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.lg
-        } else {
-            self.tokens.radii.lg
-        };
-        let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(card_radius);
+        let modern = self.tokens.is_modern_shell();
+        let inner_radius =
+            oxideterm_gpui_ui::modal::rounded_shell_child_radius(self.tokens.radii.lg);
         let target = connection.target;
         let row = div()
             .w_full()
             .min_w_0()
             .h(px(metrics.recent_row_height))
             .px(px(12.0))
-            // GPUI overflow_hidden masks to a rectangle; round edge rows to match the outer card.
-            .when(is_first, |row| row.rounded_t(px(inner_radius)))
-            .when(is_last, |row| row.rounded_b(px(inner_radius)))
+            // Modern cards clip via `.clip_rounded()`; round edge rows only in classic mode.
+            .when(!modern && is_first, |row| row.rounded_t(px(inner_radius)))
+            .when(!modern && is_last, |row| row.rounded_b(px(inner_radius)))
             .flex()
             .items_center()
             .gap(px(10.0))
@@ -658,6 +656,7 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
                 card_alpha,
             ))
             .overflow_hidden()
+            .when(modern, |card| card.clip_rounded())
             .flex()
             .flex_col();
         if !has_background && !modern {
@@ -848,19 +847,16 @@ impl<H: WelcomeHost> WelcomePage<'_, H> {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let metrics = welcome_workbench_metrics(self.tokens);
-        let card_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.lg
-        } else {
-            self.tokens.radii.lg
-        };
-        let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(card_radius);
+        let modern = self.tokens.is_modern_shell();
+        let inner_radius =
+            oxideterm_gpui_ui::modal::rounded_shell_child_radius(self.tokens.radii.lg);
         let row = div()
             .w_full()
             .min_w_0()
             .h(px(metrics.utility_row_height))
             .px(px(12.0))
-            .when(is_first, |row| row.rounded_t(px(inner_radius)))
-            .when(is_last, |row| row.rounded_b(px(inner_radius)))
+            .when(!modern && is_first, |row| row.rounded_t(px(inner_radius)))
+            .when(!modern && is_last, |row| row.rounded_b(px(inner_radius)))
             .flex()
             .items_center()
             .gap(px(10.0))

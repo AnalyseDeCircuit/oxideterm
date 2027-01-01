@@ -126,12 +126,7 @@ impl SettingsMarkdownDialog<'_> {
             finish(true, cx);
             cx.stop_propagation();
         });
-        let shell_radius = if self.tokens.is_modern_shell() {
-            self.tokens.radii.modern_modal()
-        } else {
-            self.tokens.radii.lg
-        };
-        let inner_radius = rounded_shell_child_radius(shell_radius);
+        let modern = self.tokens.is_modern_shell();
         let document = cached_legal_document(third_party);
         let form = overlay_content_boundary(
             dialog_content(self.tokens)
@@ -145,7 +140,11 @@ impl SettingsMarkdownDialog<'_> {
                     div()
                         .flex_none()
                         .w_full()
-                        .rounded_t(px(inner_radius))
+                        // Modern `dialog_content` clips via `.clip_rounded()`; keep manual
+                        // top rounding only for classic mode.
+                        .when(!modern, |header| {
+                            header.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                        })
                         .px(px(24.0))
                         .py(px(16.0))
                         .bg(rgb(self.tokens.ui.bg_panel))
@@ -185,7 +184,9 @@ impl SettingsMarkdownDialog<'_> {
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .rounded_b(px(inner_radius))
+                        .when(!modern, |body| {
+                            body.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                        })
                         .px(px(28.0))
                         .py(px(20.0))
                         .bg(rgb(self.tokens.ui.bg_card))

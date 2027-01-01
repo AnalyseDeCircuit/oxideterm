@@ -375,10 +375,11 @@ impl PaletteStyle {
                         .items_center()
                         .border_b_1()
                         .border_color(divider_color)
-                        // The search row is the first painted child inside
-                        // the rounded command palette shell; match the
-                        // shell's inner curve instead of the outer border.
-                        .rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                        // Modern palette shells clip via `.clip_rounded()`; keep manual
+                        // top rounding only for classic mode.
+                        .when(!modern, |row| {
+                            row.rounded_t(px(rounded_shell_child_radius(shell_radius)))
+                        })
                         .when(mode != PaletteMode::All, |row| {
                             row.child(self.render_command_palette_mode_badge(mode))
                         })
@@ -438,7 +439,9 @@ impl PaletteStyle {
                         .border_t_1()
                         .border_color(divider_color)
                         .bg(footer_bg)
-                        .rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                        .when(!modern, |footer| {
+                            footer.rounded_b(px(rounded_shell_child_radius(shell_radius)))
+                        })
                         .px(px(12.0))
                         .py(px(6.0))
                         .flex()

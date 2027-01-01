@@ -389,6 +389,7 @@ fn utility_action_row(
     request: OnboardingRequest,
 ) -> AnyElement {
     let theme = frame.tokens.ui;
+    let modern = frame.tokens.is_modern_shell();
     let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(frame.tokens.radii.lg);
     let dispatch = bindings.dispatch.clone();
     div()
@@ -398,8 +399,10 @@ fn utility_action_row(
         .min_w(px(0.0))
         .flex_1()
         .min_h(px(50.0))
-        .when(round_top, |row| row.rounded_t(px(inner_radius)))
-        .when(round_bottom, |row| row.rounded_b(px(inner_radius)))
+        .when(!modern && round_top, |row| row.rounded_t(px(inner_radius)))
+        .when(!modern && round_bottom, |row| {
+            row.rounded_b(px(inner_radius))
+        })
         .px(px(14.0))
         .py(px(9.0))
         .flex()
@@ -462,6 +465,7 @@ fn ai_toggle_row(
     request: OnboardingRequest,
 ) -> AnyElement {
     let theme = frame.tokens.ui;
+    let modern = frame.tokens.is_modern_shell();
     let inner_radius = oxideterm_gpui_ui::modal::rounded_shell_child_radius(frame.tokens.radii.lg);
     let dispatch = bindings.dispatch.clone();
     div()
@@ -469,7 +473,7 @@ fn ai_toggle_row(
         .debug_selector(move || id.into())
         .w_full()
         .flex_1()
-        .when(round_top, |row| row.rounded_t(px(inner_radius)))
+        .when(!modern && round_top, |row| row.rounded_t(px(inner_radius)))
         .px(px(14.0))
         .py(px(10.0))
         .flex()

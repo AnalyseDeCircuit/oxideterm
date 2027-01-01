@@ -1253,11 +1253,6 @@ impl Render for SessionLogManagerView {
             .child(div().flex_1().min_h_0().relative().child(content_body))
             .children(pagination);
 
-        let radius = if modern {
-            tokens.radii.lg
-        } else {
-            tokens.radii.lg
-        };
         let card = overlay_content_boundary(
             dialog_content(&tokens)
                 .w(px(DIALOG_WIDTH))
@@ -1277,7 +1272,9 @@ impl Render for SessionLogManagerView {
                         .flex()
                         .flex_row()
                         .overflow_hidden()
-                        .rounded_b(px(rounded_shell_child_radius(radius)))
+                        .when(!modern, |body| {
+                            body.rounded_b(px(rounded_shell_child_radius(tokens.radii.lg)))
+                        })
                         .child(sidebar)
                         .child(right_pane),
                 ),

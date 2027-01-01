@@ -209,7 +209,7 @@ impl SuggestionMenu<'_> {
                 group_cursor = Some(suggestion.group_label_key);
                 menu = menu.child(
                     div()
-                        .when(index == 0, |header| {
+                        .when(index == 0 && !modern, |header| {
                             header.rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
                         })
                         .border_b_1()

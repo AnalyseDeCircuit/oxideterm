@@ -934,13 +934,9 @@ impl FileManagerView {
                         .border_t_1()
                         .border_color(file_manager_border(theme.border, has_background))
                         .bg(file_manager_panel_bg(theme.bg_panel, has_background, 0xff))
-                        .rounded_b(px(rounded_shell_child_radius(
-                            if self.tokens.is_modern_shell() {
-                                self.tokens.radii.modern_modal()
-                            } else {
-                                self.tokens.radii.lg
-                            },
-                        )))
+                        .when(!self.tokens.is_modern_shell(), |footer| {
+                            footer.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                        })
                         .flex()
                         .justify_end()
                         .child(self.workspace_toolbar_action_button(

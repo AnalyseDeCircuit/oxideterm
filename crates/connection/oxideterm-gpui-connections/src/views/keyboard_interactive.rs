@@ -431,10 +431,12 @@ impl DialogRenderer<'_, KeyboardAction> {
                             .px(px(self.tokens.metrics.modal_header_padding_x))
                             .py(px(self.tokens.metrics.modal_header_padding_y))
                             .map(dialog::solid_fallback(theme.bg_panel))
-                            // Browser DialogContent clips the painted header
-                            // into the shell radius; keep native KBI prompts
-                            // from exposing square top-corner pixels.
-                            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                            // Modern `modal_container` clips via `.clip_rounded()`; keep
+                            // manual top rounding only for classic mode.
+                            .when(!self.tokens.is_modern_shell(), |header| {
+                                header
+                                    .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                            })
                             .border_b_1()
                             .border_color(rgb(theme.border))
                             .child(
@@ -507,9 +509,12 @@ impl DialogRenderer<'_, KeyboardAction> {
                             .border_t_1()
                             .border_color(rgb(theme.border))
                             .map(dialog::solid_fallback(theme.bg_panel))
-                            // Footer chrome is flush with the dialog bottom,
-                            // so it owns the inner bottom corners too.
-                            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                            // Modern `modal_container` clips via `.clip_rounded()`; keep
+                            // manual bottom rounding only for classic mode.
+                            .when(!self.tokens.is_modern_shell(), |footer| {
+                                footer
+                                    .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                            })
                             .child(self.button(
                                 self.i18n.t("ssh.form.cancel"),
                                 ButtonVariant::Ghost,

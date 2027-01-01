@@ -159,11 +159,13 @@ impl AiInlinePanelView {
                                 .left(px(0.0))
                                 .right(px(0.0))
                                 .h(px(AI_INLINE_PANEL_LOADING_BAR_HEIGHT))
-                                .rounded_t(px(
-                                    oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-                                        self.tokens.radii.md,
-                                    ),
-                                ))
+                                .when(!modern, |bar| {
+                                    bar.rounded_t(px(
+                                        oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+                                            self.tokens.radii.md,
+                                        ),
+                                    ))
+                                })
                                 .bg(rgb(theme.accent)),
                         )
                     })
@@ -480,11 +482,6 @@ impl AiInlinePanelView {
                     } else {
                         rgb(theme.border)
                     };
-                    let shell_radius = if modern {
-                        self.tokens.radii.modern_palette()
-                    } else {
-                        self.tokens.radii.md
-                    };
                     panel.child(
                         div()
                             .border_t_1()
@@ -519,11 +516,13 @@ impl AiInlinePanelView {
                                         .border_t_1()
                                         .border_color(divider)
                                         .bg(rgb(theme.bg_elevated))
-                                        .rounded_b(px(
-                                            oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-                                                shell_radius,
-                                            ),
-                                        ))
+                                        .when(!modern, |bar| {
+                                            bar.rounded_b(px(
+                                                oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+                                                    self.tokens.radii.md,
+                                                ),
+                                            ))
+                                        })
                                         .px(px(8.0))
                                         .py(px(6.0))
                                         .child(self.render_terminal_ai_inline_action(

@@ -475,9 +475,6 @@ fn settings_application_theme_sample(
         .flex_1()
         .min_w_0()
         .p(px(tokens.metrics.settings_theme_preview_padding))
-        .rounded_br(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-            tokens.radii.md,
-        )))
         .bg(if window_background {
             oxideterm_gpui_ui::surface::tab_base_background(tokens)
         } else {
@@ -577,9 +574,6 @@ fn settings_terminal_theme_sample(
         .debug_selector(|| "theme-preview-terminal-sample".into())
         .flex_1()
         .min_w_0()
-        .rounded_br(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-            tokens.radii.md,
-        )))
         .bg(if window_background {
             let alpha =
                 (tokens.metrics.terminal_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;

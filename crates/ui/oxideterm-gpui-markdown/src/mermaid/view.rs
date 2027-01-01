@@ -5,7 +5,7 @@ use std::{
 
 use gpui::{
     App, Context, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Task, Window, div,
-    px,
+    prelude::FluentBuilder, px,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -96,6 +96,7 @@ impl RenderOnce for MermaidBlock {
             .border_color(style::code_block_border_color(&self.tokens))
             .bg(style::code_block_bg_color(&self.tokens, &self.options))
             .rounded(px(self.tokens.radii.md))
+            .when(self.tokens.is_modern_shell(), |block| block.clip_rounded())
             .child(header)
             .child(body)
     }
