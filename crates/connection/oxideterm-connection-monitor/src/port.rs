@@ -1153,18 +1153,31 @@ mod tests {
             std::fs::write(&path, body).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
+        // A shared listener socket with many workers produces users:(...) lists
+        // far wider than the per-row cap; keep the leading pid tuple parseable.
+        let long_ss_users = format!(
+            "users:({})",
+            (0..40)
+                .map(|worker| format!("(\"nginx\",pid={},fd={})", 4000 + worker, 6 + worker))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(long_ss_users.len() > PORT_ROW_MAX_WIDTH);
         write_stub(
             "ss",
-            r#"#!/bin/sh
-if [ "$2" = "-tunlp" ]; then
-    exec awk 'BEGIN { for (i = 0; i < 4000; i++) printf "tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* users:((\"nginx\",pid=%d,fd=6))\n", 20000 + i, 1000 + i }'
-fi
-exec awk 'BEGIN { for (i = 0; i < 20000; i++) printf "tcp ESTAB 0 0 10.0.0.1:%d 10.0.0.2:443 users:((\"worker\",pid=%d,fd=56),(\"worker\",pid=1235,fd=56))\n", 30000 + (i % 20000), 100000 + i }'
-"#,
+            &format!(
+                "#!/bin/sh\nif [ \"$2\" = \"-tunlp\" ]; then\n    printf 'tcp LISTEN 0 128 0.0.0.0:19443 0.0.0.0:* {}\\n'\n    exec awk 'BEGIN {{ for (i = 0; i < 4000; i++) printf \"tcp LISTEN 0 128 0.0.0.0:%d 0.0.0.0:* users:((\\\"nginx\\\",pid=%d,fd=6))\\n\", 20000 + i, 1000 + i }}'\nfi\nexec awk 'BEGIN {{ for (i = 0; i < 20000; i++) printf \"tcp ESTAB 0 0 10.0.0.1:%d 10.0.0.2:443 users:((\\\"worker\\\",pid=%d,fd=56),(\\\"worker\\\",pid=1235,fd=56))\\n\", 30000 + (i % 20000), 100000 + i }}'\n",
+                long_ss_users
+            ),
         );
+        // 450-byte user keeps the local endpoint inside the 512-byte cap while
+        // the full lsof line exceeds it.
         write_stub(
             "lsof",
-            "#!/bin/sh\nexec awk 'BEGIN { for (i = 0; i < 20000; i++) printf \"node 1234 user-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 25u IPv4 0x1 0t0 TCP 10.0.0.1:%d->10.0.0.2:443 (ESTABLISHED)\\n\", 20000 + (i % 20000) }'\n",
+            &format!(
+                "#!/bin/sh\nexec awk 'BEGIN {{ for (i = 0; i < 20000; i++) printf \"node 1234 {} 25u IPv4 0x1 0t0 TCP 10.0.0.1:%d->10.0.0.2:443 (ESTABLISHED)\\n\", 20000 + (i % 20000) }}'\n",
+                "u".repeat(450)
+            ),
         );
         let path = format!(
             "{}:{}",
@@ -1174,10 +1187,16 @@ exec awk 'BEGIN { for (i = 0; i < 20000; i++) printf "tcp ESTAB 0 0 10.0.0.1:%d 
                 .to_string_lossy()
         );
 
-        for (os, platform, capability, max_lines_bytes) in [
-            ("Linux", "linux_ss", PortCommandCapability::Full, 521),
-            ("macOS", "macos_lsof", PortCommandCapability::Partial, 530),
+        for (os, platform, capability, row_prefix) in [
+            ("Linux", "linux_ss", PortCommandCapability::Full, "SS\t"),
+            (
+                "macOS",
+                "macos_lsof",
+                PortCommandCapability::Partial,
+                "LSOF\t",
+            ),
         ] {
+            let max_row_bytes = row_prefix.len() + PORT_ROW_MAX_WIDTH;
             let command = build_port_snapshot_command(os).command;
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &command])
@@ -1201,8 +1220,12 @@ exec awk 'BEGIN { for (i = 0; i < 20000; i++) printf "tcp ESTAB 0 0 10.0.0.1:%d 
                 "{os}: missing end marker"
             );
             assert!(
-                stdout.lines().all(|line| line.len() <= max_lines_bytes),
+                stdout.lines().all(|line| line.len() <= max_row_bytes),
                 "{os}: unbounded row length"
+            );
+            assert!(
+                stdout.lines().any(|line| line.len() == max_row_bytes),
+                "{os}: expected at least one row truncated to exactly {max_row_bytes} bytes"
             );
             let snapshot = parse_port_snapshot(&stdout);
             assert_eq!(
@@ -1220,6 +1243,15 @@ exec awk 'BEGIN { for (i = 0; i < 20000; i++) printf "tcp ESTAB 0 0 10.0.0.1:%d 
                     .all(|entry| !entry.local_port.is_empty() && !entry.pid.is_empty()),
                 "{os}: budget filter produced incomplete port rows"
             );
+            if os == "Linux" {
+                let entry = snapshot
+                    .entries
+                    .iter()
+                    .find(|entry| entry.local_port == "19443")
+                    .expect("capped wide listener row must still parse");
+                assert_eq!(entry.pid, "4000");
+                assert_eq!(entry.process_name, "nginx");
+            }
         }
         let _ = std::fs::remove_dir_all(&stub_dir);
     }
