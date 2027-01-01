@@ -15,6 +15,8 @@ use crate::state::AiWorkspaceEntity;
 
 pub const AI_EDITOR_TEXT_SIZE: f32 = 13.0;
 pub const AI_EDITOR_LINE_HEIGHT: f32 = 20.0;
+const AI_COMPOSER_MAX_HEIGHT: f32 = 180.0;
+const AI_MESSAGE_EDIT_MAX_HEIGHT: f32 = 240.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AiEditorKind {
@@ -141,7 +143,22 @@ impl AiEditorView {
 
         let caret_line =
             caret_offset.map(|offset| ai_input_line_index_for_offset(&visual_lines, offset));
-        if editing && focused {
+        let (scroll_handle, caret_position) = if editing {
+            (
+                ai.chat_ui().editing_message_scroll.clone(),
+                &ai.chat_ui().editing_message_caret_position,
+            )
+        } else {
+            (
+                ai.chat_ui().composer_scroll.clone(),
+                &ai.chat_ui().composer_caret_position,
+            )
+        };
+        if showing_placeholder {
+            if caret_position.replace(None).is_some() {
+                scroll_handle.set_offset(gpui::point(px(0.0), px(0.0)));
+            }
+        } else if focused {
             let focus = marked_range
                 .as_ref()
                 .map(|range| range.end)
@@ -149,22 +166,25 @@ impl AiEditorView {
                 .unwrap_or_else(|| input_text.encode_utf16().count());
             let line = ai_input_line_index_for_offset(&visual_lines, focus);
             let position = (focus, line, wrap_width.to_bits() as usize);
-            if ai
-                .chat_ui()
-                .editing_message_caret_position
-                .replace(Some(position))
-                != Some(position)
-            {
-                ai.chat_ui().editing_message_scroll.scroll_to_item(line);
+            if caret_position.replace(Some(position)) != Some(position) {
+                scroll_handle.scroll_to_item(line);
             }
         }
+        let max_height = if editing {
+            AI_MESSAGE_EDIT_MAX_HEIGHT
+        } else {
+            AI_COMPOSER_MAX_HEIGHT
+        };
         let mut input = div()
             .id(("ai-text-editor", frame.anchor.0))
             .w_full()
             .min_h(px(AI_EDITOR_LINE_HEIGHT))
+            .max_h(px(max_height))
             .flex()
             .flex_col()
-            .overflow_hidden()
+            .overflow_y_scroll()
+            .track_scroll(&scroll_handle)
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .text_size(px(AI_EDITOR_TEXT_SIZE))
             .line_height(px(AI_EDITOR_LINE_HEIGHT))
             .text_color(if showing_placeholder {
@@ -173,14 +193,7 @@ impl AiEditorView {
                 rgb(frame.tokens.ui.text)
             })
             .opacity(if enabled { 1.0 } else { 0.5 })
-            .cursor(CursorStyle::IBeam)
-            .when(editing, |input| {
-                input
-                    .max_h(px(240.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&ai.chat_ui().editing_message_scroll)
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-            });
+            .cursor(CursorStyle::IBeam);
         for (index, visual_line) in visual_lines.iter().enumerate() {
             let is_last_line = index + 1 == visual_lines.len();
             let line = visual_line.text;
@@ -256,7 +269,14 @@ impl AiEditorView {
                     input_event(this, AiEditorInput::Drag(event.clone()), window, cx);
                 }),
             );
-        text_input_anchor_probe(frame.anchor, input, place_anchor).into_any_element()
+        let anchored = text_input_anchor_probe(frame.anchor, input, place_anchor);
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(anchored)
+            .child(oxideterm_gpui_ui::scroll::Scrollbar::new(&scroll_handle))
+            .into_any_element()
     }
 }
 

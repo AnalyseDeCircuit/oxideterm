@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use oxideterm_theme::{ThemeTokens, UiMetrics};
 
 pub const MARKDOWN_IMAGE_CACHE_ID: &str = "oxideterm-markdown-images";
+/// Maximum readable column width for standalone document previews while keeping
+/// the surrounding scroll viewport and scrollbar full-width.
+pub const MARKDOWN_PREVIEW_MAX_WIDTH: f32 = 1120.0;
 
 /// Options that control markdown rendering behaviour.
 #[derive(Clone, Debug)]
@@ -57,6 +60,10 @@ pub struct MarkdownOptions {
     /// Enable GFM table rendering.
     pub enable_tables: bool,
 
+    /// Render tables with lightweight horizontal hairlines and tighter cell
+    /// padding for narrow sidebars instead of boxed cards.
+    pub compact_tables: bool,
+
     /// Enable task list checkbox rendering.
     pub enable_task_lists: bool,
 
@@ -74,6 +81,10 @@ pub struct MarkdownOptions {
 
     /// Maximum rendered image width in pixels.
     pub max_image_width: f32,
+
+    /// Optional maximum width for centered document content inside a full-width
+    /// scrollable viewport.
+    pub content_max_width: Option<f32>,
 
     /// Base directory used to resolve relative image paths.
     pub image_base_dir: Option<PathBuf>,
@@ -156,12 +167,14 @@ impl MarkdownOptions {
             code_block_padding: metrics.markdown_code_block_padding,
             background_surface_active: false,
             enable_tables: true,
+            compact_tables: false,
             enable_task_lists: true,
             enable_smart_punctuation: true,
             enable_footnotes: true,
             enable_async_images: true,
             image_cache_id: MARKDOWN_IMAGE_CACHE_ID,
             max_image_width: metrics.markdown_max_image_width,
+            content_max_width: None,
             image_base_dir: None,
             allowed_link_schemes: vec!["http", "https", "mailto", "file"],
             allowed_image_schemes: vec!["http", "https", "file", "data"],

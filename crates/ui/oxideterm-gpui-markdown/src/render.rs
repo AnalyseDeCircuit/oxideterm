@@ -527,6 +527,24 @@ pub fn render_document_virtual(
     render_document_virtual_with_code_actions(id, document, tokens, opts, scroll_handle, None)
 }
 
+fn effective_viewport_width(viewport_width: f32, opts: &MarkdownOptions) -> f32 {
+    opts.content_max_width
+        .filter(|max_w| *max_w > 0.0)
+        .map_or(viewport_width, |max_w| viewport_width.min(max_w))
+}
+
+fn wrap_viewport_content(content: AnyElement, opts: &MarkdownOptions) -> AnyElement {
+    match opts.content_max_width.filter(|max_w| *max_w > 0.0) {
+        Some(max_w) => div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(px(max_w)).min_w_0().child(content))
+            .into_any_element(),
+        None => content,
+    }
+}
+
 pub fn render_document_virtual_with_code_actions(
     id: impl Into<ElementId>,
     document: &MarkdownDocument,
@@ -535,11 +553,11 @@ pub fn render_document_virtual_with_code_actions(
     scroll_handle: &MarkdownVirtualListScrollHandle,
     code_actions: Option<&MarkdownCodeBlockActions>,
 ) -> AnyElement {
-    let layout = scroll_handle.measurements.prepare(
-        document,
-        f32::from(scroll_handle.bounds().size.width),
-        opts,
-    );
+    let measure_width =
+        effective_viewport_width(f32::from(scroll_handle.bounds().size.width), opts);
+    let layout = scroll_handle
+        .measurements
+        .prepare(document, measure_width, opts);
     let mut options = opts.clone();
     options.disclosures = layout.disclosures.clone();
     options
@@ -554,15 +572,18 @@ pub fn render_document_virtual_with_code_actions(
         navigation.prepare(document, &layout, opts);
     }
     let viewport_height = f32::from(scroll_handle.bounds().size.height);
-    let content = render_document_windowed_with_code_actions(
-        document,
-        &layout,
-        tokens,
+    let content = wrap_viewport_content(
+        render_document_windowed_with_code_actions(
+            document,
+            &layout,
+            tokens,
+            opts,
+            viewport_top,
+            viewport_height,
+            MARKDOWN_VIRTUAL_OVERDRAW_PX,
+            code_actions,
+        ),
         opts,
-        viewport_top,
-        viewport_height,
-        MARKDOWN_VIRTUAL_OVERDRAW_PX,
-        code_actions,
     );
 
     // GPUI's built-in ScrollHandle keeps the same owner model without pulling
@@ -608,11 +629,11 @@ pub fn render_document_virtual_selectable(
         Vec<MarkdownTextLink>,
     ) -> AnyElement,
 ) -> AnyElement {
-    let layout = scroll_handle.measurements.prepare(
-        document,
-        f32::from(scroll_handle.bounds().size.width),
-        opts,
-    );
+    let measure_width =
+        effective_viewport_width(f32::from(scroll_handle.bounds().size.width), opts);
+    let layout = scroll_handle
+        .measurements
+        .prepare(document, measure_width, opts);
     let mut options = opts.clone();
     options.disclosures = layout.disclosures.clone();
     options
@@ -626,16 +647,19 @@ pub fn render_document_virtual_selectable(
     if let Some(navigation) = &opts.navigation {
         navigation.prepare(document, &layout, opts);
     }
-    let content = render_document_windowed_selectable_with_code_actions(
-        document,
-        &layout,
-        tokens,
+    let content = wrap_viewport_content(
+        render_document_windowed_selectable_with_code_actions(
+            document,
+            &layout,
+            tokens,
+            opts,
+            viewport_top,
+            f32::from(scroll_handle.bounds().size.height),
+            MARKDOWN_VIRTUAL_OVERDRAW_PX,
+            code_actions,
+            render_text,
+        ),
         opts,
-        viewport_top,
-        f32::from(scroll_handle.bounds().size.height),
-        MARKDOWN_VIRTUAL_OVERDRAW_PX,
-        code_actions,
-        render_text,
     );
     div()
         .id(id)
@@ -2197,6 +2221,7 @@ fn render_selectable_table(
 
     // Both rendering paths share minimum widths so selection does not alter table layout.
     let modern = tokens.is_modern_shell();
+    let compact = opts.compact_tables;
     let has_body_rows = !rows.is_empty();
     let outer_table_radius = px(if modern {
         tokens.radii.lg
@@ -2207,8 +2232,16 @@ fn render_selectable_table(
         tokens.radii.md,
     ));
     let cell_divider = style::table_cell_divider_color(tokens);
+    let compact_hairline = oxideterm_gpui_ui::hairline_divider_color(tokens, false);
+    let row_border_color = if compact {
+        compact_hairline.into()
+    } else {
+        style::table_border_color(tokens)
+    };
     let zebra_bg = style::table_zebra_bg(tokens, opts);
     let hover_bg = style::table_row_hover_bg(tokens);
+    let cell_px = if compact { 8.0 } else { 12.0 };
+    let cell_py = if compact { 6.0 } else { 7.0 };
     let header_row = div()
         .id("table-header")
         .w_full()
@@ -2216,12 +2249,12 @@ fn render_selectable_table(
         .flex()
         .flex_row()
         .overflow_hidden()
-        .bg(style::table_header_bg(tokens))
+        .when(!compact, |row| row.bg(style::table_header_bg(tokens)))
         .border_b_1()
         .border_color(style::table_border_color(tokens))
         // Modern tables clip via `.clip_rounded()`; keep manual row corner radii
         // only for classic mode where overflow clipping is rectangular.
-        .when(!modern, |row| {
+        .when(!modern && !compact, |row| {
             row.rounded_t(classic_inner_table_radius)
                 .when(!has_body_rows, |row| {
                     row.rounded_b(classic_inner_table_radius)
@@ -2236,9 +2269,16 @@ fn render_selectable_table(
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .whitespace_normal()
-                .when(ci > 0, |col| col.border_l_1().border_color(cell_divider))
-                .px(px(12.0))
-                .py(px(7.0))
+                .when(!compact && ci > 0, |col| {
+                    col.border_l_1().border_color(cell_divider)
+                })
+                .pl(px(if compact && ci == 0 { 0.0 } else { cell_px }))
+                .pr(px(if compact && ci + 1 == col_count {
+                    0.0
+                } else {
+                    cell_px
+                }))
+                .py(px(cell_py))
                 .text_align(table_alignment_text_align(alignment_for_column(
                     alignments, ci,
                 )))
@@ -2275,13 +2315,12 @@ fn render_selectable_table(
             .flex()
             .flex_row()
             .overflow_hidden()
-            .when(ri % 2 == 1, |row| row.bg(zebra_bg))
+            .when(!compact && ri % 2 == 1, |row| row.bg(zebra_bg))
             .hover(move |row| row.bg(hover_bg))
             .when(ri + 1 != rows.len(), |row| {
-                row.border_b_1()
-                    .border_color(style::table_border_color(tokens))
+                row.border_b_1().border_color(row_border_color)
             })
-            .when(!modern && ri + 1 == rows.len(), |row| {
+            .when(!modern && !compact && ri + 1 == rows.len(), |row| {
                 row.rounded_b(classic_inner_table_radius)
             })
             .children((0..col_count).map(|ci| {
@@ -2293,9 +2332,16 @@ fn render_selectable_table(
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .whitespace_normal()
-                    .when(ci > 0, |col| col.border_l_1().border_color(cell_divider))
-                    .px(px(12.0))
-                    .py(px(7.0))
+                    .when(!compact && ci > 0, |col| {
+                        col.border_l_1().border_color(cell_divider)
+                    })
+                    .pl(px(if compact && ci == 0 { 0.0 } else { cell_px }))
+                    .pr(px(if compact && ci + 1 == col_count {
+                        0.0
+                    } else {
+                        cell_px
+                    }))
+                    .py(px(cell_py))
                     .text_align(table_alignment_text_align(alignment_for_column(
                         alignments, ci,
                     )))
@@ -2335,15 +2381,18 @@ fn render_selectable_table(
             div()
                 .w_full()
                 .min_w(px(min_width))
-                .border_1()
-                .border_color(if modern {
-                    oxideterm_gpui_ui::control_border_color(tokens).into()
-                } else {
-                    style::table_border_color(tokens)
+                .when(!compact, |table| {
+                    table
+                        .border_1()
+                        .border_color(if modern {
+                            oxideterm_gpui_ui::control_border_color(tokens).into()
+                        } else {
+                            style::table_border_color(tokens)
+                        })
+                        .rounded(outer_table_radius)
+                        .when(modern, |table| table.clip_rounded())
+                        .overflow_hidden()
                 })
-                .rounded(outer_table_radius)
-                .when(modern, |table| table.clip_rounded())
-                .overflow_hidden()
                 .child(header_row)
                 .when_some(opts.row_window.as_ref(), |table, view| {
                     table.child(div().h(px(view.before)))
@@ -2362,13 +2411,20 @@ fn table_min_width(
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
 ) -> f32 {
+    let horizontal_pad = if opts.compact_tables {
+        tokens.spacing.two * 1.5
+    } else {
+        tokens.spacing.two * 2.0
+    };
     fractions
         .iter()
         .enumerate()
         .map(|(index, fraction)| {
             let width = widths[index];
-            let cell_width =
-                width.clamp(8.0, 40.0) * opts.base_font_size * 0.55 + tokens.spacing.two * 2.0;
+            let cell_width = width.clamp(if opts.compact_tables { 6.0 } else { 8.0 }, 40.0)
+                * opts.base_font_size
+                * 0.55
+                + horizontal_pad;
             cell_width / fraction
         })
         .fold(0.0, f32::max)

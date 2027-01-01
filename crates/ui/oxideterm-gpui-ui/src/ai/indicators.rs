@@ -32,17 +32,10 @@ pub fn ai_status_indicator(
         }))
         .px(px(if modern { 6.0 } else { tokens.spacing.one }))
         .py(px(tokens.spacing.one / 2.0))
-        .when(modern && active, |chip| {
-            chip.bg(crate::surface::control_soft_fill_color(tokens))
-        })
         .text_size(px(ai_text_2xs(tokens)))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(if active {
-            rgb(tokens.ui.text)
-        } else {
-            rgb(tokens.ui.text_muted)
-        })
-        .opacity(if active { 1.0 } else { 0.7 })
+        .text_color(rgb(tokens.ui.text_muted))
+        .opacity(if active { 1.0 } else { 0.65 })
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text)))
         .child(div().flex_none().child(icon))

@@ -114,6 +114,7 @@ impl IdeSurface {
     fn markdown_options(&self) -> MarkdownOptions {
         let mut options = MarkdownOptions::from_theme(&self.tokens);
         options.background_surface_active = self.runtime_settings.background_active;
+        options.content_max_width = Some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
         options.html_details_label = self.labels.markdown_details.clone();
         options.mermaid_error_prefix = self.labels.markdown_mermaid_error.clone();
         options.mermaid_loading_label = self.labels.markdown_mermaid_loading.clone();

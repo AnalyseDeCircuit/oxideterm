@@ -979,11 +979,15 @@ impl AiAssistantSidebarView {
         {
             body = body.child(self.render_ai_follow_up_suggestions(message, cx));
         }
+        // Give each new user turn more top breathing room while keeping the
+        // assistant reply tightly coupled to the prompt above it.
+        let (pt, pb) = if user { (18.0, 6.0) } else { (4.0, 14.0) };
         div()
             .w_full()
             .flex_none()
             .px(px(self.tokens.spacing.three))
-            .py(px(self.tokens.spacing.three))
+            .pt(px(pt))
+            .pb(px(pb))
             .child(header)
             .child(ai_message_body(&self.tokens, role, body))
             .into_any_element()
@@ -1082,8 +1086,10 @@ impl AiAssistantSidebarView {
         options.code_action_label = self.i18n.t("terminal.ai.insert");
         options.base_font_size = (self.tokens.metrics.ui_text_sm - 1.0).max(11.0);
         options.block_gap = 10.0;
-        // Compact heading scale keeps headings proportional inside the narrow chat sidebar.
+        // Compact heading scale and borderless hairline tables keep rich
+        // inspection outputs readable inside the narrow chat sidebar.
         options.heading_font_scales = [1.45, 1.25, 1.12, 1.0, 0.92, 0.88];
+        options.compact_tables = true;
         // AI markdown lives directly above the window image in the companion
         // sidebar, so its code surfaces must use the same translucent contract.
         options.background_surface_active = self.frame().window_background;
@@ -1439,15 +1445,21 @@ impl AiAssistantSidebarView {
             }),
         )
         .id(SharedString::from(format!("ai-activity-header-{key}")));
-        if let Some(duration) = ai_tool_group_duration(&calls) {
-            let tokens = self.tokens;
-            let label = self
-                .i18n
-                .t("ai.tool_use.total_duration")
-                .replace("{{duration}}", &duration.to_string());
-            header = header.tooltip(move |_, cx| {
-                oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
-            });
+        if let Some(duration_ms) = ai_tool_group_duration(&calls) {
+            let duration_label = if duration_ms >= 1000 {
+                format!("{:.1}s", duration_ms as f64 / 1000.0)
+            } else {
+                format!("{duration_ms}ms")
+            };
+            header = header.child(
+                div()
+                    .flex_none()
+                    .ml(px(6.0))
+                    .font_family(self.tokens.metrics.markdown_code_font_family)
+                    .text_size(px(10.0))
+                    .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x99))
+                    .child(duration_label),
+            );
         }
         let motion_key = format!("ai:{key}:thinking");
         let mut group = div()
@@ -1973,7 +1985,11 @@ impl AiAssistantSidebarView {
                 let mut preview = div()
                     .w_full()
                     .min_w_0()
-                    .px(px(if modern { 10.0 } else { self.tokens.spacing.two }))
+                    .px(px(if modern {
+                        10.0
+                    } else {
+                        self.tokens.spacing.two
+                    }))
                     .pb(px(if modern {
                         8.0
                     } else {

@@ -1,5 +1,5 @@
 impl AiAssistantSidebarView {
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let panel = ai_chat_panel(&self.tokens)
             .relative()
             .bg(self.frame().panel_background);
@@ -42,7 +42,7 @@ impl AiAssistantSidebarView {
                     .children(self.render_ai_history_status(cx))
                     .child(self.render_ai_context_warning_banners(cx))
                     .child(self.render_ai_sidebar_model_bar(cx))
-                    .child(self.render_ai_sidebar_input(enabled, cx))
+                    .child(self.render_ai_sidebar_input(enabled, window.is_window_active(), cx))
             }
         } else {
             panel.child(self.render_ai_sidebar_disabled(cx))

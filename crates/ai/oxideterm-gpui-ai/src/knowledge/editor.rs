@@ -1006,6 +1006,8 @@ impl Render for KnowledgeDocumentEditor {
             |frame| (frame.options, frame.text, frame.actions),
         );
         options.background_surface_active = self.has_background_image;
+        options.content_max_width = (self.mode == KnowledgeEditorMode::Preview)
+            .then_some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
         options.navigation = Some(self.preview_navigation.clone());
         options.scroll_sync = Some(self.preview_scroll.scroll_sync.clone());
         options.code_block_padding = self.tokens.spacing.two;

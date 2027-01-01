@@ -41,22 +41,48 @@ impl AiAssistantSidebarView {
             .into_any_element()
     }
 
-    pub fn render_ai_sidebar_input(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_ai_sidebar_input(
+        &self,
+        enabled: bool,
+        window_active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let model_selected = self.frame().composer.model_selected;
         let images_allowed = self.frame().composer.images_allowed;
         let input = self.views.composer.clone();
-        let send_disabled = !enabled
-            || !model_selected
-            || !images_allowed
-            || self.state.read(cx).chat_ui().image_import.is_some()
-            || (self.state.read(cx).chat_ui().draft.trim().is_empty()
-                && self.state.read(cx).chat_ui().images.is_empty());
-        let action_focused = self.state.read(cx).chat_ui().footer_focus
-            == Some(AiChatFooterAction::Submit)
-            && (self.state.read(cx).chat_is_loading() || !send_disabled);
-        let can_supplement = self.state.read(cx).can_supplement_agent()
-            && self.state.read(cx).chat_ui().images.is_empty();
-        let loading = self.state.read(cx).chat_is_loading();
+        let (send_disabled, action_focused, can_supplement, loading, awaiting_input, focused) = {
+            let ai = self.state.read(cx);
+            let loading = ai.chat_is_loading();
+            let question_active = ai.active_user_question().is_some();
+            let awaiting_approval = ai
+                .conversation_state()
+                .active_conversation_id
+                .as_deref()
+                .is_some_and(|id| ai.conversation_live_status(id).awaiting_approval);
+            let send_disabled = !enabled
+                || !model_selected
+                || !images_allowed
+                || ai.chat_ui().image_import.is_some()
+                || (ai.chat_ui().draft.trim().is_empty() && ai.chat_ui().images.is_empty());
+            let action_focused = ai.chat_ui().footer_focus == Some(AiChatFooterAction::Submit)
+                && (loading || !send_disabled);
+            let can_supplement = ai.can_supplement_agent() && ai.chat_ui().images.is_empty();
+            (
+                send_disabled,
+                action_focused,
+                can_supplement,
+                loading,
+                question_active || awaiting_approval,
+                ai.chat_ui().input_focused,
+            )
+        };
+        let composer_activity = if awaiting_input {
+            AiComposerActivity::AwaitingInput
+        } else if loading {
+            AiComposerActivity::Streaming
+        } else {
+            AiComposerActivity::Idle
+        };
         let action = ai_send_button(
             &self.tokens,
             self.i18n
@@ -70,10 +96,13 @@ impl AiAssistantSidebarView {
             send_disabled,
             action_focused,
         );
-        let focused = self.state.read(cx).chat_ui().input_focused;
-        let frame = ai_chat_input_frame(&self.tokens, focused)
-            .children(self.render_ai_image_controls(cx))
-            .child(ai_chat_input_editor(&self.tokens, input));
+        let frame = ai_chat_input_frame_inner(
+            &self.tokens,
+            focused,
+            composer_activity != AiComposerActivity::Idle,
+        )
+        .children(self.render_ai_image_controls(cx))
+        .child(ai_chat_input_editor(&self.tokens, input));
         let footer_leading = if self.state.read(cx).chat_is_loading() {
             div()
                 .flex()
@@ -180,6 +209,7 @@ impl AiAssistantSidebarView {
             footer_leading,
             footer_trailing,
         ));
+        let frame = ai_chat_input_shell(&self.tokens, composer_activity, window_active, frame);
         let frame = select_anchor_probe(
             SelectAnchorId::AiAutocomplete,
             frame,
@@ -483,10 +513,10 @@ impl AiAssistantSidebarView {
                     Self::render_lucide_icon(
                         icon,
                         10.0,
-                        rgb(if mode == AiSafetyMode::Bypass {
-                            self.tokens.ui.warning
-                        } else {
-                            self.tokens.ui.accent
+                        rgb(match mode {
+                            AiSafetyMode::Bypass => self.tokens.ui.warning,
+                            AiSafetyMode::Default => self.tokens.ui.text_muted,
+                            AiSafetyMode::ReadOnly | AiSafetyMode::Auto => self.tokens.ui.accent,
                         }),
                     ),
                 )
@@ -518,15 +548,7 @@ impl AiAssistantSidebarView {
         ai_status_indicator(
             &self.tokens,
             label,
-            Self::render_lucide_icon(
-                LucideIcon::Wrench,
-                11.0,
-                rgb(if enabled {
-                    self.tokens.ui.accent
-                } else {
-                    self.tokens.ui.text_muted
-                }),
-            ),
+            Self::render_lucide_icon(LucideIcon::Wrench, 11.0, rgb(self.tokens.ui.text_muted)),
             enabled,
         )
         .on_mouse_down(

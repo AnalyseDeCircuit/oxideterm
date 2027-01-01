@@ -791,7 +791,10 @@ impl InputHandler for WorkspaceInputHandler {
                 .text_input_anchors
                 .bounds(target.anchor_id())
                 .unwrap_or(self.fallback_bounds);
-            if target == WorkspaceImeTarget::AiMessageEdit {
+            if matches!(
+                target,
+                WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit
+            ) {
                 let text = view.ime_text_with_marked_text_for_target(target, cx)?;
                 let lines = view.ai_editor_visual_lines(target, &text, cx);
                 let index = ai_input_line_index_for_offset(&lines, range_utf16.end);
@@ -799,14 +802,12 @@ impl InputHandler for WorkspaceInputHandler {
                 let line = utf16_slice(&text, range.clone());
                 let byte = byte_index_for_utf16(&line, range_utf16.end.saturating_sub(range.start));
                 let x = view.shape_ime_text(target, &line, window).x_for_index(byte);
-                let scroll = view
-                    .ai
-                    .state
-                    .read(cx)
-                    .chat_ui()
-                    .editing_message_scroll
-                    .offset()
-                    .y;
+                let chat_ui = view.ai.state.read(cx).chat_ui();
+                let scroll = if target == WorkspaceImeTarget::AiMessageEdit {
+                    chat_ui.editing_message_scroll.offset().y
+                } else {
+                    chat_ui.composer_scroll.offset().y
+                };
                 return Some(Bounds {
                     origin: point(
                         bounds.left() + x,
@@ -2137,16 +2138,20 @@ impl WorkspaceApp {
             return 0;
         }
         let line_height = self.ime_target_line_height(target, bounds, lines.len());
-        let scroll_y = if target == WorkspaceImeTarget::AiMessageEdit {
-            self.ai
-                .state
-                .read(cx)
-                .chat_ui()
-                .editing_message_scroll
-                .offset()
-                .y
-        } else {
-            px(0.0)
+        let scroll_y = match target {
+            WorkspaceImeTarget::AiMessageEdit => {
+                self.ai
+                    .state
+                    .read(cx)
+                    .chat_ui()
+                    .editing_message_scroll
+                    .offset()
+                    .y
+            }
+            WorkspaceImeTarget::AiChatInput => {
+                self.ai.state.read(cx).chat_ui().composer_scroll.offset().y
+            }
+            _ => px(0.0),
         };
         let relative_y =
             (position.y - bounds.top() - scroll_y - Self::ime_target_vertical_padding(target))

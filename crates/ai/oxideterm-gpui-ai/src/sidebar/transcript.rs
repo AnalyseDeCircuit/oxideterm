@@ -870,7 +870,7 @@ impl AiAssistantSidebarView {
 }
 
 impl Render for AiAssistantSidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.refresh_frame(cx) {
             return div().into_any_element();
         }
@@ -879,7 +879,7 @@ impl Render for AiAssistantSidebarView {
                 (self.bindings.initialize)(state, false, cx);
             });
         }
-        self.render_sidebar(cx)
+        self.render_sidebar(window, cx)
     }
 }
 

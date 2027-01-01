@@ -1,6 +1,7 @@
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Rgba, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, BoxShadow, Div, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -165,7 +166,18 @@ pub fn ai_chat_input_chips(tokens: &ThemeTokens) -> Div {
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiComposerActivity {
+    Idle,
+    Streaming,
+    AwaitingInput,
+}
+
 pub fn ai_chat_input_frame(tokens: &ThemeTokens, focused: bool) -> Div {
+    ai_chat_input_frame_inner(tokens, focused, false)
+}
+
+pub fn ai_chat_input_frame_inner(tokens: &ThemeTokens, focused: bool, has_rim: bool) -> Div {
     let modern = tokens.is_modern_shell();
     let theme = tokens.ui;
     let radius = if modern {
@@ -196,16 +208,94 @@ pub fn ai_chat_input_frame(tokens: &ThemeTokens, focused: bool) -> Div {
         .flex()
         .flex_col()
         .rounded(px(radius))
-        .border_1()
-        .border_color(if focused {
-            rgb(theme.accent)
-        } else {
-            idle_border
+        .when(!has_rim, |frame| {
+            frame
+                .border_1()
+                .border_color(if focused {
+                    rgb(theme.accent)
+                } else {
+                    idle_border
+                })
+                .when(modern, |frame| {
+                    frame.shadow(crate::surface::modern_pill_shadow(tokens))
+                })
         })
         .bg(fill)
-        .when(modern, |frame| {
-            frame.shadow(crate::surface::modern_pill_shadow(tokens))
-        })
+}
+
+/// Wraps the AI composer frame in a single-quad rotating rim border while the
+/// assistant is actively streaming or awaiting user approval.
+///
+/// Power discipline:
+/// - `Idle` mounts no wrapper and no animation (0 GPU redraws).
+/// - Backgrounded windows (`!window_active`) or reduced/disabled motion degrade
+///   to a static diagonal rim gradient with zero repeating frames.
+pub fn ai_chat_input_shell(
+    tokens: &ThemeTokens,
+    activity: AiComposerActivity,
+    window_active: bool,
+    inner: Div,
+) -> AnyElement {
+    if activity == AiComposerActivity::Idle {
+        return inner.into_any_element();
+    }
+    let modern = tokens.is_modern_shell();
+    let theme = tokens.ui;
+    let light = theme.is_light();
+    let rim_width = 1.5_f32;
+    let inner_radius = if modern {
+        tokens.radii.modern_menu()
+    } else {
+        tokens.radii.lg
+    };
+    let outer_radius = inner_radius + rim_width;
+    let (accent_hex, baseline_ms) = match activity {
+        AiComposerActivity::Streaming => (theme.accent, 3600),
+        AiComposerActivity::AwaitingInput => (theme.warning, 4800),
+        AiComposerActivity::Idle => unreachable!(),
+    };
+    let head_color = rgba((accent_hex << 8) | if light { 0xd8 } else { 0xe8 });
+    let tail_color = rgba((theme.border << 8) | if light { 0x45 } else { 0x38 });
+    let glow_shadow = vec![BoxShadow {
+        color: rgba((accent_hex << 8) | if light { 0x18 } else { 0x26 }).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(10.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }];
+    let shell = div()
+        .w_full()
+        .min_w_0()
+        .p(px(rim_width))
+        .rounded(px(outer_radius))
+        .shadow(glow_shadow)
+        .child(inner);
+
+    if !window_active || !tokens.motion.enabled || !tokens.motion.spatial_enabled {
+        return shell
+            .bg(linear_gradient(
+                45.0,
+                linear_color_stop(head_color, 0.0),
+                linear_color_stop(tail_color, 0.62),
+            ))
+            .into_any_element();
+    }
+
+    shell
+        .with_animation(
+            ("ai-composer-rim", activity as usize),
+            Animation::new(crate::motion::scaled_duration(tokens, baseline_ms))
+                .repeat()
+                .with_easing(|progress| progress),
+            move |shell, progress| {
+                shell.bg(linear_gradient(
+                    progress * 360.0,
+                    linear_color_stop(head_color, 0.0),
+                    linear_color_stop(tail_color, 0.62),
+                ))
+            },
+        )
+        .into_any_element()
 }
 
 pub fn ai_chat_input_editor(tokens: &ThemeTokens, editor: impl IntoElement) -> Div {

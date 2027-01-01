@@ -56,7 +56,7 @@ pub mod style;
 
 pub use layout::{MarkdownBlockLayout, MarkdownLayoutItem};
 pub use model::MarkdownDocument;
-pub use options::MarkdownOptions;
+pub use options::{MARKDOWN_PREVIEW_MAX_WIDTH, MarkdownOptions};
 pub use render::{
     MarkdownCodeBlockActions, MarkdownCodeBlockFooterRenderer, MarkdownCodeRunWithKeyHandler,
     MarkdownMermaidZoomHandler,

@@ -112,23 +112,23 @@ impl AiAssistantSidebarView {
                 div()
                     .flex_none()
                     .w(px(2.0))
-                    .h(px(14.0))
+                    .h(px(11.0))
                     .rounded_full()
-                    .bg(rgba((tokens.ui.accent << 8) | 0x99)),
+                    .bg(rgba((tokens.ui.accent << 8) | 0x80)),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_size(px(tokens.metrics.ui_text_xs))
-                    .line_height(px(18.0))
-                    .text_color(rgb(tokens.ui.text))
-                    .line_clamp(3)
+                    .line_height(px(16.0))
+                    .text_color(rgb(tokens.ui.text_secondary))
                     .child(preview),
             )
             .child(Self::render_lucide_icon(
                 LucideIcon::ArrowUp,
-                12.0,
+                11.0,
                 rgb(tokens.ui.text_muted),
             ));
         let conversation_id = conversation_id.to_owned();
@@ -160,13 +160,18 @@ impl AiAssistantSidebarView {
             });
         // Exempt the sticky header from the sidebar's enclosing tab_surface tint
         // budget so its opaque background is not clamped transparent.
+        let divider = if tokens.is_modern_shell() {
+            oxideterm_gpui_ui::hairline_divider_color(&tokens, false)
+        } else {
+            self.workspace_chrome_divider()
+        };
         Some(oxideterm_gpui_ui::opaque_control_surface(
             material_surface(&tokens, div(), MaterialRole::StickyHeader)
                 .w_full()
                 .px(px(tokens.spacing.three))
-                .py(px(tokens.spacing.two))
+                .py(px(5.0))
                 .border_b_1()
-                .border_color(self.workspace_chrome_divider())
+                .border_color(divider)
                 .occlude()
                 .on_scroll(cx.listener(move |_, event: &gpui::ScrollEvent, _, cx| {
                     wheel_state.scroll_by(
