@@ -815,10 +815,18 @@
       "emulation_submenu": "Режим терминала",
       "emulation_live_section": "Локальная эмуляция (сразу)",
       "term_reconnect_section": "TERM (при переподключении)",
-      "term_reconnect_apply": "Переподключиться для применения TERM"
+      "term_reconnect_apply": "Переподключиться для применения TERM",
+      "command_outline": "Структура команд"
     },
     "encoding_hint": {
       "detected": "Обнаружен вывод не в UTF-8"
+    },
+    "outline": {
+      "title": "Структура команд",
+      "filter_all": "Все",
+      "filter_failed": "Ошибки",
+      "filter_running": "Выполняется",
+      "empty_command": "(Команда)"
     }
   },
   "search": {

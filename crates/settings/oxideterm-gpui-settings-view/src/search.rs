@@ -264,6 +264,7 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.command_folding",
                 "settings_view.terminal.command_folding_hint",
                 "settings_view.terminal.command_marks_hover_actions",
+                "settings_view.terminal.command_marks_outline",
             ],
         ),
         terminal_search_entry(

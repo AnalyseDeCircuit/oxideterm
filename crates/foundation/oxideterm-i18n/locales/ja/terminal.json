@@ -807,10 +807,18 @@
       "emulation_submenu": "端末モード",
       "emulation_live_section": "ローカルエミュレーション（即時反映）",
       "term_reconnect_section": "TERM（次回再接続時に反映）",
-      "term_reconnect_apply": "再接続して TERM を適用"
+      "term_reconnect_apply": "再接続して TERM を適用",
+      "command_outline": "コマンドアウトライン"
     },
     "encoding_hint": {
       "detected": "非 UTF-8 の出力を検出しました"
+    },
+    "outline": {
+      "title": "コマンドアウトライン",
+      "filter_all": "すべて",
+      "filter_failed": "失敗",
+      "filter_running": "実行中",
+      "empty_command": "(コマンド)"
     }
   },
   "search": {

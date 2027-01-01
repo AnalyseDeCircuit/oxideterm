@@ -43,6 +43,7 @@ pub enum OptionsAction {
     TimestampPrecision(TerminalTimestampPrecision),
     LineNumbers,
     LongLine,
+    CommandOutline,
     Encoding(TerminalEncoding),
     Emulation(TerminalEmulationMode),
     TermType(Option<String>),
@@ -72,6 +73,7 @@ pub struct OptionsMenu<'a> {
     pub timestamp_precision: TerminalTimestampPrecision,
     pub line_numbers: bool,
     pub long_line: bool,
+    pub command_outline: bool,
     pub encoding: Option<TerminalEncoding>,
     pub emulation: Option<TerminalEmulationMode>,
     pub term_type: Option<String>,
@@ -352,6 +354,51 @@ impl OptionsMenu<'_> {
                     long_line_view_active,
                 ))
                 .on_mouse_down(MouseButton::Left, self.listener(OptionsAction::LongLine)),
+        )
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(8.0))
+                .rounded(px(self.tokens.radii.md))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .text_color(rgb(theme.text))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ListTree,
+                            13.0,
+                            rgb(if self.command_outline {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.i18n.t("terminal.view_menu.command_outline")),
+                        ),
+                )
+                .child(oxideterm_gpui_ui::switch::switch(
+                    &self.tokens,
+                    "terminal-view-menu-command-outline-switch",
+                    "",
+                    self.command_outline,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    self.listener(OptionsAction::CommandOutline),
+                ),
         );
 
         if let Some(encoding) = self.encoding {

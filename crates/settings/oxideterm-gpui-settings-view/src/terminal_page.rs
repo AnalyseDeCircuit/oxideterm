@@ -412,6 +412,13 @@ impl SettingsControls<'_> {
                         cx,
                     ),
                     self.bool_row(
+                        "settings_view.terminal.command_marks_outline",
+                        "",
+                        settings.terminal.command_marks.show_command_outline,
+                        set_command_marks_outline,
+                        cx,
+                    ),
+                    self.bool_row(
                         "settings_view.terminal.command_marks_detect",
                         "settings_view.terminal.command_marks_detect_hint",
                         settings

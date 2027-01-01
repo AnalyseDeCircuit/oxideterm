@@ -807,10 +807,18 @@
       "emulation_submenu": "Chế độ thiết bị đầu cuối",
       "emulation_live_section": "Giả lập cục bộ (tức thì)",
       "term_reconnect_section": "TERM (khi kết nối lại)",
-      "term_reconnect_apply": "Kết nối lại để áp dụng TERM"
+      "term_reconnect_apply": "Kết nối lại để áp dụng TERM",
+      "command_outline": "Dàn ý lệnh"
     },
     "encoding_hint": {
       "detected": "Phát hiện đầu ra không phải UTF-8"
+    },
+    "outline": {
+      "title": "Dàn ý lệnh",
+      "filter_all": "Tất cả",
+      "filter_failed": "Lỗi",
+      "filter_running": "Đang chạy",
+      "empty_command": "(Lệnh)"
     }
   },
   "search": {

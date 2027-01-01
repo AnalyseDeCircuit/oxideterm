@@ -811,10 +811,18 @@
       "emulation_submenu": "Terminal mode",
       "emulation_live_section": "Local emulation (live)",
       "term_reconnect_section": "TERM (next reconnect)",
-      "term_reconnect_apply": "Reconnect to apply TERM"
+      "term_reconnect_apply": "Reconnect to apply TERM",
+      "command_outline": "Command outline"
     },
     "encoding_hint": {
       "detected": "Non-UTF-8 output detected"
+    },
+    "outline": {
+      "title": "Command outline",
+      "filter_all": "All",
+      "filter_failed": "Failed",
+      "filter_running": "Running",
+      "empty_command": "(Command)"
     }
   },
   "search": {

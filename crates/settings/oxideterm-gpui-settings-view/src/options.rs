@@ -631,6 +631,10 @@ pub fn set_command_marks_hover_actions(settings: &mut PersistedSettings, value: 
     settings.terminal.command_marks.show_hover_actions = value;
 }
 
+pub fn set_command_marks_outline(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.command_marks.show_command_outline = value;
+}
+
 pub fn set_in_band_transfer_enabled(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.in_band_transfer.enabled = value;
 }

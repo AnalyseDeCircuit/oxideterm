@@ -807,10 +807,18 @@
       "emulation_submenu": "Terminal modu",
       "emulation_live_section": "Yerel öykünme (canlı)",
       "term_reconnect_section": "TERM (sonraki yeniden bağlanma)",
-      "term_reconnect_apply": "TERM uygulamak için yeniden bağlan"
+      "term_reconnect_apply": "TERM uygulamak için yeniden bağlan",
+      "command_outline": "Komut taslağı"
     },
     "encoding_hint": {
       "detected": "UTF-8 olmayan çıktı algılandı"
+    },
+    "outline": {
+      "title": "Komut taslağı",
+      "filter_all": "Tümü",
+      "filter_failed": "Hatalı",
+      "filter_running": "Çalışıyor",
+      "empty_command": "(Komut)"
     }
   },
   "search": {

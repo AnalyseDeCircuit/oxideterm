@@ -1315,7 +1315,8 @@ impl Render for TerminalPane {
                 )
                 .when_some(cursor_bell_layer, |inner, pulse| inner.child(pulse))
                 .children(self.render_command_gutter_controls(cx))
-                .children(self.render_fold_summaries(cx)),
+                .children(self.render_fold_summaries(cx))
+                .children(self.render_command_outline_overlay(terminal_mode, cx)),
             )
             .when_some(bell_overlay_layer, |pane, overlay| pane.child(overlay))
             .when(self.is_serial_transport(), |pane| {

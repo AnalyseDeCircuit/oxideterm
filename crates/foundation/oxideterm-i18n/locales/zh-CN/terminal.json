@@ -807,10 +807,18 @@
       "emulation_submenu": "终端模式",
       "emulation_live_section": "本地仿真模式（立即生效）",
       "term_reconnect_section": "TERM（重连后生效）",
-      "term_reconnect_apply": "重连以应用 TERM"
+      "term_reconnect_apply": "重连以应用 TERM",
+      "command_outline": "命令大纲"
     },
     "encoding_hint": {
       "detected": "检测到非 UTF-8 输出"
+    },
+    "outline": {
+      "title": "命令大纲",
+      "filter_all": "全部",
+      "filter_failed": "失败",
+      "filter_running": "运行中",
+      "empty_command": "（命令）"
     }
   },
   "search": {

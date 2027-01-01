@@ -400,6 +400,7 @@ impl TerminalUiPreferences {
             command_marks_user_input_observed: terminal.command_marks.user_input_observed,
             auto_detect_command_boundaries: terminal.command_marks.auto_detect_command_boundaries,
             command_marks_show_hover_actions: terminal.command_marks.show_hover_actions,
+            command_marks_show_outline: terminal.command_marks.show_command_outline,
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding,
             emulation_mode: oxideterm_terminal::TerminalEmulationMode::Auto,

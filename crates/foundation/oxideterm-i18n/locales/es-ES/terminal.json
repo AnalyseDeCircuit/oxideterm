@@ -811,10 +811,18 @@
       "emulation_submenu": "Modo de terminal",
       "emulation_live_section": "Emulación local (en vivo)",
       "term_reconnect_section": "TERM (al reconectar)",
-      "term_reconnect_apply": "Reconectar para aplicar TERM"
+      "term_reconnect_apply": "Reconectar para aplicar TERM",
+      "command_outline": "Esquema de comandos"
     },
     "encoding_hint": {
       "detected": "Salida no UTF-8 detectada"
+    },
+    "outline": {
+      "title": "Esquema de comandos",
+      "filter_all": "Todos",
+      "filter_failed": "Fallidos",
+      "filter_running": "En curso",
+      "empty_command": "(Comando)"
     }
   },
   "search": {

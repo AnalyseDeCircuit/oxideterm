@@ -369,6 +369,13 @@ impl WorkspaceApp {
             timestamp_precision: self.settings_store.settings().terminal.timestamp_precision,
             line_numbers: !highlight && self.active_terminal_line_numbers_enabled(cx),
             long_line: !highlight && self.active_terminal_long_line_view_enabled(cx),
+            command_outline: !highlight
+                && self
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .command_marks
+                    .show_command_outline,
             encoding: (!highlight).then_some(encoding).flatten(),
             emulation: (!highlight).then_some(emulation).flatten(),
             term_type: (!highlight).then_some(term_type).flatten(),
@@ -408,6 +415,13 @@ impl WorkspaceApp {
             ),
             OptionsAction::LineNumbers => self.toggle_active_terminal_line_numbers(cx),
             OptionsAction::LongLine => self.toggle_active_terminal_long_line_view(cx),
+            OptionsAction::CommandOutline => self.edit_settings(
+                |settings| {
+                    settings.terminal.command_marks.show_command_outline =
+                        !settings.terminal.command_marks.show_command_outline;
+                },
+                cx,
+            ),
             OptionsAction::Encoding(encoding) => {
                 if let Some(pane) = self.active_pane(cx) {
                     pane.update(cx, |pane, cx| pane.set_session_encoding(encoding, cx));

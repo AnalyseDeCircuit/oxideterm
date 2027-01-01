@@ -815,10 +815,18 @@
       "emulation_submenu": "Режим термінала",
       "emulation_live_section": "Локальна емуляція (одразу)",
       "term_reconnect_section": "TERM (після перепідключення)",
-      "term_reconnect_apply": "Перепідключитися для застосування TERM"
+      "term_reconnect_apply": "Перепідключитися для застосування TERM",
+      "command_outline": "Структура команд"
     },
     "encoding_hint": {
       "detected": "Виявлено вивід не в UTF-8"
+    },
+    "outline": {
+      "title": "Структура команд",
+      "filter_all": "Усі",
+      "filter_failed": "Помилки",
+      "filter_running": "Виконується",
+      "empty_command": "(Команда)"
     }
   },
   "search": {

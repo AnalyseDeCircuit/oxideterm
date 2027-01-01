@@ -57,6 +57,7 @@ use oxideterm_terminal_recording::{
 
 mod command_folding;
 mod command_inference;
+mod command_outline;
 mod image_animation;
 mod image_cache;
 mod ime;
@@ -745,6 +746,10 @@ pub struct TerminalPane {
     command_marks_render_cache: Arc<[CommandMarkAnnotation]>,
     command_marks_render_cache_dirty: bool,
     selected_command_mark_id: Option<String>,
+    command_outline_open: bool,
+    command_outline_filter: oxideterm_terminal_tools::outline::OutlineFilter,
+    command_outline_hover_generation: u64,
+    command_outline_scroll: gpui::ScrollHandle,
     command_mark_id_aliases: HashMap<String, String>,
     input_tracker: TerminalInputTracker,
     command_history: SharedTerminalCommandHistory,
@@ -1898,6 +1903,10 @@ impl TerminalPane {
             command_marks_render_cache: Arc::from([]),
             command_marks_render_cache_dirty: false,
             selected_command_mark_id: None,
+            command_outline_open: false,
+            command_outline_filter: oxideterm_terminal_tools::outline::OutlineFilter::All,
+            command_outline_hover_generation: 0,
+            command_outline_scroll: gpui::ScrollHandle::new(),
             mux_focus: 0,
             mux_shells: HashMap::new(),
             command_mark_id_aliases: HashMap::new(),
@@ -3126,6 +3135,12 @@ impl TerminalPane {
         self.preference_overrides.apply_to(&mut preferences);
         if !preferences.auto_detect_command_boundaries {
             self.retire_inference();
+        }
+        if !preferences.command_marks_show_outline {
+            self.command_outline_open = false;
+            self.command_outline_filter = oxideterm_terminal_tools::outline::OutlineFilter::All;
+            self.command_outline_hover_generation =
+                self.command_outline_hover_generation.wrapping_add(1);
         }
         let fallback_changed = self.session_kind == TerminalSessionKind::SshPty
             && !self.shell_integration_status.detected
