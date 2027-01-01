@@ -1,7 +1,8 @@
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, Div, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Rgba, Stateful, StatefulInteractiveElement, Styled, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Bounds, Div, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Path, PathBuilder, Pixels, Rgba, Stateful,
+    StatefulInteractiveElement, Styled, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::*, px, rgb, rgba, transparent_black,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -201,6 +202,8 @@ pub fn ai_chat_input_frame_inner(tokens: &ThemeTokens, focused: bool, has_rim: b
     };
     // The frame owns the only input surface; editor and footer remain transparent.
     // Use `modern_menu()` in Modern so nested send/stop capsules stay concentric.
+    // Keep the 1px border footprint when the streaming rim overlay is active so
+    // composer height never shifts between idle and streaming states.
     div()
         .relative()
         .w_full()
@@ -208,28 +211,134 @@ pub fn ai_chat_input_frame_inner(tokens: &ThemeTokens, focused: bool, has_rim: b
         .flex()
         .flex_col()
         .rounded(px(radius))
-        .when(!has_rim, |frame| {
-            frame
-                .border_1()
-                .border_color(if focused {
-                    rgb(theme.accent)
-                } else {
-                    idle_border
-                })
-                .when(modern, |frame| {
-                    frame.shadow(crate::surface::modern_pill_shadow(tokens))
-                })
+        .border_1()
+        .border_color(if has_rim {
+            transparent_black()
+        } else if focused {
+            rgb(theme.accent).into()
+        } else {
+            idle_border.into()
+        })
+        .when(modern, |frame| {
+            frame.shadow(crate::surface::modern_pill_shadow(tokens))
         })
         .bg(fill)
 }
 
-/// Wraps the AI composer frame in a single-quad rotating rim border while the
-/// assistant is actively streaming or awaiting user approval.
+/// Builds a hollow closed rounded-rectangle stroke inset by half the stroke
+/// width so the rim sits cleanly inside `bounds` without painting the interior.
+fn ai_composer_rim_path(
+    bounds: Bounds<Pixels>,
+    outer_radius: f32,
+    stroke_width: f32,
+) -> Option<Path> {
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let inset = stroke_width * 0.5;
+    let rect_w = width - stroke_width;
+    let rect_h = height - stroke_width;
+    if rect_w <= 0.0 || rect_h <= 0.0 {
+        return None;
+    }
+
+    let left = f32::from(bounds.origin.x) + inset;
+    let top = f32::from(bounds.origin.y) + inset;
+    let right = left + rect_w;
+    let bottom = top + rect_h;
+    let radius = (outer_radius - inset).clamp(0.0, (rect_w * 0.5).min(rect_h * 0.5));
+
+    let mut builder = PathBuilder::stroke(px(stroke_width));
+    if radius <= 0.01 {
+        builder.move_to(point(px(left), px(top)));
+        builder.line_to(point(px(right), px(top)));
+        builder.line_to(point(px(right), px(bottom)));
+        builder.line_to(point(px(left), px(bottom)));
+        builder.close();
+        return builder.build().ok();
+    }
+
+    let radii = point(px(radius), px(radius));
+    builder.move_to(point(px(left + radius), px(top)));
+    if right - radius > left + radius + 0.01 {
+        builder.line_to(point(px(right - radius), px(top)));
+    }
+    builder.arc_to(
+        radii,
+        px(0.0),
+        false,
+        true,
+        point(px(right), px(top + radius)),
+    );
+    if bottom - radius > top + radius + 0.01 {
+        builder.line_to(point(px(right), px(bottom - radius)));
+    }
+    builder.arc_to(
+        radii,
+        px(0.0),
+        false,
+        true,
+        point(px(right - radius), px(bottom)),
+    );
+    if right - radius > left + radius + 0.01 {
+        builder.line_to(point(px(left + radius), px(bottom)));
+    }
+    builder.arc_to(
+        radii,
+        px(0.0),
+        false,
+        true,
+        point(px(left), px(bottom - radius)),
+    );
+    if bottom - radius > top + radius + 0.01 {
+        builder.line_to(point(px(left), px(top + radius)));
+    }
+    builder.arc_to(
+        radii,
+        px(0.0),
+        false,
+        true,
+        point(px(left + radius), px(top)),
+    );
+    builder.close();
+    builder.build().ok()
+}
+
+fn ai_composer_rim_canvas(
+    outer_radius: f32,
+    stroke_width: f32,
+    angle_deg: f32,
+    head_color: Rgba,
+    tail_color: Rgba,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if let Some(path) = ai_composer_rim_path(bounds, outer_radius, stroke_width) {
+                window.paint_path(
+                    path,
+                    linear_gradient(
+                        angle_deg,
+                        linear_color_stop(head_color, 0.0),
+                        linear_color_stop(tail_color, 0.56),
+                    ),
+                );
+            }
+        },
+    )
+    .size_full()
+}
+
+/// Overlays a hollow rotating perimeter stroke around the AI composer frame
+/// while the assistant is actively streaming or awaiting user approval.
+///
+/// Using a stroked path instead of a gradient-filled wrapper keeps the
+/// composer interior completely unpainted so `tab_surface` wallpaper and
+/// frosted-glass translucency never bleed the rim gradient across the box.
 ///
 /// Power discipline:
-/// - `Idle` mounts no wrapper and no animation (0 GPU redraws).
+/// - `Idle` mounts no wrapper, no path, and no animation (0 GPU redraws).
 /// - Backgrounded windows (`!window_active`) or reduced/disabled motion degrade
-///   to a static diagonal rim gradient with zero repeating frames.
+///   to a static diagonal rim stroke with zero repeating frames.
 pub fn ai_chat_input_shell(
     tokens: &ThemeTokens,
     activity: AiComposerActivity,
@@ -243,58 +352,56 @@ pub fn ai_chat_input_shell(
     let theme = tokens.ui;
     let light = theme.is_light();
     let rim_width = 1.5_f32;
-    let inner_radius = if modern {
+    let radius = if modern {
         tokens.radii.modern_menu()
     } else {
         tokens.radii.lg
     };
-    let outer_radius = inner_radius + rim_width;
     let (accent_hex, baseline_ms) = match activity {
         AiComposerActivity::Streaming => (theme.accent, 3600),
         AiComposerActivity::AwaitingInput => (theme.warning, 4800),
         AiComposerActivity::Idle => unreachable!(),
     };
-    let head_color = rgba((accent_hex << 8) | if light { 0xd8 } else { 0xe8 });
+    let head_color = rgba((accent_hex << 8) | if light { 0xe0 } else { 0xf0 });
     let tail_color = rgba((theme.border << 8) | if light { 0x45 } else { 0x38 });
-    let glow_shadow = vec![BoxShadow {
-        color: rgba((accent_hex << 8) | if light { 0x18 } else { 0x26 }).into(),
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(10.0),
-        spread_radius: px(0.0),
-        inset: false,
-    }];
-    let shell = div()
+
+    let rim_overlay = if !window_active || !tokens.motion.enabled || !tokens.motion.spatial_enabled
+    {
+        div()
+            .absolute()
+            .inset_0()
+            .child(ai_composer_rim_canvas(
+                radius, rim_width, 45.0, head_color, tail_color,
+            ))
+            .into_any_element()
+    } else {
+        div()
+            .absolute()
+            .inset_0()
+            .with_animation(
+                ("ai-composer-rim", activity as usize),
+                Animation::new(crate::motion::scaled_duration(tokens, baseline_ms))
+                    .repeat()
+                    .with_easing(|progress| progress),
+                move |overlay, progress| {
+                    overlay.child(ai_composer_rim_canvas(
+                        radius,
+                        rim_width,
+                        progress * 360.0,
+                        head_color,
+                        tail_color,
+                    ))
+                },
+            )
+            .into_any_element()
+    };
+
+    div()
+        .relative()
         .w_full()
         .min_w_0()
-        .p(px(rim_width))
-        .rounded(px(outer_radius))
-        .shadow(glow_shadow)
-        .child(inner);
-
-    if !window_active || !tokens.motion.enabled || !tokens.motion.spatial_enabled {
-        return shell
-            .bg(linear_gradient(
-                45.0,
-                linear_color_stop(head_color, 0.0),
-                linear_color_stop(tail_color, 0.62),
-            ))
-            .into_any_element();
-    }
-
-    shell
-        .with_animation(
-            ("ai-composer-rim", activity as usize),
-            Animation::new(crate::motion::scaled_duration(tokens, baseline_ms))
-                .repeat()
-                .with_easing(|progress| progress),
-            move |shell, progress| {
-                shell.bg(linear_gradient(
-                    progress * 360.0,
-                    linear_color_stop(head_color, 0.0),
-                    linear_color_stop(tail_color, 0.62),
-                ))
-            },
-        )
+        .child(inner)
+        .child(rim_overlay)
         .into_any_element()
 }
 
