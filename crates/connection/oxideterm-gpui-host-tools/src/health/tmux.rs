@@ -134,6 +134,7 @@ impl HostToolsEntity {
                         cx,
                     )),
             )
+            .children(self.render_mux_user_bar(selected_id, tokens, i18n, cx))
             .child(self.render_host_tmux_list(
                 rows,
                 snapshot,

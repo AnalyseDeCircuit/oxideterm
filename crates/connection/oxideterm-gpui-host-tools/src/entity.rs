@@ -4,6 +4,8 @@ use oxideterm_gpui_ui::select::{BrowserSelectKeyDirection, browser_select_next_i
 mod ai;
 mod capture;
 mod docker_actions;
+mod mux_user;
+pub(crate) mod mux_user_view;
 mod preferences;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod quick_monitor;
@@ -218,6 +220,7 @@ pub struct HostToolsEntity {
     pub monitoring: oxideterm_settings::HostToolsSettings,
     connection_labels: HashMap<String, String>,
     pub(crate) messages: Option<HostToolsMessages>,
+    pub(crate) sudo_credentials: Option<Arc<dyn HostToolsSudoCredentials>>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
     pub(crate) running_config: Option<oxideterm_connection_monitor::ResourceSamplingConfig>,
     preferences: preferences::ToolPreferences,
@@ -438,6 +441,8 @@ impl HostToolsEntity {
             ))
         } else if self.host_tmux.mux.read.is_some() {
             Some(HostToolsWindowModalSnapshot::MuxRead)
+        } else if self.ui.host_mux_sudo_dialog.is_some() {
+            Some(HostToolsWindowModalSnapshot::SudoPassword)
         } else if self.ui.host_mux_input_dialog.is_some() {
             Some(HostToolsWindowModalSnapshot::MuxInput)
         } else if let Some(confirm) = self.host_tmux.mux.confirm.as_ref() {
@@ -548,6 +553,7 @@ impl HostToolsEntity {
             host_services: HostServicesState::new(),
             host_redis: HostRedisState::new(),
             host_tmux: HostTmuxState::new(),
+            sudo_credentials: None,
             host_gpu: HostGpuViewState::new(
                 #[cfg(not(target_family = "wasm"))]
                 gpu_update_tx,
@@ -670,6 +676,12 @@ impl HostToolsEntity {
             return false;
         };
         replace_utf16(value, replacement_range, text);
+        if input == HostToolsTextInput::MuxSudoPassword
+            && let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut()
+        {
+            dialog.selected_credential = None;
+            dialog.error = None;
+        }
         // Search edits invalidate expansion identities owned by the same
         // surface; command inputs preserve their surrounding action state.
         match input {
@@ -706,7 +718,8 @@ impl HostToolsEntity {
             | HostToolsTextInput::RedisCreateKeyField
             | HostToolsTextInput::RedisCreateKeyTtl
             | HostToolsTextInput::RedisTtl
-            | HostToolsTextInput::RedisSearch => {}
+            | HostToolsTextInput::RedisSearch
+            | HostToolsTextInput::MuxSudoPassword => {}
         }
         true
     }
@@ -2305,5 +2318,7 @@ impl HostToolsEntity {
     }
 }
 
+#[cfg(all(test, not(target_family = "wasm")))]
+mod mux_user_tests;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests;

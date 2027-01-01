@@ -832,6 +832,24 @@
         "rename_session_placeholder": "Oturum adı",
         "rename_window_placeholder": "Pencere adı",
         "send_command_placeholder": "Gönderilecek komut"
+      },
+      "users": {
+        "label": "Kullanıcı",
+        "current_user": "Geçerli kullanıcı",
+        "loading": "Kullanıcılar yükleniyor…",
+        "empty": "Geçiş yapılabilecek kullanıcı bulunamadı",
+        "refresh": "Kullanıcıları yenile",
+        "password_needed": "Parola girmek için tıklayın",
+        "sudo_title": "{{user}} olarak eriş",
+        "sudo_desc": "Bu kullanıcının oturumlarını görüntülemek ve yönetmek için sudo yetkisiyle yükseltme kullanır.",
+        "password_placeholder": "sudo parolasını girin",
+        "saved_credentials": "Kayıtlı kimlik bilgileri",
+        "submit": "Yetkiyi yükselt ve devam et",
+        "error_auth_failed": "sudo parolası yanlış, lütfen yeniden girin",
+        "error_password_required": "Geçerli bir sudo parolası gerekli, lütfen yeniden girin",
+        "error_not_permitted": "Geçerli kullanıcının sudo ile bu kullanıcıya geçiş yetkisi yok",
+        "error_sudo_unavailable": "Hedef ana makinede sudo kullanılamıyor",
+        "error_tty": "sudo etkileşimli bir terminal gerektirir ve burada yetki yükseltemez"
       }
     },
     "host_schedules": {

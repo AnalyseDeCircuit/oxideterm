@@ -832,6 +832,24 @@
         "rename_session_placeholder": "세션 이름",
         "rename_window_placeholder": "창 이름",
         "send_command_placeholder": "보낼 명령"
+      },
+      "users": {
+        "label": "사용자",
+        "current_user": "현재 사용자",
+        "loading": "사용자 목록을 불러오는 중…",
+        "empty": "전환할 수 있는 사용자가 없습니다",
+        "refresh": "사용자 새로고침",
+        "password_needed": "클릭하여 비밀번호 입력",
+        "sudo_title": "{{user}}(으)로 접속",
+        "sudo_desc": "sudo 권한 상승으로 이 사용자의 세션을 보고 관리합니다.",
+        "password_placeholder": "sudo 비밀번호 입력",
+        "saved_credentials": "저장된 자격 증명",
+        "submit": "권한 상승 후 계속",
+        "error_auth_failed": "sudo 비밀번호가 올바르지 않습니다. 다시 입력하세요",
+        "error_password_required": "유효한 sudo 비밀번호가 필요합니다. 다시 입력하세요",
+        "error_not_permitted": "현재 사용자는 sudo로 이 사용자로 전환할 권한이 없습니다",
+        "error_sudo_unavailable": "대상 호스트에서 sudo를 사용할 수 없습니다",
+        "error_tty": "sudo에는 대화형 터미널이 필요하여 여기서 권한을 상승할 수 없습니다"
       }
     },
     "host_schedules": {

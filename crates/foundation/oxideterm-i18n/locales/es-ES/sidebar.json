@@ -839,6 +839,24 @@
         "rename_session_placeholder": "Nombre de sesión",
         "rename_window_placeholder": "Nombre de ventana",
         "send_command_placeholder": "Comando a enviar"
+      },
+      "users": {
+        "label": "Usuario",
+        "current_user": "Usuario actual",
+        "loading": "Cargando usuarios…",
+        "empty": "No se encontraron usuarios para cambiar",
+        "refresh": "Actualizar usuarios",
+        "password_needed": "Haz clic para introducir la contraseña",
+        "sudo_title": "Acceder como {{user}}",
+        "sudo_desc": "Usar elevación de sudo para ver y gestionar las sesiones de este usuario.",
+        "password_placeholder": "Introduce la contraseña de sudo",
+        "saved_credentials": "Credenciales guardadas",
+        "submit": "Elevar y continuar",
+        "error_auth_failed": "Contraseña de sudo incorrecta, introdúcela de nuevo",
+        "error_password_required": "Se requiere una contraseña de sudo válida, introdúcela de nuevo",
+        "error_not_permitted": "El usuario actual no puede cambiar a este usuario mediante sudo",
+        "error_sudo_unavailable": "sudo no está disponible en el host de destino",
+        "error_tty": "sudo requiere un terminal interactivo y no puede elevar permisos aquí"
       }
     },
     "host_schedules": {

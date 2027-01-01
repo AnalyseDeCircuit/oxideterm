@@ -119,6 +119,7 @@ impl HostToolsEntity {
         feedback: HostSnapshotFeedback,
         cx: &mut Context<Self>,
     ) {
+        self.sync_mux_user_host(&host, cx);
         if self.host_tmux.mux.provider.is_none() {
             return;
         }
@@ -130,12 +131,14 @@ impl HostToolsEntity {
         let Some(provider) = self.host_tmux.mux.provider else {
             return;
         };
+        let target_user = self.mux_selected_sudo_user(&host);
         self.request_mux_snapshot(
             // The generation is stamped when the capture starts; this request
             // only names its target.
             MuxSnapshotRequest {
                 provider,
                 connection_id: host,
+                target_user,
                 feedback,
                 generation: 0,
             },
@@ -589,7 +592,9 @@ impl HostToolsEntity {
         }
         self.host_tmux.mux.action_running = None;
         self.host_tmux.mux.action_task = None;
-        let MuxActionDelivery { request, result } = delivery;
+        let MuxActionDelivery {
+            request, result, ..
+        } = delivery;
         let Some(succeeded) =
             Self::confirmed_action_outcome(result, HostToolsNotice::MuxActionFailed, cx)
         else {

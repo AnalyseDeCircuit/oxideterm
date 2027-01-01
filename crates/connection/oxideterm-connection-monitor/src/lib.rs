@@ -21,6 +21,7 @@ mod native_macos;
 #[cfg(target_os = "macos")]
 pub use native_macos::macos_cpu_counters;
 pub mod multiplexer;
+pub mod mux_user;
 mod package;
 mod port;
 mod process;

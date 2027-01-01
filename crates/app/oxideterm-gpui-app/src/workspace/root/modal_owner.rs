@@ -131,6 +131,7 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     HostMuxInput,
+    HostMuxSudo,
     HostMuxRead,
     HostScheduleConfirm {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
@@ -302,6 +303,8 @@ impl ActiveWindowModalOwner {
             Self::HostTmuxInput => DesktopPortal::HostTmuxInput,
             Self::HostMuxConfirm { .. } => DesktopPortal::HostMuxConfirm,
             Self::HostMuxInput => DesktopPortal::HostMuxInput,
+            // The sudo password dialog is mutually exclusive with MuxInput.
+            Self::HostMuxSudo => DesktopPortal::HostMuxInput,
             Self::HostMuxRead => DesktopPortal::HostMuxRead,
             Self::HostScheduleConfirm { .. } => DesktopPortal::HostScheduleConfirm,
             Self::HostScheduleLogs => DesktopPortal::HostScheduleLogs,
@@ -382,6 +385,7 @@ impl ActiveWindowModalOwner {
             | Self::HostServiceLogs
             | Self::HostTmuxInput
             | Self::HostMuxInput
+            | Self::HostMuxSudo
             | Self::HostMuxRead
             | Self::HostScheduleLogs
             | Self::TabRename
@@ -426,6 +430,7 @@ impl ActiveWindowModalOwner {
                 | Self::KeyboardInteractiveChallenge
                 | Self::HostTmuxInput
                 | Self::HostMuxInput
+                | Self::HostMuxSudo
                 | Self::HostContainerInput
                 | Self::HostRedisPassword
                 | Self::HostContainerText
@@ -648,6 +653,9 @@ impl ActiveWindowModalProjection {
             }
             connection_monitor::HostToolsWindowModalSnapshot::MuxInput => {
                 ActiveWindowModalOwner::HostMuxInput
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::SudoPassword => {
+                ActiveWindowModalOwner::HostMuxSudo
             }
             connection_monitor::HostToolsWindowModalSnapshot::MuxRead => {
                 ActiveWindowModalOwner::HostMuxRead
@@ -1494,6 +1502,7 @@ impl WorkspaceApp {
             | ActiveWindowModalOwner::HostTmuxInput
             | ActiveWindowModalOwner::HostMuxConfirm { .. }
             | ActiveWindowModalOwner::HostMuxInput
+            | ActiveWindowModalOwner::HostMuxSudo
             | ActiveWindowModalOwner::HostMuxRead
             | ActiveWindowModalOwner::HostScheduleConfirm { .. }
             | ActiveWindowModalOwner::HostScheduleLogs => {

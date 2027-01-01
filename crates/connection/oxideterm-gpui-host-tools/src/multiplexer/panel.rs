@@ -92,6 +92,7 @@ impl HostToolsEntity {
             .flex_col()
             .overflow_hidden()
             .child(header)
+            .children(self.render_mux_user_bar(selected_id, tokens, i18n, cx))
             .child(body)
             .into_any_element()
     }
@@ -483,6 +484,7 @@ impl HostToolsEntity {
             // the tab exists, so a failed launch is never covered by success.
             return;
         }
+        let command = self.wrap_mux_terminal_command(host, command);
         window.dispatch_action(
             Box::new(HostToolsWindowRequest::new(
                 HostToolsWindowIntent::OpenExistingNodeTerminal {

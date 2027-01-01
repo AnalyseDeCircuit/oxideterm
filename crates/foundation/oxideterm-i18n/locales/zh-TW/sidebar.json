@@ -832,6 +832,24 @@
         "rename_session_placeholder": "工作階段名稱",
         "rename_window_placeholder": "視窗名稱",
         "send_command_placeholder": "要傳送的命令"
+      },
+      "users": {
+        "label": "使用者",
+        "current_user": "目前使用者",
+        "loading": "正在載入使用者…",
+        "empty": "找不到可切換的使用者",
+        "refresh": "重新整理使用者",
+        "password_needed": "點擊輸入密碼",
+        "sudo_title": "以 {{user}} 身分存取",
+        "sudo_desc": "使用 sudo 提權檢視和管理該使用者的作業階段。",
+        "password_placeholder": "輸入 sudo 密碼",
+        "saved_credentials": "已儲存的憑證",
+        "submit": "提權並繼續",
+        "error_auth_failed": "sudo 密碼錯誤，請重新輸入",
+        "error_password_required": "需要有效的 sudo 密碼，請重新輸入",
+        "error_not_permitted": "目前使用者無權透過 sudo 切換到該使用者",
+        "error_sudo_unavailable": "目標主機的 sudo 無法使用",
+        "error_tty": "sudo 需要互動式終端機，無法在此提權"
       }
     },
     "host_schedules": {

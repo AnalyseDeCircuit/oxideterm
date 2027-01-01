@@ -312,6 +312,9 @@ impl HostToolsWindow {
             HostToolsTextInput::MuxDialog => {
                 WorkspaceImeTarget::Host(HostToolsTextInput::MuxDialog)
             }
+            HostToolsTextInput::MuxSudoPassword => {
+                WorkspaceImeTarget::Host(HostToolsTextInput::MuxSudoPassword)
+            }
             _ => workspace_ime_target_for_plain_host_tools_input(input)
                 .expect("dialog field must have a workspace IME target"),
         }
@@ -438,7 +441,7 @@ impl HostToolDialogWindow for HostToolsWindow {
                     placeholder,
                     focused: app.host_tools.read(cx).ui.input_is_focused(input),
                     caret_visible: app.input_caret.visible(),
-                    secret: false,
+                    secret: input.is_secret(),
                     selected_all: false,
                     selected_range: app.ime_selected_range_for_target(target, cx),
                     marked_text: app.marked_text_for_target(target, cx),
@@ -543,5 +546,56 @@ impl HostToolDialogWindow for HostToolsWindow {
             app.clear_standard_confirm_focus();
             cx.notify();
         });
+    }
+}
+
+pub(in crate::workspace) struct HostMuxSudoCredentialsBridge {
+    pub(in crate::workspace) workspace: WeakEntity<WorkspaceApp>,
+}
+
+impl HostToolsSudoCredentials for HostMuxSudoCredentialsBridge {
+    fn saved_credentials(&self, cx: &App, connection_id: &str) -> Vec<MuxSudoCredentialChoice> {
+        let Some(owner) = self.workspace.upgrade() else {
+            return Vec::new();
+        };
+        // Callers invoke this bridge from inside a `HostToolsEntity` update
+        // (password dialog open or failure delivery). Never read `app.host_tools`
+        // here: `host_tools.read(cx)` would re-borrow the updating entity and panic.
+        let node_id = owner.read_with(cx, |app, _| {
+            let node = app.node_router.node_id_for_connection(connection_id)?;
+            (app.ssh_nodes.contains_key(&node) && app.node_allows_host_tools(&node)).then_some(node)
+        });
+        let Some(node_id) = node_id else {
+            return Vec::new();
+        };
+        owner.read_with(cx, |app, _| {
+            app.saved_sudo_credentials_for_remote(&oxideterm_gpui_sftp::SftpRemoteId::Node(node_id))
+                .into_iter()
+                .map(|choice| MuxSudoCredentialChoice {
+                    scope_id: choice.scope_id,
+                    credential_id: choice.credential_id,
+                    label: choice.label,
+                    username_hint: choice.username_hint,
+                })
+                .collect()
+        })
+    }
+
+    fn credential_password(
+        &self,
+        cx: &App,
+        scope_id: &str,
+        credential_id: &str,
+    ) -> Option<zeroize::Zeroizing<String>> {
+        let owner = self.workspace.upgrade()?;
+        owner.read_with(cx, |app, _| {
+            let secret = app
+                .connection_store
+                .get_privilege_credential_secret(scope_id, credential_id)
+                .ok()?;
+            let password = zeroize::Zeroizing::new(secret.expose_secret().to_owned());
+            drop(secret);
+            Some(password)
+        })
     }
 }

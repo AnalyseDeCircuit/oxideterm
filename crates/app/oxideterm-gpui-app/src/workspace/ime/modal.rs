@@ -180,6 +180,7 @@ impl WorkspaceApp {
             Owner::HostContainerInput
             | Owner::HostTmuxInput
             | Owner::HostMuxInput
+            | Owner::HostMuxSudo
             | Owner::HostRedisPassword
             | Owner::HostRedisDialog(_) => {
                 let t = Target::Host(self.host_tools.read(cx).ui.focused_input?);
@@ -199,6 +200,9 @@ impl WorkspaceApp {
                     ) | (
                         Owner::HostMuxInput,
                         Target::Host(HostToolsTextInput::MuxDialog)
+                    ) | (
+                        Owner::HostMuxSudo,
+                        Target::Host(HostToolsTextInput::MuxSudoPassword)
                     ) | (
                         Owner::HostRedisPassword,
                         Target::Host(HostToolsTextInput::RedisPassword)

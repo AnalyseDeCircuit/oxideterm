@@ -832,6 +832,24 @@
         "rename_session_placeholder": "Tên phiên",
         "rename_window_placeholder": "Tên cửa sổ",
         "send_command_placeholder": "Lệnh cần gửi"
+      },
+      "users": {
+        "label": "Người dùng",
+        "current_user": "Người dùng hiện tại",
+        "loading": "Đang tải danh sách người dùng…",
+        "empty": "Không tìm thấy người dùng để chuyển đổi",
+        "refresh": "Làm mới người dùng",
+        "password_needed": "Nhấp để nhập mật khẩu",
+        "sudo_title": "Truy cập với tư cách {{user}}",
+        "sudo_desc": "Sử dụng quyền sudo để xem và quản lý phiên của người dùng này.",
+        "password_placeholder": "Nhập mật khẩu sudo",
+        "saved_credentials": "Thông tin đăng nhập đã lưu",
+        "submit": "Nâng quyền và tiếp tục",
+        "error_auth_failed": "Sai mật khẩu sudo, vui lòng nhập lại",
+        "error_password_required": "Cần mật khẩu sudo hợp lệ, vui lòng nhập lại",
+        "error_not_permitted": "Người dùng hiện tại không được phép chuyển sang người dùng này qua sudo",
+        "error_sudo_unavailable": "sudo không khả dụng trên máy chủ đích",
+        "error_tty": "sudo yêu cầu thiết bị đầu cuối tương tác nên không thể nâng quyền tại đây"
       }
     },
     "host_schedules": {

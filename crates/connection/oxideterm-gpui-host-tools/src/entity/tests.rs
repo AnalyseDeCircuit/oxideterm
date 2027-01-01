@@ -1629,6 +1629,7 @@ fn tmux_snapshot_action_and_confirm_are_entity_owned_and_redacted(cx: &mut TestA
     let mut events = cx.events(&entity);
     let snapshot_request = HostTmuxSnapshotRequest {
         connection_id: "connection-1".to_string(),
+        target_user: None,
         feedback: HostSnapshotFeedback::Silent,
         search_query: String::new(),
         failure_fallback: "tmux capture failed".to_string(),
@@ -1644,6 +1645,7 @@ fn tmux_snapshot_action_and_confirm_are_entity_owned_and_redacted(cx: &mut TestA
     sender
         .send(super::delivery::HostToolsReliableDelivery::TmuxSnapshot(
             HostTmuxSnapshotDelivery {
+                sudo_failure: None,
                 request: snapshot_request,
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.to_string(),
@@ -1717,6 +1719,7 @@ fn tmux_snapshot_action_and_confirm_are_entity_owned_and_redacted(cx: &mut TestA
     sender
         .send(super::delivery::HostToolsReliableDelivery::TmuxAction(
             HostTmuxActionDelivery {
+                sudo_failure: None,
                 request: action_request,
                 // Worker output is intentionally reduced to this boolean.
                 result: Ok(false),
@@ -1752,6 +1755,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     let mut events = cx.events(&entity);
     let secret_marker = "Authorization: should-not-reach-mux-state";
     let current = MuxSnapshotRequest {
+        target_user: None,
         provider: Multiplexer::Herdr,
         connection_id: "connection-1".to_string(),
         feedback: HostSnapshotFeedback::Silent,
@@ -1769,6 +1773,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxSnapshot(
             MuxSnapshotDelivery {
+                sudo_failure: None,
                 request: current.clone(),
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.to_string(),
@@ -1799,6 +1804,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxSnapshot(
             MuxSnapshotDelivery {
+                sudo_failure: None,
                 request: current.clone(),
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.into(),
@@ -1823,6 +1829,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     // an older generation. Applying it would clear the in-flight marker of
     // the current capture and leave the replaced inventory on screen.
     let superseded = MuxSnapshotRequest {
+        target_user: None,
         generation: 1,
         ..current.clone()
     };
@@ -1832,6 +1839,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxSnapshot(
             MuxSnapshotDelivery {
+                sudo_failure: None,
                 request: superseded,
                 result: Ok(SshCommandOutput {
                     stdout: "dev".to_string(),
@@ -1865,6 +1873,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
         host.select_tool(ContextSidebarTool::Tmux, cx);
         host.select_connection("connection-1".into(), None, cx);
         let probe = MuxSnapshotRequest {
+            target_user: None,
             provider: Multiplexer::Herdr,
             connection_id: "connection-1".into(),
             feedback: HostSnapshotFeedback::Silent,
@@ -1873,6 +1882,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
         host.host_tmux.mux.snapshot_running = Some(probe.clone());
         host.finish_host_mux_snapshot(
             MuxSnapshotDelivery {
+                sudo_failure: None,
                 request: probe,
                 result: Ok(SshCommandOutput {
                     stdout: "===HERDR===\n__OXIDE_HERDR_UNAVAILABLE__\n===HERDR_END===".into(),
@@ -1905,6 +1915,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxDetail(
             MuxDetailDelivery {
+                sudo_failure: None,
                 request: detail_request.clone(),
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.to_string(),
@@ -1948,6 +1959,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxAction(
             MuxActionDelivery {
+                sudo_failure: None,
                 request: stale,
                 result: Ok(true),
             },
@@ -1978,6 +1990,7 @@ fn mux_capture_failures_are_redacted_and_stale_deliveries_are_ignored(cx: &mut T
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxAction(
             MuxActionDelivery {
+                sudo_failure: None,
                 request: active,
                 result: Ok(true),
             },
@@ -2163,6 +2176,7 @@ fn mux_read_delivery_requires_its_own_capture(cx: &mut TestAppContext) {
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxRead(
             MuxReadDelivery {
+                sudo_failure: None,
                 request: MuxReadRequest {
                     generation: 6,
                     ..current.clone()
@@ -2195,6 +2209,7 @@ fn mux_read_delivery_requires_its_own_capture(cx: &mut TestAppContext) {
     sender
         .send(super::delivery::HostToolsReliableDelivery::MuxRead(
             MuxReadDelivery {
+                sudo_failure: None,
                 request: current,
                 result: Ok(SshCommandOutput {
                     stdout: secret_marker.into(),

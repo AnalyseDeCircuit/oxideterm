@@ -832,6 +832,24 @@
         "rename_session_placeholder": "会话名称",
         "rename_window_placeholder": "窗口名称",
         "send_command_placeholder": "要发送的命令"
+      },
+      "users": {
+        "label": "用户",
+        "current_user": "当前用户",
+        "loading": "正在加载用户…",
+        "empty": "未找到可切换的用户",
+        "refresh": "刷新用户",
+        "password_needed": "点击输入密码",
+        "sudo_title": "以 {{user}} 身份访问",
+        "sudo_desc": "使用 sudo 提权查看和管理该用户的会话。",
+        "password_placeholder": "输入 sudo 密码",
+        "saved_credentials": "已保存凭据",
+        "submit": "提权并继续",
+        "error_auth_failed": "sudo 密码错误，请重新输入",
+        "error_password_required": "需要有效的 sudo 密码，请重新输入",
+        "error_not_permitted": "当前用户无权通过 sudo 切换到该用户",
+        "error_sudo_unavailable": "目标主机的 sudo 不可用",
+        "error_tty": "sudo 需要交互式终端，无法在此提权"
       }
     },
     "host_schedules": {

@@ -1,0 +1,464 @@
+use super::mux_user::{
+    MuxSudoSpec, mux_sudo_output_failure, mux_sudo_output_failure_for_result, wrap_mux_sudo_target,
+};
+use super::*;
+use oxideterm_connection_monitor::multiplexer::Multiplexer;
+use oxideterm_connection_monitor::mux_user::MuxSudoFailure;
+use oxideterm_ssh::{ConnectionConsumer, RemoteEnvInfo, SshCommandOutput, SshConfig};
+use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+fn fixture_entity_with_remote(
+    cx: &mut gpui::TestAppContext,
+    os_type: &str,
+) -> (gpui::Entity<HostToolsEntity>, String) {
+    let registry = SshConnectionRegistry::default();
+    let handle = registry.acquire(
+        SshConfig {
+            host: format!("{os_type}.example"),
+            ..Default::default()
+        },
+        ConnectionConsumer::NodeRouter(format!("node-{os_type}")),
+    );
+    let id = handle.connection_id().to_owned();
+    handle.set_remote_env(RemoteEnvInfo {
+        os_type: os_type.to_owned(),
+        ..RemoteEnvInfo::unknown()
+    });
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, registry, cx));
+    entity.update(cx, |host, cx| {
+        host.select_tool(ContextSidebarTool::Tmux, cx);
+        host.select_connection(id.clone(), None, cx);
+        host.sync_mux_user_host(&id, cx);
+        host.host_tmux.user.failed = false;
+        host.host_tmux.user.login_user = Some("alice".to_owned());
+        host.host_tmux.user.users = vec!["alice".into(), "root".into(), "bob".into()];
+    });
+    (entity, id)
+}
+
+#[gpui::test]
+fn mux_user_switch_scopes_sudo_to_non_login_user_and_clears_password(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    let (win_entity, win_id) = fixture_entity_with_remote(cx, "Windows");
+
+    entity.read_with(cx, |host, _| {
+        assert!(host.mux_user_selector_supported(&id));
+        assert_eq!(host.mux_selected_sudo_user(&id), None);
+        assert!(host.mux_sudo_spec_for(&id).is_none());
+        assert_eq!(
+            host.wrap_mux_terminal_command(&id, "tmux attach -t main".into()),
+            "tmux attach -t main"
+        );
+    });
+    win_entity.read_with(cx, |host, _| {
+        assert!(!host.mux_user_selector_supported(&win_id));
+        assert!(!host.mux_user_selector_supported(LOCAL_HOST_CONNECTION_ID));
+    });
+
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        let spec = host.mux_sudo_spec_for(&id).expect("bob uses sudo");
+        assert_eq!(spec.user, "bob");
+        assert!(spec.password.is_none());
+
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".to_owned(), Zeroizing::new("pw-bob-9".to_owned()));
+        let spec = host
+            .mux_sudo_spec_for(&id)
+            .expect("bob spec with session password");
+        assert_eq!(
+            spec.password.as_deref().map(String::as_str),
+            Some("pw-bob-9")
+        );
+        let terminal = host.wrap_mux_terminal_command(&id, "tmux attach -t main".into());
+        assert_eq!(terminal, "sudo -H -u bob -- tmux attach -t main");
+        assert!(!terminal.contains("pw-bob-9"));
+        assert!(!terminal.contains("-S"));
+
+        // Session cache keeps each user's verified password isolated: visiting
+        // the login user or another user never reuses bob's password, and
+        // returning to bob reuses it without prompting again.
+        host.select_mux_user("alice", cx);
+        assert!(host.mux_sudo_spec_for(&id).is_none());
+        assert_eq!(host.host_tmux.user.selected_user, None);
+        host.select_mux_user("root", cx);
+        assert!(
+            host.mux_sudo_spec_for(&id)
+                .is_some_and(|s| s.password.is_none())
+        );
+        host.select_mux_user("bob", cx);
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert_eq!(
+            host.mux_sudo_spec_for(&id)
+                .and_then(|s| s.password)
+                .map(|p| p.as_str().to_owned()),
+            Some("pw-bob-9".to_owned())
+        );
+
+        // Dismissing a fresh password dialog zeroizes its draft while preserving
+        // other users' already-verified session passwords.
+        host.select_mux_user("root", cx);
+        host.open_mux_sudo_dialog_inner("root", None, cx);
+        if let Some(dialog) = host.ui.host_mux_sudo_dialog.as_mut() {
+            dialog.password = Zeroizing::new("unverified-draft".to_owned());
+        }
+        let epoch_before_dismiss = host.host_tmux.user.epoch;
+        host.dismiss_mux_sudo_dialog(cx);
+        assert!(host.host_tmux.user.epoch > epoch_before_dismiss);
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert!(host.host_tmux.user.sudo_passwords.contains_key("bob"));
+        assert!(!host.host_tmux.user.sudo_passwords.contains_key("root"));
+        assert!(host.host_tmux.user.prompt_dismissed);
+    });
+}
+
+#[test]
+fn mux_sudo_capture_decorator_uses_stdin_for_password_and_flags_stderr() {
+    struct RecordingCapture {
+        plain_calls: Mutex<Vec<String>>,
+        secret_calls: Mutex<Vec<(String, Vec<u8>)>>,
+    }
+
+    impl HostCapture for RecordingCapture {
+        fn run_command_capture<'a>(
+            &'a self,
+            command: &'a str,
+            _timeout: Duration,
+            _max_output_size: usize,
+        ) -> HostCaptureFuture<'a, HostCommandOutput> {
+            self.plain_calls.lock().unwrap().push(command.to_owned());
+            Box::pin(async {
+                Ok(HostCommandOutput {
+                    stdout: "session-a\n".to_owned(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                })
+            })
+        }
+
+        fn run_secret_command_capture_with_stdin<'a>(
+            &'a self,
+            command: &'a str,
+            stdin: Zeroizing<Vec<u8>>,
+            _timeout: Duration,
+            _max_output_size: usize,
+        ) -> HostCaptureFuture<'a, HostSecretCommandOutput> {
+            self.secret_calls
+                .lock()
+                .unwrap()
+                .push((command.to_owned(), stdin.to_vec()));
+            Box::pin(async {
+                Ok(HostSecretCommandOutput {
+                    stdout: Zeroizing::new(Vec::new()),
+                    stderr: Zeroizing::new(b"sudo: a password is required\n".to_vec()),
+                    exit_code: Some(1),
+                    truncated: false,
+                })
+            })
+        }
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let inner_recorder = std::sync::Arc::new(RecordingCapture {
+        plain_calls: Mutex::new(Vec::new()),
+        secret_calls: Mutex::new(Vec::new()),
+    });
+    let inner: HostCaptureTarget = inner_recorder.clone();
+
+    let (plain_target, plain_info) = wrap_mux_sudo_target(
+        inner.clone(),
+        Some(MuxSudoSpec {
+            connection_id: "conn-1".into(),
+            user: "bob".into(),
+            password: None,
+        }),
+    );
+    let plain_out = runtime.block_on(plain_target.capture_observed(
+        "tmux list-sessions",
+        Duration::from_secs(5),
+        4096,
+        &mut Default::default(),
+    ));
+    let plain_out = plain_out.expect("plain capture succeeds");
+    assert_eq!(plain_out.stdout, "session-a\n");
+    {
+        let plain_calls = inner_recorder.plain_calls.lock().unwrap();
+        assert_eq!(plain_calls.len(), 1);
+        assert!(plain_calls[0].contains("sudo -n -H -u bob -- /bin/sh -c"));
+    }
+    assert!(mux_sudo_output_failure_for_result(&Ok(plain_out), &plain_info).is_none());
+
+    let (pw_target, pw_info) = wrap_mux_sudo_target(
+        inner,
+        Some(MuxSudoSpec {
+            connection_id: "conn-1".into(),
+            user: "bob".into(),
+            password: Some(Zeroizing::new("stdin-pw".to_owned())),
+        }),
+    );
+    let pw_out = runtime.block_on(pw_target.capture_observed(
+        "tmux list-sessions",
+        Duration::from_secs(5),
+        4096,
+        &mut Default::default(),
+    ));
+    let pw_out = pw_out.expect("capture output converts");
+    {
+        let secret_calls = inner_recorder.secret_calls.lock().unwrap();
+        assert_eq!(secret_calls.len(), 1);
+        assert!(
+            secret_calls[0]
+                .0
+                .starts_with("env LC_MESSAGES=C sudo -S -p ")
+        );
+        assert_eq!(secret_calls[0].1, b"stdin-pw\n");
+    }
+    assert_eq!(
+        mux_sudo_output_failure(&pw_out, &pw_info),
+        Some(MuxSudoFailureEvent {
+            connection_id: "conn-1".into(),
+            user: "bob".into(),
+            kind: MuxSudoFailure::PasswordRequired,
+        })
+    );
+}
+
+#[gpui::test]
+fn mux_sudo_stale_failure_keeps_new_run_and_current_failure_opens_prompt_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    let sender = entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.host_tmux.mux.provider = Some(Multiplexer::Zellij);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("cached-pw".into()));
+        let running = MuxSnapshotRequest {
+            provider: Multiplexer::Zellij,
+            connection_id: id.clone(),
+            target_user: Some("bob".into()),
+            feedback: HostSnapshotFeedback::Silent,
+            generation: 12,
+        };
+        host.host_tmux.mux.snapshot_running = Some(running);
+        host.reliable_delivery_tx.clone()
+    });
+
+    let stale_request = MuxSnapshotRequest {
+        generation: 11,
+        ..host_request(&id)
+    };
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::MuxSnapshot(
+            MuxSnapshotDelivery {
+                request: stale_request,
+                result: Ok(SshCommandOutput {
+                    stdout: "stale-stdout".into(),
+                    stderr: "sudo: a password is required\n".into(),
+                    exit_code: Some(1),
+                    truncated: false,
+                }),
+                sudo_failure: Some(MuxSudoFailureEvent {
+                    connection_id: id.clone(),
+                    user: "bob".into(),
+                    kind: MuxSudoFailure::PasswordRequired,
+                }),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+
+    entity.read_with(cx, |host, _| {
+        let running = host.host_tmux.mux.snapshot_running.as_ref().unwrap();
+        assert_eq!(
+            running.generation, 12,
+            "stale failure must not free newer slot"
+        );
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert_eq!(
+            host.host_tmux
+                .user
+                .sudo_passwords
+                .get("bob")
+                .map(|p| p.as_str()),
+            Some("cached-pw")
+        );
+    });
+
+    sender
+        .send(crate::delivery::HostToolsReliableDelivery::MuxSnapshot(
+            MuxSnapshotDelivery {
+                request: host_request(&id),
+                result: Ok(SshCommandOutput {
+                    stdout: "sudo failed body".into(),
+                    stderr: "sudo: a password is required\n".into(),
+                    exit_code: Some(1),
+                    truncated: false,
+                }),
+                sudo_failure: Some(MuxSudoFailureEvent {
+                    connection_id: id.clone(),
+                    user: "bob".into(),
+                    kind: MuxSudoFailure::PasswordRequired,
+                }),
+            },
+        ))
+        .unwrap();
+    cx.run_until_parked();
+
+    entity.read_with(cx, |host, _| {
+        assert!(host.host_tmux.mux.snapshot_running.is_none());
+        assert!(!host.host_tmux.user.sudo_passwords.contains_key("bob"));
+        let dialog = host.ui.host_mux_sudo_dialog.as_ref().unwrap();
+        assert_eq!(dialog.target_user, "bob");
+        assert_eq!(
+            host.ui.focused_input,
+            Some(HostToolsTextInput::MuxSudoPassword)
+        );
+        assert!(host.host_tmux.mux.snapshot.is_none());
+    });
+
+    // Dismissing once suppresses repeated auto-prompts from polling failures.
+    entity.update(cx, |host, cx| {
+        host.dismiss_mux_sudo_dialog(cx);
+        host.host_tmux.snapshot_running = Some(host_tmux_request(&id));
+        host.host_tmux.snapshot_in_flight = true;
+        let delivery = HostTmuxSnapshotDelivery {
+            request: host_tmux_request(&id),
+            result: Ok(SshCommandOutput {
+                stdout: String::new(),
+                stderr: "sudo: a password is required".into(),
+                exit_code: Some(1),
+                truncated: false,
+            }),
+            sudo_failure: Some(MuxSudoFailureEvent {
+                connection_id: id.clone(),
+                user: "bob".into(),
+                kind: MuxSudoFailure::PasswordRequired,
+            }),
+        };
+        let mut wrapped = crate::delivery::HostToolsReliableDelivery::TmuxSnapshot(delivery);
+        assert!(host.consume_mux_sudo_delivery(&mut wrapped, cx));
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert!(host.host_tmux.snapshot_running.is_none());
+        assert!(!host.host_tmux.snapshot_in_flight);
+    });
+}
+
+#[gpui::test]
+fn mux_sudo_dialog_redacts_debug_and_typing_clears_saved_credential_choice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (entity, _id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("session-topsecret".into()));
+        assert!(!format!("{:?}", host.host_tmux.user).contains("session-topsecret"));
+
+        host.open_mux_sudo_dialog_inner("bob", None, cx);
+        if let Some(dialog) = host.ui.host_mux_sudo_dialog.as_mut() {
+            dialog.credentials = vec![MuxSudoCredentialChoice {
+                scope_id: "scope".into(),
+                credential_id: "cred".into(),
+                label: "Saved root".into(),
+                username_hint: Some("bob".into()),
+            }];
+            dialog.selected_credential = Some(0);
+            dialog.error = Some(MuxSudoFailure::AuthFailed);
+        }
+        assert!(host.replace_text_input(
+            HostToolsTextInput::MuxSudoPassword,
+            None,
+            "typed-draft-secret",
+        ));
+        let dialog = host.ui.host_mux_sudo_dialog.as_ref().unwrap();
+        assert_eq!(dialog.password.as_str(), "typed-draft-secret");
+        assert_eq!(dialog.selected_credential, None);
+        assert_eq!(dialog.error, None);
+        assert!(!format!("{:?}", dialog).contains("typed-draft-secret"));
+        assert_eq!(
+            host.ui.input_value(HostToolsTextInput::MuxSudoPassword),
+            Some("typed-draft-secret")
+        );
+        assert_eq!(
+            host.window_modal_snapshot(),
+            Some(HostToolsWindowModalSnapshot::SudoPassword)
+        );
+        host.dismiss_mux_sudo_dialog(cx);
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+    });
+}
+
+fn host_request(id: &str) -> MuxSnapshotRequest {
+    MuxSnapshotRequest {
+        provider: Multiplexer::Zellij,
+        connection_id: id.to_owned(),
+        target_user: Some("bob".into()),
+        feedback: HostSnapshotFeedback::Silent,
+        generation: 12,
+    }
+}
+
+fn host_tmux_request(id: &str) -> HostTmuxSnapshotRequest {
+    HostTmuxSnapshotRequest {
+        connection_id: id.to_owned(),
+        target_user: Some("bob".into()),
+        feedback: HostSnapshotFeedback::Silent,
+        search_query: String::new(),
+        failure_fallback: "failed".into(),
+        unavailable_fallback: "unavailable".into(),
+    }
+}
+
+#[gpui::test]
+fn switching_back_after_unavailable_user_dispatches_fresh_sudo_snapshot(
+    cx: &mut gpui::TestAppContext,
+) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        if let HostBackend::Desktop(desktop) = &host.backend {
+            desktop
+                .registry
+                .mark_state_without_event(&id, oxideterm_ssh::ConnectionState::Active);
+        }
+        host.lifecycle_runtime = Some(runtime.handle().clone());
+        host.messages = Some(HostToolsMessages::default());
+        host.visibility = HostToolsVisibility::VisibleSidebar;
+        host.test_snapshot_dispatches = Some(Vec::new());
+
+        // User `bob` has no running tmux server: the snapshot is Unavailable,
+        // which normally stops automatic polling for the shared tool key.
+        host.host_tmux.snapshot = Some(Arc::new(ResourceTmuxSnapshot {
+            status: ResourceTmuxStatus::Unavailable,
+            ..Default::default()
+        }));
+        host.record_poll_result(ContextSidebarTool::Tmux, &id, false, cx);
+        assert!(host.refresh_state().stopped);
+        host.test_snapshot_dispatches.as_mut().unwrap().clear();
+
+        // Switching back to `root` must not inherit `bob`'s stopped poll state:
+        // a fresh snapshot targeting `root` has to be requested again.
+        host.select_mux_user("root", cx);
+        assert_eq!(host.mux_selected_sudo_user(&id).as_deref(), Some("root"));
+        assert!(!host.refresh_state().stopped);
+        assert_eq!(
+            host.test_snapshot_dispatches.as_deref(),
+            Some(&[ContextSidebarTool::Tmux][..])
+        );
+        assert!(host.host_tmux.snapshot.is_none());
+    });
+}

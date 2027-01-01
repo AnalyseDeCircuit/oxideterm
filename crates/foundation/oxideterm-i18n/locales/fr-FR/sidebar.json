@@ -839,6 +839,24 @@
         "rename_session_placeholder": "Nom de session",
         "rename_window_placeholder": "Nom de fenêtre",
         "send_command_placeholder": "Commande à envoyer"
+      },
+      "users": {
+        "label": "Utilisateur",
+        "current_user": "Utilisateur actuel",
+        "loading": "Chargement des utilisateurs…",
+        "empty": "Aucun utilisateur commutable trouvé",
+        "refresh": "Actualiser les utilisateurs",
+        "password_needed": "Cliquer pour saisir le mot de passe",
+        "sudo_title": "Accéder en tant que {{user}}",
+        "sudo_desc": "Utiliser l'élévation sudo pour afficher et gérer les sessions de cet utilisateur.",
+        "password_placeholder": "Saisir le mot de passe sudo",
+        "saved_credentials": "Identifiants enregistrés",
+        "submit": "Élever et continuer",
+        "error_auth_failed": "Mot de passe sudo incorrect, veuillez le saisir à nouveau",
+        "error_password_required": "Un mot de passe sudo valide est requis, veuillez le saisir à nouveau",
+        "error_not_permitted": "L'utilisateur actuel n'est pas autorisé à basculer vers cet utilisateur via sudo",
+        "error_sudo_unavailable": "sudo est indisponible sur l'hôte cible",
+        "error_tty": "sudo nécessite un terminal interactif et ne peut pas s'élever ici"
       }
     },
     "host_schedules": {

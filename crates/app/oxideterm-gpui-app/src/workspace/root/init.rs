@@ -601,6 +601,7 @@ impl WorkspaceApp {
         node_router
             .runtime_store()
             .set_host_tool_defaults(&settings_store.settings().host_tools);
+        let host_tools_workspace = cx.weak_entity();
         let host_tools = cx.new(|cx| {
             let mut host_tools = HostToolsEntity::new(
                 profiler_update_tx,
@@ -610,6 +611,11 @@ impl WorkspaceApp {
             );
             host_tools
                 .set_ssh_consumer_context(node_router.clone(), ssh_consumer_prompt_handler.clone());
+            host_tools.set_sudo_credentials_bridge(std::sync::Arc::new(
+                crate::workspace::connection_monitor::HostMuxSudoCredentialsBridge {
+                    workspace: host_tools_workspace,
+                },
+            ));
             host_tools.set_messages(host_tools_messages);
             host_tools.select_tool(
                 ContextSidebarTool::from_preference(&settings.sidebar_ui.host_tool),

@@ -394,6 +394,9 @@ impl HostToolsEntity {
             if epoch != self.reliable_delivery_tx.epoch && delivery.discard_replaced_read() {
                 continue;
             }
+            if self.consume_mux_sudo_delivery(&mut delivery, cx) {
+                continue;
+            }
             delivery.verify_inventory(&mut details);
             let source = delivery.diagnostic_source(self);
             let current_report = source.is_some();

@@ -839,6 +839,24 @@
         "rename_session_placeholder": "Sitzungsname",
         "rename_window_placeholder": "Fenstername",
         "send_command_placeholder": "Zu sendender Befehl"
+      },
+      "users": {
+        "label": "Benutzer",
+        "current_user": "Aktueller Benutzer",
+        "loading": "Benutzer werden geladen…",
+        "empty": "Keine wechselbaren Benutzer gefunden",
+        "refresh": "Benutzer aktualisieren",
+        "password_needed": "Klicken, um Passwort einzugeben",
+        "sudo_title": "Zugriff als {{user}}",
+        "sudo_desc": "sudo-Berechtigungen verwenden, um die Sitzungen dieses Benutzers anzuzeigen und zu verwalten.",
+        "password_placeholder": "sudo-Passwort eingeben",
+        "saved_credentials": "Gespeicherte Anmeldedaten",
+        "submit": "Rechte erhöhen und fortfahren",
+        "error_auth_failed": "Falsches sudo-Passwort, bitte erneut eingeben",
+        "error_password_required": "Ein gültiges sudo-Passwort ist erforderlich, bitte erneut eingeben",
+        "error_not_permitted": "Der aktuelle Benutzer darf nicht per sudo zu diesem Benutzer wechseln",
+        "error_sudo_unavailable": "sudo ist auf dem Zielhost nicht verfügbar",
+        "error_tty": "sudo erfordert ein interaktives Terminal und kann hier keine Rechte erhöhen"
       }
     },
     "host_schedules": {
