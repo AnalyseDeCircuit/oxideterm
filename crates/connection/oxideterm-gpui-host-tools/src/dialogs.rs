@@ -13,6 +13,7 @@ mod editors;
 mod multiplexer;
 mod redis;
 mod redis_create;
+mod sudo;
 
 pub trait HostToolDialogWindow {
     fn input(
@@ -172,6 +173,7 @@ impl Render for HostToolsDialogs {
             .children(self.render_multiplexer_input(HostToolsWindowModalSnapshot::TmuxInput, cx))
             .children(self.render_existing_confirm(ConfirmPortal::Mux, cx))
             .children(self.render_multiplexer_input(HostToolsWindowModalSnapshot::MuxInput, cx))
+            .children(self.render_mux_sudo_dialog(cx))
             .children(self.host_tools.update(cx, |host, cx| {
                 host.render_mux_read_dialog(&self.tokens, &self.i18n, self.mono_font.clone(), cx)
             }))

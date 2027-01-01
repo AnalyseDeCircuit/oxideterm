@@ -4,6 +4,8 @@ use oxideterm_gpui_ui::select::{BrowserSelectKeyDirection, browser_select_next_i
 mod ai;
 mod capture;
 mod docker_actions;
+mod mux_user;
+pub(crate) mod mux_user_view;
 mod preferences;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod quick_monitor;
@@ -56,6 +58,9 @@ async fn capture_host_input(
 
 struct PendingHostCapture {
     target: HostCaptureTarget,
+    /// Pre-authorized route (e.g. an AI node-bound target): keep its account
+    /// and transport instead of applying sidebar user-switch sudo wrapping.
+    authorized_route: bool,
     #[cfg(not(target_family = "wasm"))]
     audit: Option<HostAudit>,
 }
@@ -74,6 +79,7 @@ impl PendingHostCapture {
         };
         Some(Self {
             target,
+            authorized_route: false,
             #[cfg(not(target_family = "wasm"))]
             audit,
         })
@@ -218,6 +224,7 @@ pub struct HostToolsEntity {
     pub monitoring: oxideterm_settings::HostToolsSettings,
     connection_labels: HashMap<String, String>,
     pub(crate) messages: Option<HostToolsMessages>,
+    pub(crate) sudo_credentials: Option<Arc<dyn HostToolsSudoCredentials>>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
     pub(crate) running_config: Option<oxideterm_connection_monitor::ResourceSamplingConfig>,
     preferences: preferences::ToolPreferences,
@@ -438,6 +445,8 @@ impl HostToolsEntity {
             ))
         } else if self.host_tmux.mux.read.is_some() {
             Some(HostToolsWindowModalSnapshot::MuxRead)
+        } else if self.ui.host_mux_sudo_dialog.is_some() {
+            Some(HostToolsWindowModalSnapshot::SudoPassword)
         } else if self.ui.host_mux_input_dialog.is_some() {
             Some(HostToolsWindowModalSnapshot::MuxInput)
         } else if let Some(confirm) = self.host_tmux.mux.confirm.as_ref() {
@@ -548,6 +557,7 @@ impl HostToolsEntity {
             host_services: HostServicesState::new(),
             host_redis: HostRedisState::new(),
             host_tmux: HostTmuxState::new(),
+            sudo_credentials: None,
             host_gpu: HostGpuViewState::new(
                 #[cfg(not(target_family = "wasm"))]
                 gpu_update_tx,
@@ -670,6 +680,12 @@ impl HostToolsEntity {
             return false;
         };
         replace_utf16(value, replacement_range, text);
+        if input == HostToolsTextInput::MuxSudoPassword
+            && let Some(dialog) = self.ui.host_mux_sudo_dialog.as_mut()
+        {
+            dialog.selected_credential = None;
+            dialog.error = None;
+        }
         // Search edits invalidate expansion identities owned by the same
         // surface; command inputs preserve their surrounding action state.
         match input {
@@ -706,7 +722,8 @@ impl HostToolsEntity {
             | HostToolsTextInput::RedisCreateKeyField
             | HostToolsTextInput::RedisCreateKeyTtl
             | HostToolsTextInput::RedisTtl
-            | HostToolsTextInput::RedisSearch => {}
+            | HostToolsTextInput::RedisSearch
+            | HostToolsTextInput::MuxSudoPassword => {}
         }
         true
     }
@@ -949,7 +966,10 @@ impl HostToolsEntity {
         #[cfg(not(target_family = "wasm"))]
         if let Some(route) = route {
             let target = self.page_transport_matches(id).then(|| route.clone());
-            return PendingHostCapture::new(target, audit);
+            return PendingHostCapture::new(target, audit).map(|mut pending| {
+                pending.authorized_route = true;
+                pending
+            });
         }
         #[cfg(target_family = "wasm")]
         let _ = route;
@@ -1713,6 +1733,9 @@ impl HostToolsEntity {
                 }
             }
             self.host_tmux.mux.clear_host();
+            // Session sudo passwords belong to one host context even when the
+            // host changes while another tool page is active.
+            self.reset_mux_user_state();
             self.resume_read = None;
             self.resumed_read = false;
             #[cfg(not(target_family = "wasm"))]
@@ -1908,6 +1931,7 @@ impl HostToolsEntity {
         self.ui.host_redis_password = zeroize::Zeroizing::default();
         self.cancel_page_reads(cx);
         self.cancel_page_prompts(cx);
+        self.invalidate_mux_sudo_for_transport_change(cx);
         self.discard_host_snapshots(cx);
         self.resume_read = None;
         let selected = self.selected_connection_id.take();
@@ -1981,6 +2005,7 @@ impl HostToolsEntity {
                 self.stop_page_sampling();
                 self.cancel_page_reads(cx);
                 self.cancel_page_prompts(cx);
+                self.invalidate_mux_sudo_for_transport_change(cx);
                 self.discard_host_snapshots(cx);
                 cx.notify();
             }
@@ -2305,5 +2330,7 @@ impl HostToolsEntity {
     }
 }
 
+#[cfg(all(test, not(target_family = "wasm")))]
+mod mux_user_tests;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests;

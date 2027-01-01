@@ -839,6 +839,24 @@
         "rename_session_placeholder": "Session name",
         "rename_window_placeholder": "Window name",
         "send_command_placeholder": "Command to send"
+      },
+      "users": {
+        "label": "User",
+        "current_user": "Current user",
+        "loading": "Loading users…",
+        "empty": "No switchable users found",
+        "refresh": "Refresh users",
+        "password_needed": "Click to enter password",
+        "sudo_title": "Access as {{user}}",
+        "sudo_desc": "Use sudo elevation to view and manage this user's sessions.",
+        "password_placeholder": "Enter sudo password",
+        "saved_credentials": "Saved credentials",
+        "submit": "Elevate and continue",
+        "error_auth_failed": "Incorrect sudo password, please enter it again",
+        "error_password_required": "A valid sudo password is required, please enter it again",
+        "error_not_permitted": "The current user is not allowed to switch to this user via sudo",
+        "error_sudo_unavailable": "sudo is unavailable on the target host",
+        "error_tty": "sudo requires an interactive terminal and cannot elevate here"
       }
     },
     "host_schedules": {

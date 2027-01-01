@@ -1,3 +1,4 @@
+use super::mux_user::{mux_sudo_output_failure, mux_sudo_output_failure_for_result};
 use super::*;
 
 #[cfg(not(target_family = "wasm"))]
@@ -122,6 +123,7 @@ impl HostToolsEntity {
             self.dismiss_service_logs_dialog(cx);
         }
         if clear(Tmux) {
+            self.cancel_mux_user_list();
             self.host_tmux.snapshot_running = None;
             self.host_tmux.snapshot_in_flight = false;
             crate::multiplexer::MuxPanel::cancel(&mut self.host_tmux.mux.snapshot_task);
@@ -661,17 +663,24 @@ impl HostToolsEntity {
         ) else {
             return None;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return None;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         let owner = request.connection_id.clone();
         let task = runtime.spawn(async move {
             let (result, details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let sudo_failure = mux_sudo_output_failure_for_result(&result, &sudo_info);
             let _ = delivery_tx.send_observed(
                 details,
                 super::delivery::HostToolsReliableDelivery::MuxSnapshot(MuxSnapshotDelivery {
                     request,
                     result,
+                    sudo_failure,
                 }),
             );
         });
@@ -704,6 +713,11 @@ impl HostToolsEntity {
         ) else {
             return None;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return None;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // One session's subtree travels the same bounded channel as its list.
         let owner = request.connection_id.clone();
@@ -711,11 +725,13 @@ impl HostToolsEntity {
             let (result, details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let sudo_failure = mux_sudo_output_failure_for_result(&result, &sudo_info);
             let _ = delivery_tx.send_observed(
                 details,
                 super::delivery::HostToolsReliableDelivery::MuxDetail(MuxDetailDelivery {
                     request,
                     result,
+                    sudo_failure,
                 }),
             );
         });
@@ -751,19 +767,30 @@ impl HostToolsEntity {
             audit.unavailable();
             return None;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return None;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         Some(runtime.spawn(async move {
             #[cfg(not(target_family = "wasm"))]
             let mut audit_exit_code = None;
             let (result, details) = target.capture(&command, timeout, max_output_size).await;
+            let mut sudo_failure = None;
             let result = result.map(|mut output| {
                 #[cfg(not(target_family = "wasm"))]
                 {
                     audit_exit_code = output.exit_code;
                 }
+                sudo_failure = mux_sudo_output_failure(&output, &sudo_info);
                 // A provider can report failure inside a successful command.
-                let succeeded =
-                    provider.action_succeeded(&output.stdout, output.exit_code, output.truncated);
+                let succeeded = sudo_failure.is_none()
+                    && provider.action_succeeded(
+                        &output.stdout,
+                        output.exit_code,
+                        output.truncated,
+                    );
                 zeroize_host_snapshot_output(&mut output);
                 succeeded
             });
@@ -778,6 +805,7 @@ impl HostToolsEntity {
                 super::delivery::HostToolsReliableDelivery::MuxAction(MuxActionDelivery {
                     request,
                     result,
+                    sudo_failure,
                 }),
             );
         }))
@@ -808,6 +836,11 @@ impl HostToolsEntity {
         ) else {
             return None;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return None;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Raw pane output remains inside the Entity delivery and dialog state.
         let owner = request.connection_id.clone();
@@ -815,11 +848,13 @@ impl HostToolsEntity {
             let (result, details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let sudo_failure = mux_sudo_output_failure_for_result(&result, &sudo_info);
             let _ = delivery_tx.send_observed(
                 details,
                 super::delivery::HostToolsReliableDelivery::MuxRead(MuxReadDelivery {
                     request,
                     result,
+                    sudo_failure,
                 }),
             );
         });
@@ -850,6 +885,11 @@ impl HostToolsEntity {
         ) else {
             return false;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return false;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Raw tmux inventory stays inside the Entity delivery boundary.
         let owner = request.connection_id.clone();
@@ -857,10 +897,15 @@ impl HostToolsEntity {
             let (result, details) = target
                 .capture_observed(&command, timeout, max_output_size)
                 .await;
+            let sudo_failure = mux_sudo_output_failure_for_result(&result, &sudo_info);
             let _ = delivery_tx.send_observed(
                 details,
                 super::delivery::HostToolsReliableDelivery::TmuxSnapshot(
-                    HostTmuxSnapshotDelivery { request, result },
+                    HostTmuxSnapshotDelivery {
+                        request,
+                        result,
+                        sudo_failure,
+                    },
                 ),
             );
         });
@@ -890,16 +935,34 @@ impl HostToolsEntity {
         ) else {
             return false;
         };
+        let Some((target, sudo_info)) =
+            self.wrap_mux_pending_capture(&request.connection_id, target)
+        else {
+            return false;
+        };
         let delivery_tx = self.reliable_delivery_tx.clone();
         runtime.spawn(async move {
-            let (result, details) = target
-                .capture_action(&command, timeout, max_output_size)
-                .await;
+            // Capture full output until sudo stderr is classified, then wipe both
+            // streams before reducing to the delivery's boolean outcome.
+            let (result, details) = target.capture(&command, timeout, max_output_size).await;
+            let mut sudo_failure = None;
+            let result = result.and_then(|mut output| {
+                sudo_failure = mux_sudo_output_failure(&output, &sudo_info);
+                let exit_code = output.exit_code;
+                zeroize_host_snapshot_output(&mut output);
+                if sudo_failure.is_some() {
+                    return Ok(false);
+                }
+                exit_code
+                    .map(|code| code == 0)
+                    .ok_or(HostCaptureFailure::OutcomeUnknown)
+            });
             let _ = delivery_tx.send_observed(
                 details,
                 super::delivery::HostToolsReliableDelivery::TmuxAction(HostTmuxActionDelivery {
                     request,
                     result,
+                    sudo_failure,
                 }),
             );
         });

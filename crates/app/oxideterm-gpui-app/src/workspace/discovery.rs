@@ -61,6 +61,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn sync_saved_ssh_tools(&mut self, cx: &mut Context<Self>) {
+        self.refresh_mux_sudo_credentials_bridge(cx);
         self.sync_ssh_tool_policies(None, cx);
     }
 

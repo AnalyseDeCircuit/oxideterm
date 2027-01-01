@@ -832,6 +832,24 @@
         "rename_session_placeholder": "セッション名",
         "rename_window_placeholder": "ウィンドウ名",
         "send_command_placeholder": "送信するコマンド"
+      },
+      "users": {
+        "label": "ユーザー",
+        "current_user": "現在のユーザー",
+        "loading": "ユーザーを読み込み中…",
+        "empty": "切り替え可能なユーザーが見つかりません",
+        "refresh": "ユーザー一覧を更新",
+        "password_needed": "クリックしてパスワードを入力",
+        "sudo_title": "{{user}} としてアクセス",
+        "sudo_desc": "sudo で権限昇格して、このユーザーのセッションを表示・管理します。",
+        "password_placeholder": "sudo パスワードを入力",
+        "saved_credentials": "保存済みの認証情報",
+        "submit": "昇格して続行",
+        "error_auth_failed": "sudo パスワードが正しくありません。再入力してください",
+        "error_password_required": "有効な sudo パスワードが必要です。再入力してください",
+        "error_not_permitted": "現在のユーザーには sudo でこのユーザーに切り替える権限がありません",
+        "error_sudo_unavailable": "対象ホストで sudo を利用できません",
+        "error_tty": "sudo には対話型端末が必要なため、ここでは昇格できません"
       }
     },
     "host_schedules": {

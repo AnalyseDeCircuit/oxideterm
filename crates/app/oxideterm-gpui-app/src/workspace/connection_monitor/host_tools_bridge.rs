@@ -312,6 +312,9 @@ impl HostToolsWindow {
             HostToolsTextInput::MuxDialog => {
                 WorkspaceImeTarget::Host(HostToolsTextInput::MuxDialog)
             }
+            HostToolsTextInput::MuxSudoPassword => {
+                WorkspaceImeTarget::Host(HostToolsTextInput::MuxSudoPassword)
+            }
             _ => workspace_ime_target_for_plain_host_tools_input(input)
                 .expect("dialog field must have a workspace IME target"),
         }
@@ -438,7 +441,7 @@ impl HostToolDialogWindow for HostToolsWindow {
                     placeholder,
                     focused: app.host_tools.read(cx).ui.input_is_focused(input),
                     caret_visible: app.input_caret.visible(),
-                    secret: false,
+                    secret: input.is_secret(),
                     selected_all: false,
                     selected_range: app.ime_selected_range_for_target(target, cx),
                     marked_text: app.marked_text_for_target(target, cx),
@@ -543,5 +546,131 @@ impl HostToolDialogWindow for HostToolsWindow {
             app.clear_standard_confirm_focus();
             cx.notify();
         });
+    }
+}
+
+pub(in crate::workspace) struct HostMuxSudoCredentialsBridge {
+    pub(in crate::workspace) connection_store: oxideterm_connections::ConnectionStore,
+    pub(in crate::workspace) node_router: oxideterm_ssh::NodeRouter,
+}
+
+impl HostMuxSudoCredentialsBridge {
+    pub(in crate::workspace) fn new(
+        connection_store: oxideterm_connections::ConnectionStore,
+        node_router: oxideterm_ssh::NodeRouter,
+    ) -> Self {
+        Self {
+            connection_store,
+            node_router,
+        }
+    }
+}
+
+impl WorkspaceApp {
+    /// ConnectionStore is a copy-on-write value: credential edits replace the
+    /// workspace's store handle. Refresh the bridge with a fresh handle here so
+    /// saved sudo choices stay current without the bridge ever borrowing
+    /// WorkspaceApp during key handling or HostToolsEntity updates.
+    pub(in crate::workspace) fn refresh_mux_sudo_credentials_bridge(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let bridge = std::sync::Arc::new(HostMuxSudoCredentialsBridge::new(
+            self.connection_store.clone(),
+            self.node_router.clone(),
+        ));
+        self.host_tools.update(cx, |host_tools, _| {
+            host_tools.set_sudo_credentials_bridge(bridge);
+        });
+    }
+}
+
+impl HostToolsSudoCredentials for HostMuxSudoCredentialsBridge {
+    fn saved_credentials(&self, _cx: &App, connection_id: &str) -> Vec<MuxSudoCredentialChoice> {
+        // Only independently owned store/router handles are touched here. This
+        // bridge can run inside a HostToolsEntity update or a WorkspaceApp key
+        // handler, so reading either entity through cx would re-borrow an entity
+        // that is already being updated. Filtering mirrors SFTP sudo choices.
+        let Some(node_id) = self.node_router.node_id_for_connection(connection_id) else {
+            return Vec::new();
+        };
+        if !self
+            .node_router
+            .available_node_ssh_tools(&node_id)
+            .is_some_and(|tools| tools.host_tools)
+            || self
+                .node_router
+                .runtime_store()
+                .discovery_origin(&node_id)
+                .is_some()
+        {
+            return Vec::new();
+        }
+        let meta = self.node_router.node_metadata(&node_id);
+        let origin = meta.as_ref().map(|m| m.origin.clone());
+        let host = meta.as_ref().map(|m| m.host.as_str()).unwrap_or("");
+        let scope_id = oxideterm_gpui_terminal_tools::privilege::saved_ssh_privilege_scope_id(
+            None,
+            origin.as_ref(),
+        )
+        .filter(|id| self.connection_store.get(id).is_some());
+
+        let is_sudo_password = |cred: &oxideterm_connections::SavedPrivilegeCredential| {
+            cred.enabled
+                && cred.prompt_type == oxideterm_connections::PrivilegePromptType::Sudo
+                && cred.response_mode == oxideterm_connections::PrivilegeResponseMode::PasswordOnly
+                && cred.keychain_id.is_some()
+        };
+        let mut choices = Vec::new();
+        if let Some(scope_id) = scope_id
+            && let Ok(credentials) = self.connection_store.list_privilege_credentials(&scope_id)
+        {
+            for cred in credentials.into_iter().filter(is_sudo_password) {
+                choices.push(MuxSudoCredentialChoice {
+                    scope_id: scope_id.clone(),
+                    credential_id: cred.id,
+                    label: cred.label,
+                    username_hint: cred.username_hint,
+                });
+            }
+        }
+        if let Ok(common) = self
+            .connection_store
+            .list_privilege_credentials(oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID)
+        {
+            for cred in common.into_iter().filter(is_sudo_password) {
+                let host_matches = cred.host_patterns.is_empty()
+                    || (!host.is_empty()
+                        && cred.host_patterns.iter().any(|pattern| {
+                            oxideterm_connections::privilege_host_pattern_matches(&host, pattern)
+                        }));
+                if host_matches {
+                    choices.push(MuxSudoCredentialChoice {
+                        scope_id: oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID.to_owned(),
+                        credential_id: cred.id,
+                        label: cred.label,
+                        username_hint: cred.username_hint,
+                    });
+                }
+            }
+        }
+        choices
+    }
+
+    fn credential_password(
+        &self,
+        _cx: &App,
+        scope_id: &str,
+        credential_id: &str,
+    ) -> Option<zeroize::Zeroizing<String>> {
+        // User explicitly selected this saved credential for sudo authorization.
+        // Move the secret straight into a Zeroizing buffer with no entity borrow.
+        let secret = self
+            .connection_store
+            .get_privilege_credential_secret(scope_id, credential_id)
+            .ok()?;
+        let password = zeroize::Zeroizing::new(secret.expose_secret().to_owned());
+        drop(secret);
+        Some(password)
     }
 }

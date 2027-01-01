@@ -755,6 +755,7 @@ fn ai_host_calls_return_sanitized_messages_and_provider_info() {
     let chat = oxideterm_ai::AiChatState {
         conversations: vec![oxideterm_ai::AiConversation {
             archived: false,
+            pinned: false,
             id: "conversation-1".to_string(),
             title: "Deploy help".to_string(),
             messages: vec![

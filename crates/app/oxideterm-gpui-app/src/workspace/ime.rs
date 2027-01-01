@@ -561,7 +561,9 @@ impl WorkspaceInputHandler {
             }
             WorkspaceImeTarget::SessionManager(input) => input.is_secret(),
             WorkspaceImeTarget::Sftp(_, input) => input.is_secret(),
-            WorkspaceImeTarget::Host(HostToolsTextInput::RedisPassword)
+            WorkspaceImeTarget::Host(
+                HostToolsTextInput::RedisPassword | HostToolsTextInput::MuxSudoPassword,
+            )
             | WorkspaceImeTarget::PluginControl { secret: true, .. } => true,
             _ => false,
         }

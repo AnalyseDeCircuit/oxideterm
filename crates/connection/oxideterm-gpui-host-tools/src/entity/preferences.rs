@@ -143,6 +143,7 @@ impl HostToolsEntity {
         self.dismiss_mux_confirm(cx);
         self.dismiss_mux_input_dialog(cx);
         self.dismiss_mux_read_dialog(cx);
+        self.dismiss_mux_sudo_dialog(cx);
         self.dismiss_schedule_confirm(cx);
         self.dismiss_redis_prompts(cx);
         self.ui.host_redis_password = Default::default();
@@ -195,6 +196,7 @@ impl HostToolsEntity {
                 self.ui.host_tmux_expanded_window_id = None;
                 self.ui.host_tmux_expanded_session_id = None;
                 self.host_tmux.snapshot_connection_id = None;
+                self.host_tmux.snapshot_target_user = None;
                 self.host_tmux.snapshot = None;
                 self.host_tmux.mux.clear_host();
             }

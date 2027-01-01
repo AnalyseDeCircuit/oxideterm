@@ -110,6 +110,15 @@ impl HostToolsEntity {
                 cx,
             );
         }
+        if self.ui.host_mux_sudo_dialog.is_some() {
+            return self.handle_dialog_input_key(
+                HostToolsWindowModalSnapshot::SudoPassword,
+                key,
+                i18n,
+                window,
+                cx,
+            );
+        }
         HostToolsKeyOutcome::default()
     }
 
@@ -152,7 +161,7 @@ impl HostToolsEntity {
     ) -> HostToolsKeyOutcome {
         use HostToolsWindowModalSnapshot::*;
         match modal {
-            ContainerInput | TmuxInput | MuxInput => {
+            ContainerInput | TmuxInput | MuxInput | SudoPassword => {
                 return self.handle_dialog_input_key(modal, key, i18n, window, cx);
             }
             ServiceLogs | ScheduleLogs => {
@@ -244,6 +253,7 @@ impl HostToolsEntity {
                     ContainerInput => self.dismiss_container_input_dialog(cx),
                     TmuxInput => self.dismiss_tmux_input_dialog(cx),
                     MuxInput => self.dismiss_mux_input_dialog(cx),
+                    SudoPassword => self.dismiss_mux_sudo_dialog(cx),
                     _ => unreachable!(),
                 }
                 HostToolsKeyOutcome::clear_ime()
@@ -274,6 +284,7 @@ impl HostToolsEntity {
                 let handled = self.submit_mux_input(i18n, window, cx);
                 handled || self.ui.host_mux_input_dialog.is_none()
             }
+            SudoPassword => self.submit_mux_sudo_password(cx),
             _ => unreachable!(),
         }
     }

@@ -465,7 +465,7 @@ impl WorkspaceApp {
         });
     }
 
-    fn saved_sudo_credentials_for_remote(
+    pub(in crate::workspace) fn saved_sudo_credentials_for_remote(
         &self,
         remote_id: &SftpRemoteId,
     ) -> Vec<SftpElevationCredentialChoice> {

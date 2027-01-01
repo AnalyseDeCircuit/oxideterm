@@ -1265,6 +1265,7 @@ pub enum HostToolsWindowModalSnapshot {
     TmuxInput,
     MuxConfirm(oxideterm_gpui_ui::motion::ExitPhase),
     MuxInput,
+    SudoPassword,
     MuxRead,
     ScheduleConfirm(oxideterm_gpui_ui::motion::ExitPhase),
     ScheduleLogs,
@@ -1354,7 +1355,11 @@ impl HostLogsState {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostTmuxSnapshotRequest {
+    // Uniquely identifies one capture even across A->B->A target switches whose
+    // connection, user, feedback and search strings are otherwise identical.
+    pub generation: u64,
     pub connection_id: String,
+    pub target_user: Option<String>,
     pub feedback: HostSnapshotFeedback,
     pub search_query: String,
     pub failure_fallback: String,
@@ -1364,6 +1369,7 @@ pub struct HostTmuxSnapshotRequest {
 pub struct HostTmuxSnapshotDelivery {
     pub request: HostTmuxSnapshotRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -1395,6 +1401,7 @@ pub struct HostTmuxActionRun {
 pub struct HostTmuxActionDelivery {
     pub request: HostTmuxActionRun,
     pub result: Result<bool, HostCaptureFailure>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1669,6 +1676,7 @@ pub enum HostToolsTextInput {
     TmuxSearch,
     TmuxDialog,
     MuxDialog,
+    MuxSudoPassword,
     PortSearch,
     ScheduleSearch,
     FilesystemSearch,
@@ -1701,6 +1709,7 @@ impl HostToolsTextInput {
             Self::TmuxSearch => 11,
             Self::TmuxDialog => 12,
             Self::MuxDialog => 45,
+            Self::MuxSudoPassword => 46,
             Self::PortSearch => 13,
             Self::ScheduleSearch => 14,
             Self::FilesystemSearch => 15,
@@ -1740,6 +1749,7 @@ impl HostToolsTextInput {
             | Self::RedisSearch => false,
             Self::TmuxDialog
             | Self::MuxDialog
+            | Self::MuxSudoPassword
             | Self::ContainerDialog
             | Self::ContainerDialogRegistry
             | Self::ContainerRunName
@@ -1771,6 +1781,7 @@ impl HostToolsTextInput {
             || matches!(
                 self,
                 Self::RedisPassword
+                    | Self::MuxSudoPassword
                     | Self::RedisRename
                     | Self::RedisSetValue
                     | Self::RedisSetValueField
@@ -1781,16 +1792,163 @@ impl HostToolsTextInput {
             )
     }
     pub fn uses_plain_frame(self) -> bool {
-        !self.is_command_dialog() && self != Self::RedisPassword
+        !self.is_command_dialog() && !self.is_secret()
+    }
+    pub fn is_secret(self) -> bool {
+        matches!(self, Self::RedisPassword | Self::MuxSudoPassword)
+    }
+}
+
+/// Non-secret metadata for a saved privilege credential offered in the sudo dialog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MuxSudoCredentialChoice {
+    pub scope_id: String,
+    pub credential_id: String,
+    pub label: String,
+    pub username_hint: Option<String>,
+}
+
+pub trait HostToolsSudoCredentials: Send + Sync {
+    fn saved_credentials(
+        &self,
+        cx: &gpui::App,
+        connection_id: &str,
+    ) -> Vec<MuxSudoCredentialChoice>;
+    fn credential_password(
+        &self,
+        cx: &gpui::App,
+        scope_id: &str,
+        credential_id: &str,
+    ) -> Option<zeroize::Zeroizing<String>>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MuxSudoFailureEvent {
+    pub connection_id: String,
+    pub user: String,
+    pub kind: oxideterm_connection_monitor::mux_user::MuxSudoFailure,
+    /// Generation of the cached password used by this action. A failure from an
+    /// older credential must not evict a newer verified password.
+    pub credential_generation: u64,
+}
+
+/// Per-host selection and session sudo cache for the multiplexer panel. Verified
+/// sudo passwords are kept per user only in memory for this host session so the
+/// user enters a password at most once per user until switching hosts or closing
+/// the panel; never serialized and never exposed in `Debug`.
+pub struct MuxUserPanelState {
+    pub host: Option<String>,
+    pub login_user: Option<String>,
+    pub users: Vec<String>,
+    pub selected_user: Option<String>,
+    pub(crate) list_task: Option<gpui::Task<()>>,
+    pub failed: bool,
+    pub menu_open: bool,
+    /// Session-only verified sudo passwords per target user for this host.
+    /// Never persisted; zeroized when dropped on host switch or entity drop.
+    pub sudo_passwords: std::collections::HashMap<String, zeroize::Zeroizing<String>>,
+    /// Monotonic per-user credential generation (non-secret metadata). Bumped
+    /// whenever a verified password replaces an older cached one so failures
+    /// reported by captures started with the old password are ignored.
+    password_generations: std::collections::HashMap<String, u64>,
+    pub prompt_dismissed: bool,
+    pub sudo_error: Option<oxideterm_connection_monitor::mux_user::MuxSudoFailure>,
+    pub epoch: u64,
+    pub list_epoch: u64,
+}
+
+impl MuxUserPanelState {
+    pub fn new() -> Self {
+        Self {
+            host: None,
+            login_user: None,
+            users: Vec::new(),
+            selected_user: None,
+            list_task: None,
+            failed: false,
+            menu_open: false,
+            sudo_passwords: std::collections::HashMap::new(),
+            password_generations: std::collections::HashMap::new(),
+            prompt_dismissed: false,
+            sudo_error: None,
+            epoch: 0,
+            list_epoch: 0,
+        }
+    }
+
+    pub(crate) fn password_generation(&self, user: &str) -> u64 {
+        self.password_generations.get(user).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn bump_password_generation(&mut self, user: &str) -> u64 {
+        let entry = self
+            .password_generations
+            .entry(user.to_owned())
+            .or_insert(0);
+        *entry = entry.wrapping_add(1);
+        *entry
+    }
+}
+
+impl std::fmt::Debug for MuxUserPanelState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MuxUserPanelState")
+            .field("host", &self.host)
+            .field("login_user", &self.login_user)
+            .field("users", &self.users)
+            .field("selected_user", &self.selected_user)
+            .field("loading", &self.list_task.is_some())
+            .field("failed", &self.failed)
+            .field("menu_open", &self.menu_open)
+            .field("cached_sudo_users", &self.sudo_passwords.len())
+            .field("prompt_dismissed", &self.prompt_dismissed)
+            .field("sudo_error", &self.sudo_error)
+            .finish()
+    }
+}
+
+/// Dialog for authorizing sudo to one selected user. Owns the only UI draft
+/// buffer and zeroizes it on submit handoff, dismissal and drop.
+pub struct MuxSudoDialog {
+    pub connection_id: String,
+    pub target_user: String,
+    pub password: zeroize::Zeroizing<String>,
+    pub error: Option<oxideterm_connection_monitor::mux_user::MuxSudoFailure>,
+    pub submitting: bool,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) verify_task: Option<gpui::Task<()>>,
+    pub selected_credential: Option<usize>,
+    pub credentials: Vec<MuxSudoCredentialChoice>,
+}
+
+impl std::fmt::Debug for MuxSudoDialog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MuxSudoDialog")
+            .field("connection_id", &self.connection_id)
+            .field("target_user", &self.target_user)
+            .field("password", &"[redacted]")
+            .field("error", &self.error)
+            .field("submitting", &self.submitting)
+            .field("selected_credential", &self.selected_credential)
+            .field("credentials", &self.credentials)
+            .finish()
     }
 }
 
 pub struct HostTmuxState {
     pub(crate) mux: super::multiplexer::MuxPanel,
+    pub(crate) user: MuxUserPanelState,
     pub snapshot_connection_id: Option<String>,
+    /// Sudo target user the cached snapshot belongs to (`None` = login user).
+    /// Prevents AI callers scoped to the login account from reusing another
+    /// account's multiplexer inventory.
+    pub snapshot_target_user: Option<String>,
     pub snapshot: Option<Arc<ResourceTmuxSnapshot>>,
     pub snapshot_running: Option<HostTmuxSnapshotRequest>,
     pub snapshot_in_flight: bool,
+    /// Never reset on host or user switch: repeating a generation would let an
+    /// earlier capture answer a newer capture of the same user again.
+    pub(crate) snapshot_generation: u64,
     pub last_error: Option<String>,
     pub pending_confirm: Option<HostToolConfirmState<HostTmuxActionRequest>>,
     pub action_running: Option<HostTmuxActionRun>,
@@ -1800,10 +1958,13 @@ impl HostTmuxState {
     pub fn new() -> Self {
         Self {
             mux: Default::default(),
+            user: MuxUserPanelState::new(),
             snapshot_connection_id: None,
+            snapshot_target_user: None,
             snapshot: None,
             snapshot_running: None,
             snapshot_in_flight: false,
+            snapshot_generation: 0,
             last_error: None,
             pending_confirm: None,
             action_running: None,
@@ -1819,6 +1980,7 @@ impl HostTmuxState {
 pub struct MuxSnapshotRequest {
     pub provider: Multiplexer,
     pub connection_id: String,
+    pub target_user: Option<String>,
     pub feedback: HostSnapshotFeedback,
     pub generation: u64,
 }
@@ -1829,6 +1991,7 @@ impl MuxSnapshotRequest {
     pub fn same_target(&self, other: &Self) -> bool {
         self.provider == other.provider
             && self.connection_id == other.connection_id
+            && self.target_user == other.target_user
             && self.feedback == other.feedback
     }
 }
@@ -1836,6 +1999,7 @@ impl MuxSnapshotRequest {
 pub struct MuxSnapshotDelivery {
     pub request: MuxSnapshotRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 /// One capture of the subtree beneath one session; same generation rule as
@@ -1859,6 +2023,7 @@ impl MuxDetailRequest {
 pub struct MuxDetailDelivery {
     pub request: MuxDetailRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 /// The verb the user confirmed against one row. `node` is `None` for a
@@ -1893,6 +2058,7 @@ pub struct MuxActionDelivery {
     pub request: MuxActionRun,
     // Action output is reduced to a success bit before it crosses delivery.
     pub result: Result<bool, HostCaptureFailure>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -1939,6 +2105,7 @@ pub struct MuxReadRequest {
 pub struct MuxReadDelivery {
     pub request: MuxReadRequest,
     pub result: Result<HostCommandOutput, ()>,
+    pub sudo_failure: Option<MuxSudoFailureEvent>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -2197,6 +2364,7 @@ pub struct HostToolsUiState {
     pub host_tmux_expanded_window_id: Option<String>,
     pub host_tmux_input_dialog: Option<HostTmuxInputDialog>,
     pub host_mux_input_dialog: Option<MuxInputDialog>,
+    pub host_mux_sudo_dialog: Option<MuxSudoDialog>,
     /// Inline rename buffer for the key title; `Some` means the editor is open.
     pub host_redis_rename_value: Option<zeroize::Zeroizing<String>>,
     pub host_redis_rename_error: Option<String>,
@@ -2249,6 +2417,7 @@ impl HostToolsUiState {
             host_tmux_expanded_window_id: None,
             host_tmux_input_dialog: None,
             host_mux_input_dialog: None,
+            host_mux_sudo_dialog: None,
             host_redis_rename_value: None,
             host_redis_rename_error: None,
             host_redis_search_query: String::new(),
@@ -2294,7 +2463,8 @@ impl HostToolsUiState {
                 Some(
                     HostToolsTextInput::TmuxSearch
                         | HostToolsTextInput::TmuxDialog
-                        | HostToolsTextInput::MuxDialog,
+                        | HostToolsTextInput::MuxDialog
+                        | HostToolsTextInput::MuxSudoPassword,
                 ),
                 ContextSidebarTool::Tmux
             ) | (
@@ -2357,6 +2527,10 @@ impl HostToolsUiState {
                 .host_mux_input_dialog
                 .as_ref()
                 .map(|dialog| dialog.value.as_str()),
+            HostToolsTextInput::MuxSudoPassword => self
+                .host_mux_sudo_dialog
+                .as_ref()
+                .map(|dialog| dialog.password.as_str()),
             HostToolsTextInput::PortSearch => Some(&self.host_port_search_query),
             HostToolsTextInput::ScheduleSearch => Some(&self.host_schedule_search_query),
             HostToolsTextInput::FilesystemSearch => None,
@@ -2505,6 +2679,10 @@ impl HostToolsUiState {
                 .host_mux_input_dialog
                 .as_mut()
                 .map(|dialog| &mut *dialog.value),
+            HostToolsTextInput::MuxSudoPassword => self
+                .host_mux_sudo_dialog
+                .as_mut()
+                .map(|dialog| &mut *dialog.password),
             HostToolsTextInput::PortSearch => Some(&mut self.host_port_search_query),
             HostToolsTextInput::ScheduleSearch => Some(&mut self.host_schedule_search_query),
             HostToolsTextInput::FilesystemSearch => None,

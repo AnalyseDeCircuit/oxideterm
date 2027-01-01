@@ -5,6 +5,8 @@ mod canvas_bridge;
 mod host_tools_bridge;
 mod lifecycle;
 
+pub(in crate::workspace) use host_tools_bridge::HostMuxSudoCredentialsBridge;
+
 pub(in crate::workspace) use oxideterm_gpui_host_tools::LOCAL_HOST_CONNECTION_ID;
 pub(super) use oxideterm_gpui_host_tools::{
     ConnectionRuntimeSection, HostToolsEntity, HostToolsEvent, HostToolsKeyRoute,

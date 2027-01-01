@@ -24,6 +24,7 @@ zeroize.workspace = true
 oxideterm-audit.workspace = true
 oxideterm-ssh.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }

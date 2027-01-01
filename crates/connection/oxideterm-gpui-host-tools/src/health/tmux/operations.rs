@@ -77,6 +77,7 @@ impl HostToolsEntity {
                 return;
             }
         };
+        let command = self.wrap_mux_terminal_command(&connection_id, command);
         // The builder is the only source of terminal commands for this action.
         window.dispatch_action(
             Box::new(HostToolsWindowRequest::new(
@@ -110,6 +111,7 @@ impl HostToolsEntity {
                 return;
             }
         };
+        let command = self.wrap_mux_terminal_command(&connection_id, command);
         // The builder is the only source of terminal commands for this action.
         window.dispatch_action(
             Box::new(HostToolsWindowRequest::new(
@@ -215,6 +217,7 @@ impl HostToolsEntity {
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
+        self.sync_mux_user_host(&connection_id, cx);
         if self.host_tmux.snapshot_in_flight {
             return feedback.rejected(HostToolsNotice::SnapshotAlreadyRunning);
         }
@@ -222,8 +225,12 @@ impl HostToolsEntity {
             return feedback.rejected(HostToolsNotice::TmuxConnectionMissing);
         };
         let command = build_tmux_snapshot_command(&os_type);
+        let target_user = self.mux_selected_sudo_user(&connection_id);
+        self.host_tmux.snapshot_generation = self.host_tmux.snapshot_generation.wrapping_add(1);
         let request = HostTmuxSnapshotRequest {
+            generation: self.host_tmux.snapshot_generation,
             connection_id,
+            target_user,
             feedback,
             search_query,
             failure_fallback,
@@ -300,6 +307,7 @@ impl HostToolsEntity {
             ResourceTmuxStatus::Unknown => {}
         }
         self.host_tmux.snapshot_connection_id = Some(request.connection_id);
+        self.host_tmux.snapshot_target_user = request.target_user;
         self.host_tmux.snapshot = Some(Arc::new(snapshot));
         cx.notify();
     }

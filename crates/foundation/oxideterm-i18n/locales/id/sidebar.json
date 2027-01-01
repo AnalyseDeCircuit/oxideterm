@@ -832,6 +832,24 @@
         "rename_session_placeholder": "Nama sesi",
         "rename_window_placeholder": "Nama jendela",
         "send_command_placeholder": "Perintah yang akan dikirim"
+      },
+      "users": {
+        "label": "Pengguna",
+        "current_user": "Pengguna saat ini",
+        "loading": "Memuat pengguna…",
+        "empty": "Tidak ada pengguna yang dapat dialihkan",
+        "refresh": "Segarkan pengguna",
+        "password_needed": "Klik untuk memasukkan kata sandi",
+        "sudo_title": "Akses sebagai {{user}}",
+        "sudo_desc": "Gunakan elevasi sudo untuk melihat dan mengelola sesi pengguna ini.",
+        "password_placeholder": "Masukkan kata sandi sudo",
+        "saved_credentials": "Kredensial tersimpan",
+        "submit": "Tingkatkan dan lanjutkan",
+        "error_auth_failed": "Kata sandi sudo salah, masukkan kembali",
+        "error_password_required": "Diperlukan kata sandi sudo yang valid, masukkan kembali",
+        "error_not_permitted": "Pengguna saat ini tidak diizinkan beralih ke pengguna ini melalui sudo",
+        "error_sudo_unavailable": "sudo tidak tersedia di host target",
+        "error_tty": "sudo memerlukan terminal interaktif dan tidak dapat meningkatkan hak akses di sini"
       }
     },
     "host_schedules": {

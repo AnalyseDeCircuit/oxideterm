@@ -848,6 +848,24 @@
         "rename_session_placeholder": "Nazwa sesji",
         "rename_window_placeholder": "Nazwa okna",
         "send_command_placeholder": "Polecenie do wysłania"
+      },
+      "users": {
+        "label": "Użytkownik",
+        "current_user": "Bieżący użytkownik",
+        "loading": "Ładowanie użytkowników…",
+        "empty": "Nie znaleziono użytkowników do przełączenia",
+        "refresh": "Odśwież użytkowników",
+        "password_needed": "Kliknij, aby wpisać hasło",
+        "sudo_title": "Dostęp jako {{user}}",
+        "sudo_desc": "Użyj podniesienia uprawnień sudo, aby wyświetlać i zarządzać sesjami tego użytkownika.",
+        "password_placeholder": "Wprowadź hasło sudo",
+        "saved_credentials": "Zapisane dane logowania",
+        "submit": "Podnieś uprawnienia i kontynuuj",
+        "error_auth_failed": "Nieprawidłowe hasło sudo, wprowadź je ponownie",
+        "error_password_required": "Wymagane jest prawidłowe hasło sudo, wprowadź je ponownie",
+        "error_not_permitted": "Bieżący użytkownik nie może przełączyć się na tego użytkownika przez sudo",
+        "error_sudo_unavailable": "sudo jest niedostępne na docelowym hoście",
+        "error_tty": "sudo wymaga interaktywnego terminala i nie może podnieść uprawnień tutaj"
       }
     },
     "host_schedules": {
