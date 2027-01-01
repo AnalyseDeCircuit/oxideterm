@@ -4,6 +4,110 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.6
+
+### 中文
+
+2.7.0 的第六个 Beta 在 `v2.7.0-beta.5` 的基础上，上线启动工作区布局恢复与「全部重连」、WindTerm 加密配置导入、可开关的终端命令大纲与 AI 对话工作台/大纲、OxideSens 多轮思考行动统一过程折叠条、插件声明式 UI 2.0、多路复用器按远端用户 sudo 切换、跨平台透明工作区与毛玻璃门控，以及 Host Tools 核心探针有界流式采集与全界面排版/字体/弹窗打磨，面向最终稳定版收口。
+
+#### ✨ 本版必看亮点
+
+- **工作区启动恢复与 WindTerm 凭据迁移**：退出与布局变更时自动持久化非敏感标签与分屏布局并支持启动按需/自动重连及活动会话栏「全部重连」（[#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)）；WindTerm 导入器支持 PBKDF2-HMAC-SHA3-512 + AES-256-CBC 解密已保存的 SSH 凭据。
+- **AI 对话工作台、多轮过程折叠条与双大纲**：新增完整 AI 对话管理工作台与可开关的对话/终端命令大纲导轨，将多轮 Agent 思考、过渡说明与工具调用统一收拢进单个可折叠过程条，并为流式输入新增低功耗空心游走流光边框。
+- **插件声明式 UI 2.0 与多路复用器 sudo 切换**：为插件开放复杂排版、菜单、浮层与原生图表能力；Tmux / Zellij / Herdr 支持按远端用户通过 sudo 切换会话（PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)）。
+- **Host Tools P0 有界流式采集**：重构端口、服务、日志、Docker 与 RPM 软件包远端探针为纯 POSIX 流式采集并暴露 `truncated` 状态，避免大表主机触发输出上限导致面板加载失败。
+- **跨平台毛玻璃、74 套内置主题与全局 UI 收口**：将透明工作区与毛玻璃门控扩展到 Windows / Linux 与 macOS 连接弹窗（PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)），内置主题扩充至 74 套，并统一 UI 字体、IDE 透明度、确认弹窗、监控侧栏与 Markdown 预览交互（PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)）。
+
+#### 🤖 OxideSens AI 工作台、大纲与多轮过程折叠
+
+- **AI 对话工作台与对话大纲**：新增对话管理工作台，支持标题与消息正文全文检索、按当前主机 / 进行中 / 已归档筛选以及批量归档与删除，行悬停操作收拢至右下角；新增可在设置中开关的对话大纲导轨与悬停浮层。
+- **多轮 Agent 思考与行动统一收拢**：将最终回复前的多轮思考、工具调用与中间过渡说明合并进同一个可折叠工作过程条；运行中单行实时显示当前动作与步数（仅审批、选择或报错时自动展开），完成后默认折叠并展示工具汇总与耗时，展开后以发丝线时间轴弱化呈现过程与过渡注记。
+- **对话流与流式输入框打磨**：轻量化窄侧栏 Markdown 发丝线表格与单行吸顶问题条，为输入框设置 `180px` 最大高度与内部滚动条，并为生成中/待审批状态新增低功耗空心路径流光描边（壁纸与毛玻璃下无底色溢出，空闲与失焦零帧重绘）。
+
+#### 🖥️ 终端、搜索、会话与工作区恢复
+
+- **终端命令大纲（`oxideterm-terminal-lens`）**：新增命令解析与结构化大纲模块，在终端右上角提供可开关的命令大纲导轨与悬停跳转浮层；同步修复命令折叠与长行视图下的真实物理行号保留问题。
+- **启动工作区布局恢复与「全部重连」**：原子保存标签顺序、分屏树比例、活跃标签、环境色、本地 CWD 与连接引用（不含凭据）至 `workspaces/last_layout.json`，在「设置 → 通用 → 启动」支持关闭 / 仅恢复布局（默认） / 恢复并自动重连（跳过需交互认证主机），并在活动会话栏新增「全部重连」按钮（[#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)）；精简退出、重启与关闭 SSH 确认文案。
+- **受限高级正则（`fancy-regex`）**：为 SSH 登录前文匹配、桌面端终端搜索与共享编辑器查找替换按线性优先策略接入有界环视断言与反向引用（带回溯、输入与时间预算熔断），同时保持触发器、实时提示符与高亮为纯线性引擎（[#1061](https://github.com/AnalyseDeCircuit/oxideterm/issues/1061)）。
+- **WindTerm 加密凭据导入**：支持直接选择 WindTerm 配置目录或 `user.sessions` + `user.config`，解密主密码或无主密码保护的 SSH 用户名、密码与私钥口令，未填主密码时可跳过凭据仅导入主机。
+
+#### 🔧 主机工具、多路复用器与插件生态
+
+- **多路复用器按远端用户 sudo 切换**：Tmux、Zellij 与 Herdr 面板支持在顶栏按远端用户切换并安全缓存/解锁 sudo 凭据，保持 AI 访问范围仍限定于登录用户，并统一三标签页的连续滑动切换动效（PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)）。
+- **P0 远端探针有界流式采集**：Ports（监听与已建立连接分预算隔离）、Services（`systemctl show` 按 64 个分批并按完整记录落盘）、Logs（按完整 JSON 行边界截断并跳过单条超大对象）、Docker（保留 `sudo -n` 重试并按 50 个分批 `inspect`）与 Packages（RPM `check-update` 流式读取并保留退出码与脱敏错误分类）全部改用纯 POSIX 流式采集与 `truncated` 标记，不再把大输出先缓存进 shell 变量，始终闭合节尾标记。
+- **插件声明式 UI 2.0 与本地安装修复**：插件声明式 UI 升级支持复杂布局、菜单、浮层与原生图表控件；修复本地 ZIP 插件安装自我阻塞的问题。
+
+#### 🎨 跨平台毛玻璃、主题与全局界面收口
+
+- **跨平台透明工作区与毛玻璃门控**：让 macOS 连接弹窗正确遵循毛玻璃材质并按各平台渲染能力门控玻璃偏好（PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)），同步为 Windows 与 Linux 启用透明工作区并确保壁纸优先级与恢复标签分隔线配色一致；全量补齐 Modern 浮层与卡片的 `.clip_rounded()` 裁切。
+- **主题库扩充至 74 套**：新增 7 款东方小数点格斗作主题并精修内置主题命名；均匀柔和化深色、OLED 与浅色主题下的非活动分屏降亮效果。
+- **字体、Markdown、IDE 与面板细节精修**：
+  - 移除主题默认与 IDE、菜单、弹窗及表单中硬编码的 `"SF Pro Text"`，统一改用 `.SystemUIFont` 并继承用户 UI 字体设置；统一 IDE 壁纸不透明度层级并修复文件树长文件名截断与滚动条压字。
+  - 知识库、Remote IDE 与 SFTP 的 Markdown 预览统一启用 `1120px` 居中阅读限宽，修复 SFTP 渲染预览视口无法收缩滚动的问题（PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)），并为渲染后的 Markdown 表格新增悬停一键复制（GFM 格式）。
+  - 统一剩余 AI 提供商与 SFTP 确认弹窗到现代弹窗体系，移除 AI 提供商设置嵌套双滚动条并精修展开卡片内区；将主机监控侧栏改为通栏发丝线分段与去套娃图表框以融入磨砂侧栏；补齐会话树悬浮快捷按钮 tooltip；修复经典模式标签范围选择器居中、Modern Zen 模式顶栏对齐、连接弹窗插件状态入口移至底栏，以及本地/SFTP 面包屑末尾目录名不再被 `120px` 截断。
+  - 修复 Loong64 平台发布构建的 PLT 分支溢出问题。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @rarnu：使 macOS 连接弹窗及跨平台毛玻璃偏好遵循渲染器支持（PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)），实现主机多路复用器按远端用户通过 sudo 切换会话（PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)），以及修复 SFTP 渲染 Markdown 预览无法滚动的问题（PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)）。
+
+#### 稳定版前的验证重点
+
+本版本为 `v2.7.0` 正式版前的最终候选 Beta，请重点验证：启动布局恢复与「全部重连」、大连接数/多服务主机下的 Ports / Services / Logs / Docker / RPM 面板加载、OxideSens 多轮工具调用的统一折叠与流式输入边框、通栏发丝线主机监控侧栏、多路复用器 sudo 切换、SFTP/知识库/IDE Markdown 预览滚动与表格复制，以及 Windows / Linux / macOS 下的字体与透明工作区表现。
+
+### English
+
+The sixth 2.7.0 beta builds on `v2.7.0-beta.5` with startup workspace layout restore and Reconnect All, encrypted WindTerm profile import, toggleable terminal command and AI conversation outlines, a unified collapsible worklog for multi-round OxideSens agent turns, Plugin Declarative UI 2.0, remote-user sudo switching in host multiplexers, cross-platform translucent workspaces, bounded streaming capture across P0 Host Tools probes, and final UI/typography polish ahead of stable.
+
+#### ✨ Key Highlights
+
+- **Startup Layout Restore & WindTerm Credential Import**: Persists non-sensitive tab and split layouts on exit with on-demand or automatic reconnect plus a Reconnect All action in Active Sessions ([#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)), and decrypts WindTerm SSH credentials with PBKDF2-HMAC-SHA3-512 + AES-256-CBC.
+- **AI Conversation Workbench, Unified Turn Worklog & Dual Outlines**: Adds a searchable AI conversation manager, toggleable conversation and terminal command outlines, a single collapsible worklog for multi-round agent thinking and tool calls, and a low-power hollow streaming composer rim.
+- **Plugin Declarative UI 2.0 & Multiplexer Sudo Switching**: Expands plugin UI with rich layouts, menus, overlays, and native charts, and lets Tmux, Zellij, and Herdr switch sessions by remote user via sudo (PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)).
+- **Bounded Streaming Capture for P0 Host Tools**: Streams Ports, Services, Logs, Docker, and RPM Package probes in POSIX `/bin/sh` + `awk` without unbounded shell-variable buffering and reports explicit `truncated` status so large hosts no longer fail with output-limit errors.
+- **Cross-Platform Glass, 74 Built-In Themes & Final UI Polish**: Extends translucent workspaces and renderer-gated glass support to Windows, Linux, and macOS connection dialogs (PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)), brings built-in themes to 74, and polishes system UI typography, IDE translucency, modals, Host Monitor, and Markdown previews (PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)).
+
+#### 🤖 OxideSens AI Workbench, Outlines & Unified Worklog
+
+- **Conversation workbench & outline**: Added a full conversation manager with title and message search, Current Host / Active / Archived filters, bulk archive and delete, bottom-right row hover actions, and a toggleable conversation outline rail and hover popover.
+- **Unified multi-round agent worklog**: Coalesced multi-round thinking, tool calls, and interim agent narration before the final answer into a single collapsible worklog tray; while streaming, the header shows the live tool name and step count (auto-expanding only for approvals, questions, or errors), settles into a collapsed summary with cumulative duration on completion, and renders expanded steps along a hairline timeline with muted interim notes.
+- **Transcript & composer refinements**: Lightened narrow-sidebar Markdown tables with hairline borders, tightened the sticky prompt bar, bounded the composer height to `180px` with internal scrolling, and added a hollow path-stroked streaming border that stays wallpaper-safe and zero-frame idle.
+
+#### 🖥️ Terminal, Search, Sessions & Workspace Restore
+
+- **Terminal command outline (`oxideterm-terminal-lens`)**: Added a structured command parser and toggleable top-right command outline rail with hover jump popover; preserved physical line numbers across command folding and Long-Line View.
+- **Startup workspace layout restore & Reconnect All**: Atomically saves non-sensitive tab order, split ratios, active tab, environment colors, local working directories, and connection references to `workspaces/last_layout.json` with configurable startup modes (Off / Restore layout only [default] / Restore and reconnect, skipping interactive-auth hosts), plus a Reconnect All button in Active Sessions ([#249](https://github.com/AnalyseDeCircuit/oxideterm/issues/249)); tightened quit, restart, and SSH close confirmation copy.
+- **Bounded advanced regex (`fancy-regex`)**: Enabled linear-first lookarounds and backreferences with backtracking, input, and time budgets for SSH login history matching, desktop terminal search, and shared editor find/replace while keeping triggers, live prompts, and highlights strictly linear ([#1061](https://github.com/AnalyseDeCircuit/oxideterm/issues/1061)).
+- **WindTerm profile decryption**: Imported WindTerm directories or `user.sessions` + `user.config` with master-password or passwordless decryption of saved SSH usernames, passwords, and key passphrases (with optional host-only import when skipping the master password).
+
+#### 🔧 Host Tools, Multiplexers & Plugin Ecosystem
+
+- **Remote-user multiplexer switching with sudo**: Enabled switching Tmux, Zellij, and Herdr inventories by remote user with cached/unlockable sudo credentials while keeping AI scoped to the login user, and unified smooth tab sliding across all three multiplexer tabs (PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)).
+- **P0 bounded streaming remote probes**: Replaced unbounded shell-variable buffering across Ports (separate listening and established budgets), Services (64-unit `systemctl show` batches with complete-record flushing), Logs (complete JSON-line boundaries skipping oversized objects), Docker (50-ID `inspect` batches preserving `sudo -n` retry), and Packages (streaming RPM `check-update` preserving exit codes and sanitized failure categories), ensuring closing section markers always survive and exposing `truncated: bool` on snapshots.
+- **Plugin Declarative UI 2.0 & local install fix**: Added multi-pane layouts, menus, overlays, and native charts to plugin declarative UI, and fixed local ZIP plugin installs blocking themselves.
+
+#### 🎨 Cross-Platform Glass, Themes & Workspace Polish
+
+- **Cross-platform translucent workspaces & glass gating**: Made macOS connection dialogs respect frosted-glass material and gated glass preferences by platform renderer support (PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)), enabled translucent workspaces on Windows and Linux with proper wallpaper precedence and restored-tab divider resolution, and applied `.clip_rounded()` consistently across Modern overlays and cards.
+- **74 built-in themes & split dimming**: Added 7 Touhou decimal-entry themes and refined curated theme names (74 built-in palettes total), and smoothed inactive split-pane dimming evenly across dark, OLED, and light themes.
+- **Typography, Markdown, IDE & panel polish**:
+  - Replaced hardcoded `"SF Pro Text"` across themes, IDE, menus, dialogs, and forms with `.SystemUIFont` inheriting workspace UI font settings; unified IDE wallpaper translucency and fixed file-tree truncation and scrollbar clearance.
+  - Applied a centered `1120px` reading width across Knowledge, Remote IDE, and SFTP Markdown previews, restored scrolling in SFTP rendered Markdown previews (PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)), and added a hover one-click GFM copy button on rendered Markdown tables.
+  - Unified remaining AI provider and SFTP confirm dialogs to the modern dialog shell, removed double scrollbars in AI Provider settings, refined Host Monitor to flush hairline sections without card-in-card chart boxes, restored tooltips on session tree hover actions, centered the Classic tab scope picker, aligned Modern Zen top bar chrome, moved ready plugin badges to the connection modal footer, and uncapped active breadcrumb segment width in File Manager and SFTP.
+  - Fixed Loong64 release build PLT branch overflow.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @rarnu: Made macOS connection dialogs and cross-platform glass preferences follow renderer support (PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)), added remote-user sudo session switching for Host Tools multiplexers (PR [#1079](https://github.com/AnalyseDeCircuit/oxideterm/pull/1079)), and restored scrolling in SFTP rendered Markdown previews (PR [#1081](https://github.com/AnalyseDeCircuit/oxideterm/pull/1081)).
+
+#### What to test before stable
+
+As the final candidate beta before `v2.7.0` stable, please verify startup layout restore and Reconnect All, Ports / Services / Logs / Docker / RPM panels on large hosts, the unified collapsible worklog and streaming rim in OxideSens AI, the flush hairline Host Monitor sidebar, multiplexer sudo switching, SFTP/Knowledge/IDE Markdown preview scrolling and table copy, and UI typography and translucent workspaces on Windows, Linux, and macOS.
+
 ## 2.7.0-beta.5
 
 ### 中文
