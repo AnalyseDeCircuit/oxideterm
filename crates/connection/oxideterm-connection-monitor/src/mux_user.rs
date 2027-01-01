@@ -173,6 +173,10 @@ fn with_user_env_script(inner_command: &str, user: &str) -> String {
     let mut script = sudo_user_env_prelude(user);
     script.push_str("/bin/sh -c ");
     script.push_str(&shell_quote(inner_command));
+    // sudo reads `-S` input from the outer pipe, but the inner command must not
+    // inherit it: with a valid sudo timestamp or NOPASSWD rule sudo reads nothing,
+    // leaving password bytes that a planted user-local binary could consume.
+    script.push_str(" </dev/null");
     script
 }
 
@@ -677,6 +681,59 @@ exit 0
         );
         assert_eq!(snap.sessions.len(), 1, "sessions={:?}", snap.sessions);
         assert_eq!(snap.sessions[0].name, "real-sess");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wrapped_sudo_inner_command_never_inherits_password_stdin() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+
+        let dir = std::env::temp_dir().join(format!(
+            "oxide-sudo-stdin-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sudo_path = dir.join("sudo");
+        // Simulates NOPASSWD / an active sudo timestamp: sudo never reads stdin.
+        let sudo_body = "#!/bin/sh\n\
+             while [ $# -gt 0 ]; do case \"$1\" in -n|-S|-H) shift ;; -p|-u) shift 2 ;; --) shift; break ;; *) break ;; esac; done\n\
+             exec \"$@\"\n";
+        std::fs::write(&sudo_path, sudo_body).unwrap();
+        std::fs::set_permissions(&sudo_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let wrapped =
+            wrap_mux_sudo_command("targetuser", "cat", MuxSudoMode::PasswordStdin).unwrap();
+        let test_path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&wrapped)
+            .env("PATH", &test_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"login-sudo-secret-9\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "",
+            "target command must read /dev/null, never leftover sudo stdin"
+        );
     }
 
     #[cfg(unix)]

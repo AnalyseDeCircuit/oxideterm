@@ -731,3 +731,141 @@ fn switching_host_from_other_tool_clears_cached_mux_passwords(cx: &mut gpui::Tes
         assert!(!format!("{:?}", host.host_tmux.user).contains("host-a-secret"));
     });
 }
+
+#[test]
+fn mux_verify_caches_only_passwords_sudo_actually_challenged() {
+    use super::mux_user::classify_mux_sudo_verify_output;
+
+    let sentinel = oxideterm_connection_monitor::mux_user::MUX_SUDO_PROMPT_SENTINEL;
+    assert_eq!(
+        classify_mux_sudo_verify_output(Some(0), &format!("{sentinel}verify\n")),
+        Ok(true),
+        "sudo prompt sentinel followed by success verifies the password"
+    );
+    assert_eq!(
+        classify_mux_sudo_verify_output(Some(0), "alice\n"),
+        Ok(false),
+        "NOPASSWD or active timestamp must not mark input as verified"
+    );
+    assert_eq!(
+        classify_mux_sudo_verify_output(
+            Some(1),
+            &format!(
+                "{sentinel}Sorry, try again.\n{sentinel}sudo: 3 incorrect password attempts\n"
+            ),
+        ),
+        Err(MuxSudoFailure::AuthFailed)
+    );
+    assert_eq!(
+        classify_mux_sudo_verify_output(Some(1), "sudo: a password is required\n"),
+        Err(MuxSudoFailure::PasswordRequired)
+    );
+}
+
+#[gpui::test]
+fn mux_prompt_cancel_and_transport_change_clear_sudo_dialog_and_passwords(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (entity, _id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("cached-bob-pw".into()));
+        host.open_mux_sudo_dialog_inner("bob", None, cx);
+        if let Some(dialog) = host.ui.host_mux_sudo_dialog.as_mut() {
+            dialog.password = Zeroizing::new("in-progress-draft".into());
+        }
+        assert!(host.ui.host_mux_sudo_dialog.is_some());
+
+        host.cancel_page_prompts(cx);
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert_ne!(
+            host.ui.focused_input,
+            Some(HostToolsTextInput::MuxSudoPassword)
+        );
+
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("second-pw".into()));
+        let epoch_before = host.host_tmux.user.epoch;
+        host.invalidate_mux_sudo_for_transport_change(cx);
+        assert!(host.host_tmux.user.sudo_passwords.is_empty());
+        assert!(host.host_tmux.user.epoch > epoch_before);
+        assert!(host.ui.host_mux_sudo_dialog.is_none());
+        assert!(!host.host_tmux.user.prompt_dismissed);
+        assert_eq!(host.host_tmux.user.selected_user.as_deref(), Some("bob"));
+    });
+}
+
+#[gpui::test]
+fn ai_authorized_mux_route_bypasses_sidebar_sudo_target_replacement(cx: &mut gpui::TestAppContext) {
+    struct RouteCapture;
+
+    impl HostCapture for RouteCapture {
+        fn run_command_capture<'a>(
+            &'a self,
+            command: &'a str,
+            _timeout: Duration,
+            _max_output_size: usize,
+        ) -> HostCaptureFuture<'a, HostCommandOutput> {
+            let stdout = command.to_owned();
+            Box::pin(async move {
+                Ok(HostCommandOutput {
+                    stdout,
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                })
+            })
+        }
+
+        fn run_secret_command_capture_with_stdin<'a>(
+            &'a self,
+            _command: &'a str,
+            _stdin: Zeroizing<Vec<u8>>,
+            _timeout: Duration,
+            _max_output_size: usize,
+        ) -> HostCaptureFuture<'a, HostSecretCommandOutput> {
+            Box::pin(async {
+                Ok(HostSecretCommandOutput {
+                    stdout: Zeroizing::new(Vec::new()),
+                    stderr: Zeroizing::new(Vec::new()),
+                    exit_code: Some(0),
+                    truncated: false,
+                })
+            })
+        }
+    }
+
+    let (entity, id) = fixture_entity_with_remote(cx, "Linux");
+    entity.update(cx, |host, cx| {
+        host.select_mux_user("bob", cx);
+        host.host_tmux
+            .user
+            .sudo_passwords
+            .insert("bob".into(), Zeroizing::new("bob-pw".into()));
+        assert!(host.mux_sudo_spec_for(&id).is_some());
+
+        let route_target: HostCaptureTarget = Arc::new(RouteCapture);
+        let mut authorized = PendingHostCapture::new(Some(route_target.clone()), None).unwrap();
+        authorized.authorized_route = true;
+        let (wrapped, sudo_info) = host
+            .wrap_mux_pending_capture(&id, authorized)
+            .expect("authorized route must remain runnable");
+        assert!(sudo_info.is_none());
+        assert!(Arc::ptr_eq(&wrapped.target, &route_target));
+
+        let sidebar = PendingHostCapture::new(Some(route_target.clone()), None).unwrap();
+        let sidebar_kept_route = host
+            .wrap_mux_pending_capture(&id, sidebar)
+            .map(|(t, _)| Arc::ptr_eq(&t.target, &route_target))
+            .unwrap_or(false);
+        assert!(
+            !sidebar_kept_route,
+            "sidebar captures must not take the pre-authorized AI bypass"
+        );
+    });
+}

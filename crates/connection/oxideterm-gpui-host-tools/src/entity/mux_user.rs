@@ -1,9 +1,9 @@
 use super::*;
 use crate::delivery::HostToolsReliableDelivery;
 use oxideterm_connection_monitor::mux_user::{
-    MuxSudoFailure, MuxSudoMode, build_mux_user_list_command, classify_mux_sudo_stderr,
-    mux_sudo_stdin_payload, parse_mux_user_directory, validate_mux_sudo_user,
-    wrap_mux_sudo_command, wrap_mux_sudo_terminal_command,
+    MUX_SUDO_PROMPT_SENTINEL, MuxSudoFailure, MuxSudoMode, build_mux_user_list_command,
+    classify_mux_sudo_stderr, mux_sudo_stdin_payload, parse_mux_user_directory,
+    validate_mux_sudo_user, wrap_mux_sudo_command, wrap_mux_sudo_terminal_command,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -73,6 +73,23 @@ pub(crate) fn mux_sudo_output_failure(
         kind,
         credential_generation: info.credential_generation,
     })
+}
+
+/// `Ok(true)` means sudo actually prompted and accepted the password.
+/// `Ok(false)` means sudo authorized without a password challenge (NOPASSWD or
+/// active timestamp), so the submitted value proved nothing and must not be
+/// cached. Both outcomes allow closing the dialog and running non-interactive
+/// captures.
+pub(super) fn classify_mux_sudo_verify_output(
+    exit_code: Option<i32>,
+    stderr: &str,
+) -> Result<bool, MuxSudoFailure> {
+    let kind = classify_mux_sudo_stderr(stderr, true);
+    if exit_code == Some(0) && kind.is_none() {
+        Ok(stderr.contains(MUX_SUDO_PROMPT_SENTINEL))
+    } else {
+        Err(kind.unwrap_or(MuxSudoFailure::AuthFailed))
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -249,6 +266,26 @@ impl HostToolsEntity {
         }
     }
 
+    /// Same connection ID after a transport replacement or removal: cached
+    /// sudo secrets and open dialogs belong to the old transport. Keep the user
+    /// list and selected user so the next refresh re-authorizes cleanly.
+    pub(super) fn invalidate_mux_sudo_for_transport_change(&mut self, cx: &mut Context<Self>) {
+        self.host_tmux.user.epoch = self.host_tmux.user.epoch.wrapping_add(1);
+        self.host_tmux.user.sudo_passwords.clear();
+        self.host_tmux.user.sudo_error = None;
+        self.host_tmux.user.prompt_dismissed = false;
+        if let Some(mut dialog) = self.ui.host_mux_sudo_dialog.take() {
+            dialog.password.zeroize();
+        }
+        if self
+            .ui
+            .input_is_focused(HostToolsTextInput::MuxSudoPassword)
+        {
+            self.ui.clear_input_focus();
+        }
+        cx.notify();
+    }
+
     fn clear_mux_user_views(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         #[cfg(not(target_family = "wasm"))]
         self.abort_snapshot_tasks(None, Some(ContextSidebarTool::Tmux));
@@ -311,6 +348,12 @@ impl HostToolsEntity {
         connection_id: &str,
         mut target: PendingHostCapture,
     ) -> Option<(PendingHostCapture, Option<MuxSudoCaptureInfo>)> {
+        // Pre-authorized AI routes run on their bound node as the authorized
+        // account. Replacing them with the sidebar's sudo user would execute
+        // pane commands on another user's multiplexer server.
+        if target.authorized_route {
+            return Some((target, None));
+        }
         let Some(spec) = self.mux_sudo_spec_for(connection_id) else {
             return Some((target, None));
         };
@@ -668,6 +711,9 @@ impl HostToolsEntity {
                     return true;
                 }
             };
+            let verify_transport = self
+                .page_command_handle()
+                .and_then(|h| h.transport_identity());
             let Some(inner) = self
                 .host_command_target(&connection_id)
                 .filter(|_| self.page_transport_matches(&connection_id))
@@ -676,6 +722,7 @@ impl HostToolsEntity {
                     &connection_id,
                     &target_user,
                     self.host_tmux.user.epoch,
+                    verify_transport,
                     Some((password, Err(MuxSudoFailure::PasswordRequired))),
                     cx,
                 );
@@ -686,6 +733,7 @@ impl HostToolsEntity {
                     &connection_id,
                     &target_user,
                     self.host_tmux.user.epoch,
+                    verify_transport,
                     Some((password, Err(MuxSudoFailure::PasswordRequired))),
                     cx,
                 );
@@ -707,17 +755,13 @@ impl HostToolsEntity {
                     .await;
                 let outcome = match captured {
                     Ok(mut out) => {
-                        let kind = std::str::from_utf8(&out.stderr)
+                        let outcome = std::str::from_utf8(&out.stderr)
                             .ok()
-                            .and_then(|stderr| classify_mux_sudo_stderr(stderr, true));
-                        let exit_code = out.exit_code;
+                            .map(|stderr| classify_mux_sudo_verify_output(out.exit_code, stderr))
+                            .unwrap_or(Err(MuxSudoFailure::AuthFailed));
                         out.stdout.zeroize();
                         out.stderr.zeroize();
-                        if exit_code == Some(0) && kind.is_none() {
-                            Ok(())
-                        } else {
-                            Err(kind.unwrap_or(MuxSudoFailure::AuthFailed))
-                        }
+                        outcome
                     }
                     Err(_) => Err(MuxSudoFailure::PasswordRequired),
                 };
@@ -726,7 +770,14 @@ impl HostToolsEntity {
             cx.spawn(async move |weak, cx| {
                 let result = join.await.ok();
                 let _ = weak.update(cx, |entity, cx| {
-                    entity.finish_mux_sudo_verify(&connection_id, &target_user, epoch, result, cx);
+                    entity.finish_mux_sudo_verify(
+                        &connection_id,
+                        &target_user,
+                        epoch,
+                        verify_transport,
+                        result,
+                        cx,
+                    );
                 });
             })
             .detach();
@@ -740,27 +791,38 @@ impl HostToolsEntity {
         connection_id: &str,
         target_user: &str,
         epoch: u64,
-        result: Option<(Zeroizing<String>, Result<(), MuxSudoFailure>)>,
+        verify_transport: Option<oxideterm_ssh::SshTransportIdentity>,
+        result: Option<(Zeroizing<String>, Result<bool, MuxSudoFailure>)>,
         cx: &mut Context<Self>,
     ) {
         let Some((password, outcome)) = result else {
             return;
         };
+        let current_transport = self
+            .page_command_handle()
+            .and_then(|h| h.transport_identity());
         let current = self.host_tmux.user.epoch == epoch
             && self.host_tmux.user.host.as_deref() == Some(connection_id)
-            && self.host_tmux.user.selected_user.as_deref() == Some(target_user);
+            && self.host_tmux.user.selected_user.as_deref() == Some(target_user)
+            && current_transport == verify_transport;
         if !current {
             // `password` is Zeroizing and wipes on drop here.
             drop(password);
             return;
         }
         match outcome {
-            Ok(()) => {
-                self.host_tmux
-                    .user
-                    .sudo_passwords
-                    .insert(target_user.to_owned(), password);
-                self.host_tmux.user.bump_password_generation(target_user);
+            Ok(password_challenged) => {
+                if password_challenged {
+                    self.host_tmux
+                        .user
+                        .sudo_passwords
+                        .insert(target_user.to_owned(), password);
+                    self.host_tmux.user.bump_password_generation(target_user);
+                } else {
+                    // Authorization needed no password (NOPASSWD or valid sudo
+                    // timestamp); the typed value was never verified.
+                    drop(password);
+                }
                 self.host_tmux.user.prompt_dismissed = false;
                 self.host_tmux.user.sudo_error = None;
                 if let Some(mut dialog) = self.ui.host_mux_sudo_dialog.take() {

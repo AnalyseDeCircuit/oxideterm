@@ -58,6 +58,9 @@ async fn capture_host_input(
 
 struct PendingHostCapture {
     target: HostCaptureTarget,
+    /// Pre-authorized route (e.g. an AI node-bound target): keep its account
+    /// and transport instead of applying sidebar user-switch sudo wrapping.
+    authorized_route: bool,
     #[cfg(not(target_family = "wasm"))]
     audit: Option<HostAudit>,
 }
@@ -76,6 +79,7 @@ impl PendingHostCapture {
         };
         Some(Self {
             target,
+            authorized_route: false,
             #[cfg(not(target_family = "wasm"))]
             audit,
         })
@@ -962,7 +966,10 @@ impl HostToolsEntity {
         #[cfg(not(target_family = "wasm"))]
         if let Some(route) = route {
             let target = self.page_transport_matches(id).then(|| route.clone());
-            return PendingHostCapture::new(target, audit);
+            return PendingHostCapture::new(target, audit).map(|mut pending| {
+                pending.authorized_route = true;
+                pending
+            });
         }
         #[cfg(target_family = "wasm")]
         let _ = route;
@@ -1924,6 +1931,7 @@ impl HostToolsEntity {
         self.ui.host_redis_password = zeroize::Zeroizing::default();
         self.cancel_page_reads(cx);
         self.cancel_page_prompts(cx);
+        self.invalidate_mux_sudo_for_transport_change(cx);
         self.discard_host_snapshots(cx);
         self.resume_read = None;
         let selected = self.selected_connection_id.take();
@@ -1997,6 +2005,7 @@ impl HostToolsEntity {
                 self.stop_page_sampling();
                 self.cancel_page_reads(cx);
                 self.cancel_page_prompts(cx);
+                self.invalidate_mux_sudo_for_transport_change(cx);
                 self.discard_host_snapshots(cx);
                 cx.notify();
             }

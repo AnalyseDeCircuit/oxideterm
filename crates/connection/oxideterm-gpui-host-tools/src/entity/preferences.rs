@@ -143,6 +143,7 @@ impl HostToolsEntity {
         self.dismiss_mux_confirm(cx);
         self.dismiss_mux_input_dialog(cx);
         self.dismiss_mux_read_dialog(cx);
+        self.dismiss_mux_sudo_dialog(cx);
         self.dismiss_schedule_confirm(cx);
         self.dismiss_redis_prompts(cx);
         self.ui.host_redis_password = Default::default();

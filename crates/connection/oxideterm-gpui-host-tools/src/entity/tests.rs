@@ -1537,6 +1537,7 @@ fn service_snapshot_actions_and_logs_are_entity_owned_and_redacted(cx: &mut Test
     let capture = |target| {
         runtime.block_on(
             PendingHostCapture {
+                authorized_route: false,
                 target: Arc::new(target),
                 audit: None,
             }
