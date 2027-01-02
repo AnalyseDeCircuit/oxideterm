@@ -430,12 +430,16 @@ impl IdeSurface {
             })
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_row()
                     .child(self.render_tree_panel(cx))
-                    .child(self.render_editor_area(cx)),
+                    .child(self.render_editor_area(cx))
+                    .when(self.workspace.project_root().is_some(), |row| {
+                        row.child(self.render_tree_resize_hotzone(cx))
+                    }),
             )
             .child(self.render_status_bar(cx))
             .into_any_element()
@@ -695,8 +699,6 @@ impl IdeSurface {
                 div()
                     .id("ide-tree-scroll")
                     .relative()
-                    // Leave the existing scrollbar outside the divider's hit target.
-                    .mr(px(SIDEBAR_RESIZE_HOTZONE_WIDTH))
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
@@ -732,37 +734,46 @@ impl IdeSurface {
                     // handle; share that handle so the visible thumb and drag
                     // interaction always follow the virtualized file tree.
                     .child(
-                        Scrollbar::new(&tree_scrollbar_handle).id("ide-tree-vertical-scrollbar"),
+                        Scrollbar::new(&tree_scrollbar_handle)
+                            .id("ide-tree-vertical-scrollbar")
+                            // Clear only the left half of the centered split hotzone.
+                            .right_inset(2.5),
                     ),
             );
-        tree.child(
-            sidebar_resize_hotzone_chrome(
-                "ide-tree-resize",
-                if self.tree_resize.is_some() {
-                    rgb(self.tokens.ui.accent)
-                } else {
-                    rgba((self.tokens.ui.border << 8) | IDE_BORDER_HALF_ALPHA)
-                },
-                true,
-            )
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.tree_resize = Some((event.position.x, width));
-                    this.tree_resize_activation =
-                        Some(cx.observe_window_activation(window, |this, window, cx| {
-                            if !window.is_window_active() {
-                                this.finish_tree_resize(cx);
-                            }
-                        }));
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            ),
+        tree.into_any_element()
+    }
+
+    fn render_tree_resize_hotzone(&self, cx: &mut Context<Self>) -> AnyElement {
+        let width = self
+            .tree_width
+            .clamp(IDE_TREE_MIN_WIDTH, IDE_TREE_MAX_WIDTH);
+        let theme = self.tokens.ui;
+        let hover_line =
+            rgba((theme.border_strong << 8) | if theme.is_light() { 0xb3 } else { 0x99 });
+        let active_line = rgb(theme.accent);
+        modern_workbench_split_hotzone(
+            "ide-tree-resize",
+            hover_line,
+            active_line,
+            self.tree_resize.is_some(),
+        )
+        .left(px(width - MODERN_SIDEBAR_RESIZE_HOTZONE_INSET))
+        .top_0()
+        .bottom_0()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.tree_resize = Some((event.position.x, width));
+                this.tree_resize_activation =
+                    Some(cx.observe_window_activation(window, |this, window, cx| {
+                        if !window.is_window_active() {
+                            this.finish_tree_resize(cx);
+                        }
+                    }));
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }),
         )
         .into_any_element()
     }
@@ -1033,7 +1044,7 @@ mod tree_resize_tests {
         surface.read_with(cx, |surface, _| assert!(surface.tree_resize.is_none()));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // The adjacent scrollbar must still drag without resizing the tree.
-        let thumb = point(px(396.0), px(80.0));
+        let thumb = point(px(402.0), px(80.0));
         let end = point(thumb.x, px(350.0));
         cx.simulate_mouse_down(thumb, MouseButton::Left, modifiers);
         cx.simulate_mouse_move(

@@ -43,7 +43,7 @@ use oxideterm_gpui_ui::{
         dialog_title, modal_body, popover_backdrop,
     },
     select::{SelectAnchorId, select_anchor_probe},
-    separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome},
+    separator::{MODERN_SIDEBAR_RESIZE_HOTZONE_INSET, modern_workbench_split_hotzone},
     text_input::{
         TextInputAnchor, TextInputAnchorId, TextInputView, text_input as text_input_control,
         text_input_anchor_probe,
@@ -91,11 +91,10 @@ const IDE_TREE_TOOLBAR_BUTTON_SIZE: f32 = 24.0;
 const IDE_TREE_TOOLBAR_ICON_SIZE: f32 = 14.0;
 
 // Named alpha constants preserve the Tailwind source classes:
-// bg-theme-bg/50, hover:bg-theme-bg-hover/30, border-theme-border/50,
+// bg-theme-bg/50, hover:bg-theme-bg-hover/30,
 // and the disconnected overlay's bg-black/50.
 const IDE_BG_HALF_ALPHA: u32 = 0x80;
 const IDE_HOVER_ALPHA: u32 = 0x4d;
-const IDE_BORDER_HALF_ALPHA: u32 = 0x80;
 const IDE_OVERLAY_ALPHA: u32 = 0x80;
 const IDE_TREE_SELECTED_ALPHA: u32 = 0x1a;
 
