@@ -243,12 +243,14 @@ impl TerminalPane {
         }
 
         let open = self.command_outline_open;
+        let redaction = oxideterm_gpui_ui::privacy_terminal_redaction();
         let (collapsed_ticks, open_snapshot, open_active_index) = if open {
             let snapshot = CommandOutlineSnapshot::from_marks(
                 &self.command_marks,
                 &OutlineBuildOptions {
                     origin: self.mark_window.origin,
-                    privacy_mode: false,
+                    // Bare host aliases such as "ssh production" have no address syntax.
+                    privacy_mode: redaction.redact_endpoints,
                     cwd: self.cwd.as_deref(),
                     lens_registry: None,
                 },
@@ -551,7 +553,11 @@ impl TerminalPane {
                                 let command_text = if item.display_command.is_empty() {
                                     empty_command_label.clone()
                                 } else {
-                                    item.display_command.clone()
+                                    oxideterm_gpui_ui::redact_sensitive_text(
+                                        &item.display_command,
+                                        redaction.redact_secrets,
+                                        redaction.redact_endpoints,
+                                    )
                                 };
                                 let exit_badge = match item.status {
                                     OutlineStatus::Failed(code) => Some(format!("×{code}")),

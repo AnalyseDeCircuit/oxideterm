@@ -119,8 +119,38 @@ pub fn redact_command_secrets(command: &str) -> String {
         rest = &rest[start..];
         let end = rest.find(|c| !key_char(c)).unwrap_or(rest.len());
         let (key, tail) = rest.split_at(end);
+        if key.starts_with('-')
+            && command[..command.len() - rest.len()]
+                .chars()
+                .next_back()
+                .is_none_or(|c| {
+                    c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | '\'' | '"')
+                })
+            && let Some((prefix, remaining)) = user_credentials(rest, key, wrapper)
+        {
+            out.push_str(prefix);
+            out.push_str("••••");
+            rest = remaining;
+            continue;
+        }
         out.push_str(key);
         rest = tail;
+        if let Some(authority) = rest.strip_prefix("://") {
+            // A port or an @ in the path/query is not a userinfo password.
+            let end = authority
+                .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#'))
+                .unwrap_or(authority.len());
+            if let Some(at) = authority[..end].rfind('@')
+                && let Some(colon) = authority[..at].find(':')
+                && colon + 1 < at
+            {
+                out.push_str("://");
+                out.push_str(&authority[..=colon]);
+                out.push_str("••••");
+                rest = &authority[at..];
+            }
+            continue;
+        }
         let value = if rest.starts_with('=') && sensitive(key) {
             &rest[1..]
         } else if key.starts_with("--")
@@ -155,6 +185,34 @@ pub fn redact_command_secrets(command: &str) -> String {
 
 fn key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
+// curl accepts both separate and attached credentials, including short option
+// clusters. Require the separator so e.g. "git push -u origin" stays readable.
+fn user_credentials<'a>(
+    argument: &'a str,
+    key: &str,
+    wrapper: Option<char>,
+) -> Option<(&'a str, &'a str)> {
+    let long = key.starts_with("--");
+    let flag_end = if long {
+        matches!(key, "--user" | "--proxy-user").then_some(key.len())?
+    } else {
+        key.find(['u', 'U'])? + 1
+    };
+    let tail = &argument[flag_end..];
+    let (tail, wrapper) = match wrapper.and_then(|quote| tail.strip_prefix(quote)) {
+        Some(after_quote) => (after_quote, None),
+        None => (tail, wrapper),
+    };
+    if long && !tail.starts_with('=') && !tail.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let value = tail.strip_prefix('=').unwrap_or_else(|| tail.trim_start());
+    let end = secret_end(value, wrapper);
+    value[..end]
+        .contains(':')
+        .then(|| (&argument[..argument.len() - value.len()], &value[end..]))
 }
 
 fn secret_end(value: &str, wrapper: Option<char>) -> usize {

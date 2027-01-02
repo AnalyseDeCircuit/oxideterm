@@ -296,7 +296,11 @@ fn secrets_in_env_http_dotenv_and_history_are_redacted_before_serialization() {
 
     let history = document(
         "fc -l",
-        " 41  PASSWORD='hidden secret' TOKEN=hidden-a SECRET=hidden-b API_KEY=hidden-c run --password=hidden-d --token \"hidden value\"\n 42 curl -H 'Authorization: Bearer hidden-e' https://example.org\n 43 cmd --token=hidden-f --password hidden-g --verbose",
+        concat!(
+            " 41  PASSWORD='hidden secret' TOKEN=hidden-a SECRET=hidden-b API_KEY=hidden-c run --password=hidden-d --token \"hidden value\"\n",
+            " 42 curl -u 'alice:hidden words' --proxy-user=bob:hidden-proxy -H 'Authorization: Bearer hidden-e' https://example.org\n",
+            " 43 cmd --token=hidden-f --password hidden-g --verbose",
+        ),
     );
     assert!(!serde_json::to_string(&history).unwrap().contains("hidden"));
     let t = table(&history);
@@ -316,7 +320,7 @@ fn secrets_in_env_http_dotenv_and_history_are_redacted_before_serialization() {
     );
     assert_eq!(
         s1[0].text,
-        "curl -H 'Authorization: Bearer ••••' https://example.org"
+        "curl -u •••• --proxy-user=•••• -H 'Authorization: Bearer ••••' https://example.org"
     );
     assert_eq!(s2[0].text, "cmd --token=•••• --password •••• --verbose");
 }

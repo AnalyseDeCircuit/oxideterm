@@ -485,10 +485,22 @@ mod tests {
             ),
             mark("pods", 1, "kubectl get pods --token delta -n staging", None),
             mark("remote", 2, "ssh production", None),
-            mark("url", 3, "curl https://10.0.0.1/private", None),
+            mark(
+                "url",
+                3,
+                "curl https://dev:pa%40ss:word@[::1]:8443/private?token=beta",
+                None,
+            ),
             mark("db", 4, "psql -c 'SELECT name FROM users'", None),
             mark("list", 5, "DOCKER_HOST=tcp://internal docker ps -a", None),
             mark("usage", 6, "kubectl top pods", None),
+            mark(
+                "basic",
+                7,
+                "curl --user=\"dev:two words\" -suops:other https://host:443/a@b",
+                None,
+            ),
+            mark("push", 8, "git push -u origin main", None),
         ];
         let mut opts = OutlineBuildOptions {
             lens_registry: Some(&registry),
@@ -499,6 +511,15 @@ mod tests {
             normal.items[0].display_command,
             "API_KEY=•••• curl --password •••• --token=•••• -H 'Authorization: Bearer ••••'"
         );
+        assert_eq!(
+            normal.items[3].display_command,
+            "curl https://dev:••••@[::1]:8443/private?token=••••"
+        );
+        assert_eq!(
+            normal.items[7].display_command,
+            "curl --user=•••• -su•••• https://host:443/a@b"
+        );
+        assert_eq!(normal.items[8].display_command, "git push -u origin main");
         opts.privacy_mode = true;
         let private = CommandOutlineSnapshot::from_marks(&marks[1..], &opts, |_| false);
         let labels: Vec<_> = private
@@ -515,6 +536,8 @@ mod tests {
                 "psql •••",
                 "docker ps •••",
                 "kubectl top •••",
+                "curl •••",
+                "git push •••",
             ]
         );
         assert_eq!(private.items[0].lens_id, Some("k8s.get"));
