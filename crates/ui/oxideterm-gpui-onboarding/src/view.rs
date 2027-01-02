@@ -241,7 +241,8 @@ impl OnboardingView {
 
         let trailing = if frame.step == 0 {
             div()
-                .w(px(156.0))
+                .w(px(frame.tokens.metrics.settings_select_width))
+                .max_w_full()
                 .flex_none()
                 .child((self.bindings.language_select)(
                     &frame.tokens,

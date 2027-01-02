@@ -42,11 +42,12 @@ impl WorkspaceApp {
                     };
                     let label = label.to_owned();
                     owner.update(cx, |app, cx| {
+                        let width = app.tokens.metrics.settings_select_width;
                         app.settings_select_control(
                             SettingsSelect::Language,
                             label,
                             false,
-                            Some(156.0),
+                            Some(width),
                             cx,
                         )
                     })
