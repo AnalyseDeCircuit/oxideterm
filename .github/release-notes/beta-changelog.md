@@ -4,6 +4,84 @@ Keep the newest beta release entry first. The native package workflow extracts
 the section whose heading matches the release version, so older beta entries can
 remain in this file.
 
+## 2.7.0-beta.7
+
+### 中文
+
+2.7.0 的第七个 Beta 在 `v2.7.0-beta.6` 的基础上，补齐现代模式工作台顶部 `1px` 边线与活跃标签精准开口、清除停靠侧栏模糊溢出阴影并打通原生毛玻璃下的跨页面通透度，重做外观主题实时预览与主题切换过渡动画，升级展开态命令发送器的行号、每发送器语法高亮、正常编辑器行高及底部弹簧分段动画，并将通知中心筛选、Markdown 预览、编辑光标、AI 对话管理与 Windows 监控探针一并收口，面向 `v2.7.0` 正式版做最后验证。
+
+#### ✨ 本版必看亮点
+
+- **现代模式顶边衔接与全页面毛玻璃通透**：为现代模式工作台补齐 `1px` 顶部边线并在活跃标题栏标签正下方精准开口，移除停靠侧栏与工具栏的模糊溢出黑影，同时让仪表盘、数据库与开始页在原生毛玻璃下保持通透。
+- **命令发送器体验升级**：恢复展开态行号栏并支持为每个发送器单独选择语法高亮，修复首发送器行高被压扁及新建发送器外观割裂问题，底部三组分段控件接入弹簧滑动动画，最小展开高度下调至 `180px`。
+- **主题实时预览重做与平滑切换动效**：将设置中的主题预览升级为按现代/经典壳层联动的微缩 OxideTerm 窗口，并在主题画廊、选择器与系统外观同步切换时加入平滑过渡动画。
+- **通知筛选、Markdown 预览与全局交互收口**：通知中心级别/类型筛选改为下拉菜单，Markdown 代码块与表格滚动条自动避开圆角区域并重塑普通引用/提示框样式，活动会话与连接管理器空态改按黄金分割比排布，同时修复 Windows 监控探针超 `cmd.exe` 命令行长度限制的问题。
+
+#### 🎨 现代外壳、毛玻璃与外观设置
+
+- **工作台顶边 `1px` 边框与活跃标签开口**：为现代模式工作台补齐等宽顶边与圆角描边，在无标签（开始页）和非活跃标签下方保持完整 `1px` 分隔线，在活跃合并标签正下方通过精确 `ContentMask` 留白衔接，半透明毛玻璃下无叠加发暗；同步消除圆角交界细缝并修复引导页外观预览圆角裁切。
+- **消除停靠模糊黑影与跨页面毛玻璃通透**：移除停靠侧栏、活动栏、主机工具栏与分屏顶栏上多余的 `backdrop_blur` 溢出黑影；在启用 macOS 原生毛玻璃（无壁纸）时让仪表盘、数据库与开始页保持透明基底，并修复壁纸不透明度为 `0` 时实色页卡片底色异常透明的问题。
+- **外观主题预览与切换动效**：重做「设置 → 主题」顶部预览卡片，完整呈现现代合并标签/经典双行顶栏、活动栏、侧边栏与终端/连接/SFTP/新建连接样张；从主题画廊、选择器与系统深浅色同步切换主题时统一接入过渡动画；增强毛玻璃下设置左侧导航分隔线与选中态对比度。
+- **通知中心下拉筛选与空态黄金分割**：通知中心的「级别」与「类别」筛选由点击轮换胶囊改为支持键盘导航的下拉选择器；精简活动会话与连接管理器空态（无会话时隐藏底栏零计数条），并按 `1 : 1.618` 上黄金分割比排布垂直留白。
+
+#### ⌨️ 命令发送器、编辑器与 Markdown 预览
+
+- **展开态命令发送器全面升级**：恢复展开态行号栏与当前行高亮，支持为每个发送器单独选择语法高亮语言（默认 `Bash`）；修复首发送器误用终端自然行高倍率（`0.9`）导致文字压扁、以及新建发送器未继承已同步外观的问题；底部的「文本 / Hex」「按行 / 按字符」「当前 / 全部 / 已选 / 分组」分段控件接入弹簧滑动胶囊动效，步进器 `+` / `−` 改为同心圆角避免大圆角悬停露角，展开最小高度由 `260px` 下调至 `180px`。
+- **代码编辑器与 IDE 文件树打磨**：文本编辑器输入光标由行高 `78%` 改为 `100%` 撑满整行，与选区及当前行高亮上下齐平；调整 Remote IDE 文件树拖拽热区跨接分隔线并校准滚动条右缘对齐；对齐内置 `JetBrainsMono NF (Subset)` 字体显示名称。
+- **Markdown 预览与圆角滚动条**：统一圆角容器内滚动条自动按圆角半径缩进至直边区间（覆盖 Markdown 代码块与表格），修复限宽预览下内容与滚动条重叠、代码块嵌套圆角裁切与页内锚点跳转失效问题；将表格一键复制按钮移至表格外右上角，并将普通引用重做为轻量圆角竖线、提示框（Callout）去硬切竖条。
+
+#### 🤖 OxideSens AI 对话管理与交互细节
+
+- **单条对话删除确认与行内重命名优化**：删除单条 AI 对话前弹出确认框防误删；将对话工作台行内重命名收拢为单行撑满输入框与确认/取消按钮，编辑期间隐藏下方次要操作并防止误触切会话。
+- **消息工具栏与免审提示精简**：将用户消息的分支切换器（如 `2/2`）与编辑/删除按钮并入同一行右对齐，去掉免审模式指示器的外框以降低底栏视觉噪音。
+
+#### 🛠️ 弹窗、会话树与 Windows 稳定性修复
+
+- **会话树与设置弹窗修复**：恢复活动会话树悬停快捷操作图标；修复 MCP 与高亮规则编辑弹窗的布局错位及滚动条失效问题。
+- **Windows 监控探针与子进程超时修复**：精简 Windows 主机监控 PowerShell 采样脚本的编码体积以保持在 `cmd.exe` 的 8191 字符命令行上限内，并在 Windows 本地命令超时终止时通过 Job Object 清理子进程树避免管道读取挂起。
+
+#### 稳定版前的验证重点
+
+本版本为 `v2.7.0` 正式版前的最终候选 Beta，请重点验证：现代模式工作台顶边与活跃标签在首位/中间/横向滚动/开始页及浅深色毛玻璃下的衔接效果、仪表盘/数据库/开始页在原生毛玻璃下的通透表现、展开态命令发送器的行高/语法高亮切换/分段动画与 `180px` 最小高度、通知中心下拉筛选、Markdown 预览滚动条与锚点跳转，以及 Windows 下的主机监控采样。
+
+### English
+
+The seventh 2.7.0 beta builds on `v2.7.0-beta.6` with a uniform `1px` top rim and active-tab opening on the Modern workbench sheet, docked blur-bleed fixes and native-vibrancy translucency across workspace pages, a redesigned appearance theme preview with animated theme transitions, an upgraded expanded Command Sender with line numbers, per-sender syntax highlighting, proper editor line height, and spring-animated segmented controls, plus notification dropdown filters, Markdown preview and caret polish, AI conversation safeguards, and Windows monitor probe reliability fixes ahead of `v2.7.0` stable.
+
+#### ✨ Key Highlights
+
+- **Modern Sheet Top Rim & Page-Wide Vibrancy**: Added a uniform `1px` top border to the Modern workbench sheet with a precise active-tab opening, removed docked sidebar and rail blur-bleed shadows, and kept Dashboard, Database, and Welcome pages translucent under native vibrancy.
+- **Upgraded Command Sender**: Restored line numbers and added per-sender syntax highlighting, fixed the cramped initial editor line height and inconsistent appearance on added sender tabs, animated all three bottom segmented controls with spring-gliding pills, and lowered the minimum expanded height to `180px`.
+- **Redesigned Theme Preview & Smooth Transitions**: Replaced the Appearance theme preview with a miniature OxideTerm window tracking Modern/Classic shell chrome, and animated theme switches across the gallery, picker, and system sync.
+- **Notification Filters, Markdown Polish & Windows Reliability**: Replaced click-to-cycle notification filter pills with keyboard-navigable dropdowns, inset scrollbars along rounded container edges, refined Markdown quotes/callouts and golden-ratio empty states, and kept Windows monitor probes within the `cmd.exe` command-length limit.
+
+#### 🎨 Modern Shell, Vibrancy & Appearance Settings
+
+- **Modern workbench top rim & active-tab opening**: Painted a uniform `1px` top and navigation-edge border on the Modern sheet so empty start pages and inactive tabs sit cleanly below a crisp hairline while merged active titlebar tabs open cleanly into the sheet via exact `ContentMask` regions without translucent double-darkening; eliminated sub-pixel rounded corner seams and fixed rounded clipping in the onboarding appearance preview.
+- **Docked blur-bleed removal & native-vibrancy pages**: Removed redundant `backdrop_blur` passes on docked sidebars, activity rails, Host Tools, and split headers that bled dark shadow bands across adjacent panels; enabled translucent page surfaces for Dashboard, Database, and Welcome views under macOS native vibrancy without wallpaper, and kept card surfaces opaque on solid pages when wallpaper opacity is zero.
+- **Theme preview & animated transitions**: Redesigned the Settings → Theme preview as a live miniature OxideTerm window with Modern merged tabs or Classic dual rows, activity rail, sidebar, and Terminal/Connections/SFTP/New Connection samples; animated theme transitions from the gallery, picker, and system appearance sync; strengthened Settings nav dividers and active pill borders on light glass themes.
+- **Notification dropdowns & golden-ratio empty states**: Replaced cycling Severity and Kind filter pills in the Notification Center with dropdown selectors supporting keyboard navigation; simplified Active Sessions and Connection Manager empty states, hid the zero-count footer when no sessions exist, and positioned empty states at the upper `1 : 1.618` golden ratio.
+
+#### ⌨️ Command Sender, Editor & Markdown Preview
+
+- **Expanded Command Sender overhaul**: Restored gutter line numbers and current-line highlighting, and added a per-sender syntax language selector (defaulting to `Bash`) mounted at the select overlay priority layer; fixed the first sender inheriting raw terminal line height (`0.9`) and added sender tabs diverging in font, line height, and translucency; wired the Mode, Pacing, and Target Scope segmented controls to OxideTerm's spring-gliding indicator, rounded stepper `+` / `−` end caps concentrically so hover fills stay inside pill borders at any clip depth, and lowered `TERMINAL_SENDER_MIN_HEIGHT` from `260px` to `180px`.
+- **Editor caret & Remote IDE tree polish**: Extended the text editor caret from `78%` to full `100%` line height to align flush with selection and current-line highlights; straddled the Remote IDE tree resize hotzone across the seam and aligned the file-tree scrollbar; aligned the bundled `JetBrainsMono NF (Subset)` display label.
+- **Markdown preview & rounded scrollbar insets**: Automatically inset horizontal and vertical scrollbar tracks past rounded container corners (including Markdown code blocks and tables), fixed scrollbar overlap inside max-width previews, nested rounded clipping on code blocks, and broken in-document anchor jumps; moved the table copy button outside the top-right corner of the table, and redesigned plain blockquotes as lightweight rounded accent bars alongside cleaner callout cards.
+
+#### 🤖 OxideSens AI Conversation Management & Controls
+
+- **Single-conversation delete confirmation & inline rename**: Added a confirmation dialog before deleting an individual AI conversation; refined inline conversation renaming in the workbench into a single full-width input row with confirm/cancel controls while hiding secondary row actions and preventing accidental conversation switches.
+- **Compact message actions & quieter bypass indicator**: Moved the user message branch switcher (e.g. `2/2`) onto the same row as Edit/Delete on the right, and removed the boxed frame from the Bypass safety mode indicator.
+
+#### 🛠️ Modals, Session Tree & Windows Reliability Fixes
+
+- **Session tree & settings modal fixes**: Restored hover quick-action icons in the Active Sessions tree, and fixed layout clipping and missing scrolling in MCP and highlight rule modals.
+- **Windows monitor probe & subprocess timeout**: Trimmed the encoded Windows Host Monitor PowerShell probe to stay under `cmd.exe`'s 8,191-character command limit, and terminated timed-out Windows local-shell subprocess trees via Job Objects without blocking on inherited pipe handles.
+
+#### What to test before stable
+
+As a final candidate beta before `v2.7.0` stable, please verify the Modern workbench top rim and active-tab junction (leading, middle, scrolled tabs, Start page, and light/dark glass), Dashboard/Database/Welcome translucency under native vibrancy, expanded Command Sender line height, per-sender syntax highlighting, segmented animations, and `180px` minimum height, Notification Center dropdown filters, Markdown preview scrollbars and anchor jumps, and Windows Host Monitor sampling.
+
 ## 2.7.0-beta.6
 
 ### 中文
