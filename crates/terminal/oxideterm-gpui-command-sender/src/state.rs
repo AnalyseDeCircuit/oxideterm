@@ -1061,6 +1061,32 @@ impl TerminalCommandSenderEntity {
         }
     }
 
+    pub fn set_localized_labels(
+        &mut self,
+        compact_editor_placeholder: String,
+        expanded_editor_placeholder: String,
+        editor_context_menu_labels: EditorContextMenuLabels,
+        cx: &mut Context<Self>,
+    ) {
+        self.compact_editor_placeholder = compact_editor_placeholder;
+        self.expanded_editor_placeholder = expanded_editor_placeholder;
+        self.editor_context_menu_labels = editor_context_menu_labels;
+        let placeholder = if self.is_expanded() {
+            self.expanded_editor_placeholder.clone()
+        } else {
+            self.compact_editor_placeholder.clone()
+        };
+        for document in &self.documents {
+            let labels = self.editor_context_menu_labels.clone();
+            let placeholder = placeholder.clone();
+            document.editor.update(cx, |editor, cx| {
+                editor.set_context_menu_labels(labels);
+                editor.set_placeholder(Some(placeholder), cx);
+            });
+        }
+        cx.notify();
+    }
+
     fn sync_editor_presentation(&mut self, cx: &mut Context<Self>) {
         let placeholder = if self.is_expanded() {
             self.expanded_editor_placeholder.clone()

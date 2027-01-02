@@ -1,4 +1,4 @@
-use crate::{TerminalCanvasHost, TerminalMetrics, TerminalUiTheme};
+use crate::{TerminalCanvasHost, TerminalUiTheme};
 use gpui::{prelude::*, *};
 
 pub enum TerminalPointer<'a> {
@@ -29,8 +29,6 @@ pub trait TerminalSurfaceHost: TerminalCanvasHost + Focusable {
 
 pub struct TerminalSurface<'a> {
     pub theme: &'a TerminalUiTheme,
-    pub metrics: &'a TerminalMetrics,
-    pub font_family: SharedString,
     pub background: Rgba,
     pub post_process: Option<TerminalPostProcessFilter>,
     pub scrollbar_drag: bool,
@@ -152,9 +150,9 @@ impl TerminalSurface<'_> {
             })
             .bg(self.background)
             .text_color(rgb(self.theme.foreground))
-            .font_family(self.font_family)
-            .text_size(self.metrics.font_size)
-            .line_height(self.metrics.line_height)
+            // Do not override font family or line metrics on the outer pane:
+            // TerminalElement paints cells directly from TerminalMetrics, while
+            // pane-mounted overlays and context menus must inherit the UI font.
             .key_context("TerminalInput")
             .track_focus(focus);
         for button in [MouseButton::Left, MouseButton::Right] {

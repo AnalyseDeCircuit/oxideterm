@@ -1266,6 +1266,7 @@ impl TerminalPane {
                 });
                 let summary = div()
                     .h(self.metrics.line_height)
+                    .font_family(self.metrics.font.family.clone())
                     .line_height(self.metrics.line_height)
                     .text_size(self.metrics.font_size)
                     .text_color(text_color)

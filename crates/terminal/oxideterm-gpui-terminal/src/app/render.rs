@@ -1251,8 +1251,6 @@ impl Render for TerminalPane {
         let pane = TerminalSurface {
             mouse_cursor: self.displayed_snapshot().mouse_cursor,
             theme: &self.theme,
-            metrics: &self.metrics,
-            font_family: SharedString::from(self.preferences.font_family.clone()),
             background: if transparent_pane_base {
                 rgba(0x00000000)
             } else if glass_base {

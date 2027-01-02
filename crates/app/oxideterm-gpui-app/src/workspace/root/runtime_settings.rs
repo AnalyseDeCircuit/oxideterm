@@ -262,6 +262,22 @@ impl WorkspaceApp {
         if locale_changed {
             self.i18n
                 .set_locale(locale_from_settings(settings.general.language));
+            let compact_placeholder = self.i18n.t("terminal.command_bar.command_placeholder");
+            let expanded_placeholder = self.i18n.t("terminal.sender.placeholder");
+            let context_menu_labels = oxideterm_gpui_editor::EditorContextMenuLabels {
+                copy: self.i18n.t("menu.copy"),
+                cut: self.i18n.t("fileManager.cut"),
+                paste: self.i18n.t("menu.paste"),
+                select_all: self.i18n.t("fileManager.selectAll"),
+            };
+            self.terminal_command_sender.update(cx, |sender, cx| {
+                sender.set_localized_labels(
+                    compact_placeholder,
+                    expanded_placeholder,
+                    context_menu_labels,
+                    cx,
+                );
+            });
         }
         let local_history = settings.terminal.autosuggest.local_shell_history;
         if previous_settings.terminal.autosuggest.local_shell_history != local_history {

@@ -295,8 +295,6 @@ impl Render for TerminalView {
         let root = TerminalSurface {
             mouse_cursor: self.snapshot.mouse_cursor,
             theme: &self.theme,
-            metrics: &self.metrics,
-            font_family: self.metrics.font.family.clone(),
             background: rgba(
                 (self.theme.background << 8) | u32::from(self.background_alpha.unwrap_or(255)),
             ),
