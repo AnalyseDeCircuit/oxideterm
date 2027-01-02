@@ -74,43 +74,48 @@ impl MermaidRenderRequest {
         if self.source_too_large || self.source.lines().count() > 240 {
             return Err("Mermaid diagram source is too large".into());
         }
-        let parsed = parse_mermaid_strict(&self.source).map_err(|error| error.to_string())?;
-        if parsed.graph.nodes.len() > 180 || parsed.graph.edges.len() > 320 {
-            return Err("Mermaid diagram has too many nodes or edges".into());
-        }
-        let options = RenderOptions {
-            theme: self.theme(),
-            ..RenderOptions::default()
-        };
-        let layout = compute_layout(&parsed.graph, &options.theme, &options.layout);
-        let dimensions = measure_svg_dimensions(&layout, &options.layout, None);
-        let scale = f32::from_bits(self.raster_scale);
-        let width = dimensions.width * scale;
-        let height = dimensions.height * scale;
-        if !width.is_finite()
-            || !height.is_finite()
-            || width <= 0.0
-            || height <= 0.0
-            || width > MAX_PIXEL_DIMENSION
-            || height > MAX_PIXEL_DIMENSION
-        {
-            return Err("Mermaid diagram dimensions are too large".into());
-        }
-        // Explicit pixel dimensions retain the logical viewBox while rasterizing sharply on HiDPI.
-        let svg = mermaid_rs_renderer::render::render_svg_with_dimensions(
-            &layout,
-            &options.theme,
-            &options.layout,
-            Some((width, height)),
-        );
-        if svg.len() > MAX_SVG_BYTES {
-            return Err("Mermaid SVG output is too large".into());
-        }
-        Ok(RenderedMermaidImage {
-            image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
-            display_width: dimensions.width,
-            display_height: dimensions.height,
-        })
+        // Isolate third-party parser/layout panics so background Mermaid rendering
+        // falls back to source text instead of aborting the host process.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let parsed = parse_mermaid_strict(&self.source).map_err(|error| error.to_string())?;
+            if parsed.graph.nodes.len() > 180 || parsed.graph.edges.len() > 320 {
+                return Err("Mermaid diagram has too many nodes or edges".into());
+            }
+            let options = RenderOptions {
+                theme: self.theme(),
+                ..RenderOptions::default()
+            };
+            let layout = compute_layout(&parsed.graph, &options.theme, &options.layout);
+            let dimensions = measure_svg_dimensions(&layout, &options.layout, None);
+            let scale = f32::from_bits(self.raster_scale);
+            let width = dimensions.width * scale;
+            let height = dimensions.height * scale;
+            if !width.is_finite()
+                || !height.is_finite()
+                || width <= 0.0
+                || height <= 0.0
+                || width > MAX_PIXEL_DIMENSION
+                || height > MAX_PIXEL_DIMENSION
+            {
+                return Err("Mermaid diagram dimensions are too large".into());
+            }
+            // Explicit pixel dimensions retain the logical viewBox while rasterizing sharply on HiDPI.
+            let svg = mermaid_rs_renderer::render::render_svg_with_dimensions(
+                &layout,
+                &options.theme,
+                &options.layout,
+                Some((width, height)),
+            );
+            if svg.len() > MAX_SVG_BYTES {
+                return Err("Mermaid SVG output is too large".into());
+            }
+            Ok(RenderedMermaidImage {
+                image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
+                display_width: dimensions.width,
+                display_height: dimensions.height,
+            })
+        }))
+        .unwrap_or_else(|_| Err("Mermaid diagram rendering panicked".into()))
     }
 
     fn theme(&self) -> Theme {

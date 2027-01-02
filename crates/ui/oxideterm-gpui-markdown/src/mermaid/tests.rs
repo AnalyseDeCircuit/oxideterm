@@ -9,6 +9,23 @@ fn renders_existing_and_extended_diagram_types() {
     for (source, label) in [
         ("flowchart LR\nA[客户端] --> B[服务]", "客户端"),
         (
+            concat!(
+                "flowchart LR\n",
+                "    User[\"用户操作 (GPUI)\"] --> Router[\"NodeRouter\"]\n",
+                "    subgraph Pool[\"SshConnectionRegistry 连接池\"]\n",
+                "        direction TB\n",
+                "        Conn[\"共享 SSH 会话\"] --> Ch1[\"终端 Channel\"]\n",
+                "        Conn --> Ch2[\"SFTP Subsystem\"]\n",
+                "        Conn --> Ch3[\"端口转发 Listener\"]\n",
+                "    end\n",
+                "    Router --> Conn\n",
+                "    Ch1 --> Canvas[\"GPUI 终端画布\"]\n",
+                "    Ch2 --> FM[\"双栏文件管理器\"]\n",
+                "    Ch3 --> Net[\"本地/远端监听端口\"]"
+            ),
+            "NodeRouter",
+        ),
+        (
             "sequenceDiagram\nClient->>Server: Request\nServer-->>Client: Response",
             "Response",
         ),

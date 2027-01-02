@@ -60,46 +60,52 @@ fn render_math_svg_uncached(
     tokens: &ThemeTokens,
     opts: &MarkdownOptions,
 ) -> Result<RenderedMathImage, String> {
-    let ast = ratex_parser::parse(latex).map_err(|error| format!("RaTeX parse error: {error}"))?;
-    let style = if display {
-        MathStyle::Display
-    } else {
-        MathStyle::Text
-    };
-    let layout_opts = LayoutOptions::default()
-        .with_style(style)
-        .with_color(ratex_color(tokens.ui.text));
-    let lbox = layout(&ast, &layout_opts);
-    let display_list = to_display_list(&lbox);
-    let logical_font_size = if display {
-        opts.base_font_size * opts.math_display_scale
-    } else {
-        opts.base_font_size * opts.math_inline_scale
-    } as f64;
-    let logical_padding = if display {
-        opts.math_display_padding as f64
-    } else {
-        opts.math_inline_padding as f64
-    };
-    let display_width = (display_list.width * logical_font_size + 2.0 * logical_padding) as f32;
-    let display_height = ((display_list.height + display_list.depth) * logical_font_size
-        + 2.0 * logical_padding) as f32;
-    let svg = render_to_svg(
-        &display_list,
-        &SvgOptions {
-            font_size: logical_font_size * MATH_SVG_RASTER_SCALE,
-            padding: logical_padding * MATH_SVG_RASTER_SCALE,
-            stroke_width: opts.math_stroke_width as f64 * MATH_SVG_RASTER_SCALE,
-            embed_glyphs: true,
-            font_dir: String::new(),
-        },
-    );
-    Ok(RenderedMathImage {
-        image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
-        display_width,
-        display_height,
-        baseline_depth: (display_list.depth * logical_font_size + logical_padding) as f32,
-    })
+    // Isolate third-party RaTeX panics so malformed or edge-case LaTeX falls back
+    // to raw text instead of aborting the host process.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let ast =
+            ratex_parser::parse(latex).map_err(|error| format!("RaTeX parse error: {error}"))?;
+        let style = if display {
+            MathStyle::Display
+        } else {
+            MathStyle::Text
+        };
+        let layout_opts = LayoutOptions::default()
+            .with_style(style)
+            .with_color(ratex_color(tokens.ui.text));
+        let lbox = layout(&ast, &layout_opts);
+        let display_list = to_display_list(&lbox);
+        let logical_font_size = if display {
+            opts.base_font_size * opts.math_display_scale
+        } else {
+            opts.base_font_size * opts.math_inline_scale
+        } as f64;
+        let logical_padding = if display {
+            opts.math_display_padding as f64
+        } else {
+            opts.math_inline_padding as f64
+        };
+        let display_width = (display_list.width * logical_font_size + 2.0 * logical_padding) as f32;
+        let display_height = ((display_list.height + display_list.depth) * logical_font_size
+            + 2.0 * logical_padding) as f32;
+        let svg = render_to_svg(
+            &display_list,
+            &SvgOptions {
+                font_size: logical_font_size * MATH_SVG_RASTER_SCALE,
+                padding: logical_padding * MATH_SVG_RASTER_SCALE,
+                stroke_width: opts.math_stroke_width as f64 * MATH_SVG_RASTER_SCALE,
+                embed_glyphs: true,
+                font_dir: String::new(),
+            },
+        );
+        Ok(RenderedMathImage {
+            image: Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())),
+            display_width,
+            display_height,
+            baseline_depth: (display_list.depth * logical_font_size + logical_padding) as f32,
+        })
+    }))
+    .unwrap_or_else(|_| Err("RaTeX math rendering panicked".into()))
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]

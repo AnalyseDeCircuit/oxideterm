@@ -690,6 +690,12 @@ opt-level = 2
 [profile.dev.package.taffy]
 opt-level = 3
 
+# mermaid-rs-renderer runs strict debug_assert geometry checks that abort dev builds
+# on valid subgraphed flowcharts; match release behavior during local development.
+[profile.dev.package.mermaid-rs-renderer]
+opt-level = "s"
+debug-assertions = false
+
 # Background previews resize decoded frames continuously, including in development builds.
 [profile.dev.package.image]
 opt-level = 2
