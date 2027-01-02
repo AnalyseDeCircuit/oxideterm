@@ -1,8 +1,8 @@
 use gpui::{
     Animation, AnimationExt, AnyElement, Bounds, Div, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Path, PathBuilder, Pixels, Rgba, Stateful,
-    StatefulInteractiveElement, Styled, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::*, px, rgb, rgba, transparent_black,
+    IntoElement, ParentElement, Path, PathBuilder, Pixels, Point, Rgba, Stateful,
+    StatefulInteractiveElement, Styled, canvas, div, point, prelude::*, px, rgb, rgba,
+    transparent_black,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -303,42 +303,184 @@ fn ai_composer_rim_path(
     builder.build().ok()
 }
 
+/// Evaluates a point at arc-length distance `s` (clockwise from top-left tangent)
+/// along a rounded rectangle inset inside `bounds`, guaranteeing constant linear
+/// speed around both long horizontal edges and short vertical edges.
+fn rounded_rect_point_at(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    radius: f32,
+    perimeter: f32,
+    distance: f32,
+) -> Point<Pixels> {
+    let mut s = distance.rem_euclid(perimeter);
+    let top_len = (right - left - 2.0 * radius).max(0.0);
+    let side_len = (bottom - top - 2.0 * radius).max(0.0);
+    let arc_len = std::f32::consts::FRAC_PI_2 * radius;
+
+    // Top edge: left -> right
+    if s <= top_len {
+        return point(px(left + radius + s), px(top));
+    }
+    s -= top_len;
+
+    // Top-right corner arc: -PI/2 -> 0
+    if s <= arc_len && radius > 0.01 {
+        let angle = -std::f32::consts::FRAC_PI_2 + (s / radius);
+        let (sin, cos) = angle.sin_cos();
+        return point(
+            px(right - radius + radius * cos),
+            px(top + radius + radius * sin),
+        );
+    }
+    s -= arc_len;
+
+    // Right edge: top -> bottom
+    if s <= side_len {
+        return point(px(right), px(top + radius + s));
+    }
+    s -= side_len;
+
+    // Bottom-right corner arc: 0 -> PI/2
+    if s <= arc_len && radius > 0.01 {
+        let angle = s / radius;
+        let (sin, cos) = angle.sin_cos();
+        return point(
+            px(right - radius + radius * cos),
+            px(bottom - radius + radius * sin),
+        );
+    }
+    s -= arc_len;
+
+    // Bottom edge: right -> left
+    if s <= top_len {
+        return point(px(right - radius - s), px(bottom));
+    }
+    s -= top_len;
+
+    // Bottom-left corner arc: PI/2 -> PI
+    if s <= arc_len && radius > 0.01 {
+        let angle = std::f32::consts::FRAC_PI_2 + (s / radius);
+        let (sin, cos) = angle.sin_cos();
+        return point(
+            px(left + radius + radius * cos),
+            px(bottom - radius + radius * sin),
+        );
+    }
+    s -= arc_len;
+
+    // Left edge: bottom -> top
+    if s <= side_len {
+        return point(px(left), px(bottom - radius - s));
+    }
+    s -= side_len;
+
+    // Top-left corner arc: PI -> 3*PI/2
+    if radius > 0.01 {
+        let angle = std::f32::consts::PI + (s / radius).min(std::f32::consts::FRAC_PI_2);
+        let (sin, cos) = angle.sin_cos();
+        return point(
+            px(left + radius + radius * cos),
+            px(top + radius + radius * sin),
+        );
+    }
+
+    point(px(left), px(top))
+}
+
+/// Paints a quiet 1px perimeter base stroke plus an optional constant-speed
+/// arc-length highlight traveling smoothly around the rounded rectangle.
 fn ai_composer_rim_canvas(
     outer_radius: f32,
     stroke_width: f32,
-    angle_deg: f32,
-    head_color: Rgba,
-    tail_color: Rgba,
+    progress: Option<f32>,
+    accent_hex: u32,
+    peak_alpha: f32,
+    base_color: Rgba,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            if let Some(path) = ai_composer_rim_path(bounds, outer_radius, stroke_width) {
-                window.paint_path(
-                    path,
-                    linear_gradient(
-                        angle_deg,
-                        linear_color_stop(head_color, 0.0),
-                        linear_color_stop(tail_color, 0.56),
-                    ),
-                );
+            let Some(base_path) = ai_composer_rim_path(bounds, outer_radius, stroke_width) else {
+                return;
+            };
+            window.paint_path(base_path, base_color);
+
+            let Some(progress) = progress else {
+                return;
+            };
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            let inset = stroke_width * 0.5;
+            let rect_w = width - stroke_width;
+            let rect_h = height - stroke_width;
+            if rect_w <= 0.0 || rect_h <= 0.0 {
+                return;
+            }
+            let left = f32::from(bounds.origin.x) + inset;
+            let top = f32::from(bounds.origin.y) + inset;
+            let right = left + rect_w;
+            let bottom = top + rect_h;
+            let radius = (outer_radius - inset).clamp(0.0, (rect_w * 0.5).min(rect_h * 0.5));
+            let perimeter = 2.0 * (rect_w - 2.0 * radius).max(0.0)
+                + 2.0 * (rect_h - 2.0 * radius).max(0.0)
+                + 2.0 * std::f32::consts::PI * radius;
+            if perimeter <= 1.0 {
+                return;
+            }
+
+            // Short, quiet highlight arc moving at uniform pixels-per-second speed.
+            const SEGMENTS: usize = 10;
+            const SUBSTEPS_PER_SEGMENT: usize = 3;
+            let arc_span = (perimeter * 0.22).clamp(48.0, 160.0);
+            let head_s = progress.rem_euclid(1.0) * perimeter;
+            let tail_s = head_s - arc_span;
+
+            for seg in 0..SEGMENTS {
+                let t0 = seg as f32 / SEGMENTS as f32;
+                let t1 = (seg + 1) as f32 / SEGMENTS as f32;
+                let t_mid = (t0 + t1) * 0.5;
+                // Soft bell-tapered tail so neither end cuts abruptly.
+                let envelope = (t_mid * std::f32::consts::PI).sin().powf(1.35)
+                    * (0.35 + 0.65 * t_mid);
+                let alpha = (peak_alpha * envelope).clamp(0.0, 1.0);
+                if alpha < 0.01 {
+                    continue;
+                }
+                let mut builder = PathBuilder::stroke(px(stroke_width));
+                for step in 0..=SUBSTEPS_PER_SEGMENT {
+                    let frac = step as f32 / SUBSTEPS_PER_SEGMENT as f32;
+                    let s = tail_s + (t0 + (t1 - t0) * frac) * arc_span;
+                    let pt = rounded_rect_point_at(left, top, right, bottom, radius, perimeter, s);
+                    if step == 0 {
+                        builder.move_to(pt);
+                    } else {
+                        builder.line_to(pt);
+                    }
+                }
+                if let Ok(path) = builder.build() {
+                    let alpha_u8 = (alpha * 255.0).round() as u32;
+                    window.paint_path(path, rgba((accent_hex << 8) | alpha_u8));
+                }
             }
         },
     )
     .size_full()
 }
 
-/// Overlays a hollow rotating perimeter stroke around the AI composer frame
-/// while the assistant is actively streaming or awaiting user approval.
+/// Overlays a subtle, constant-speed hollow perimeter highlight around the AI
+/// composer frame while the assistant is actively streaming or awaiting input.
 ///
 /// Using a stroked path instead of a gradient-filled wrapper keeps the
 /// composer interior completely unpainted so `tab_surface` wallpaper and
-/// frosted-glass translucency never bleed the rim gradient across the box.
+/// frosted-glass translucency never bleed across the box.
 ///
 /// Power discipline:
 /// - `Idle` mounts no wrapper, no path, and no animation (0 GPU redraws).
 /// - Backgrounded windows (`!window_active`) or reduced/disabled motion degrade
-///   to a static diagonal rim stroke with zero repeating frames.
+///   to a quiet static rim stroke with zero repeating frames.
 pub fn ai_chat_input_shell(
     tokens: &ThemeTokens,
     activity: AiComposerActivity,
@@ -351,19 +493,20 @@ pub fn ai_chat_input_shell(
     let modern = tokens.is_modern_shell();
     let theme = tokens.ui;
     let light = theme.is_light();
-    let rim_width = 1.5_f32;
+    let rim_width = 1.0_f32;
     let radius = if modern {
         tokens.radii.modern_menu()
     } else {
         tokens.radii.lg
     };
     let (accent_hex, baseline_ms) = match activity {
-        AiComposerActivity::Streaming => (theme.accent, 3600),
-        AiComposerActivity::AwaitingInput => (theme.warning, 4800),
+        AiComposerActivity::Streaming => (theme.accent, 5200),
+        AiComposerActivity::AwaitingInput => (theme.warning, 6400),
         AiComposerActivity::Idle => unreachable!(),
     };
-    let head_color = rgba((accent_hex << 8) | if light { 0xe0 } else { 0xf0 });
-    let tail_color = rgba((theme.border << 8) | if light { 0x45 } else { 0x38 });
+    let peak_alpha = if light { 0.42 } else { 0.50 };
+    let base_color = rgba((theme.border << 8) | if light { 0x52 } else { 0x42 });
+    let static_color = rgba((accent_hex << 8) | if light { 0x55 } else { 0x66 });
 
     let rim_overlay = if !window_active || !tokens.motion.enabled || !tokens.motion.spatial_enabled
     {
@@ -371,7 +514,12 @@ pub fn ai_chat_input_shell(
             .absolute()
             .inset_0()
             .child(ai_composer_rim_canvas(
-                radius, rim_width, 45.0, head_color, tail_color,
+                radius,
+                rim_width,
+                None,
+                accent_hex,
+                0.0,
+                static_color,
             ))
             .into_any_element()
     } else {
@@ -387,9 +535,10 @@ pub fn ai_chat_input_shell(
                     overlay.child(ai_composer_rim_canvas(
                         radius,
                         rim_width,
-                        progress * 360.0,
-                        head_color,
-                        tail_color,
+                        Some(progress),
+                        accent_hex,
+                        peak_alpha,
+                        base_color,
                     ))
                 },
             )

@@ -459,71 +459,9 @@ pub fn search(
     )
 }
 
-const EMPTY_STATE_TOP_SPACER_GROW: f32 = 1.0;
-const EMPTY_STATE_BOTTOM_SPACER_GROW: f32 = 1.618;
-
-pub fn empty(tokens: &ThemeTokens, title: AnyElement, subtitle: Option<AnyElement>) -> AnyElement {
-    let theme = tokens.ui;
-    div()
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .px(px(tokens.metrics.empty_sidebar_padding_x))
-        .py_4()
-        // Place the empty state at the upper golden-ratio point (38.2% / 61.8%)
-        // so it stays anchored to the sidebar header instead of sinking to dead center.
-        .child(
-            div()
-                .flex_basis(px(0.0))
-                .flex_grow(EMPTY_STATE_TOP_SPACER_GROW),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div().mb(px(10.0)).child(
-                        svg()
-                            .path(LucideIcon::Server.path())
-                            .size(px(22.0))
-                            .text_color(rgba((theme.text_muted << 8) | 0x52)),
-                    ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .text_center()
-                        .text_size(px(tokens.metrics.ui_text_sm))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme.text))
-                        .opacity(0.74)
-                        .child(title),
-                )
-                .when_some(subtitle, |empty, subtitle| {
-                    empty.child(
-                        div()
-                            .mt_1()
-                            .w_full()
-                            .text_center()
-                            .text_size(px(tokens.metrics.empty_sidebar_subtitle_font_size))
-                            .text_color(rgb(theme.text_muted))
-                            .opacity(0.68)
-                            .child(subtitle),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .flex_basis(px(0.0))
-                .flex_grow(EMPTY_STATE_BOTTOM_SPACER_GROW),
-        )
-        .into_any_element()
+pub fn empty(_tokens: &ThemeTokens, _title: AnyElement, _subtitle: Option<AnyElement>) -> AnyElement {
+    // Keep the empty sidebar intentionally blank so the header and main workspace stay calm.
+    div().flex_1().min_h(px(0.0)).w_full().into_any_element()
 }
 
 pub fn empty_body(tokens: &ThemeTokens, i18n: &I18n, empty: Option<AnyElement>) -> Div {

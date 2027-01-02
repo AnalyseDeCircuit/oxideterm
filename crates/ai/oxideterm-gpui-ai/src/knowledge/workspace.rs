@@ -1193,11 +1193,7 @@ impl KnowledgeWorkspaceView {
                 .when(narrow_layout, |navigator| {
                     navigator
                         .border_r_1()
-                        .border_color(if self.tokens.is_modern_shell() {
-                            oxideterm_gpui_ui::chrome_seam_color(&self.tokens, has_background_image)
-                        } else {
-                            rgb(self.tokens.ui.border)
-                        })
+                        .border_color(rgb(self.tokens.ui.border))
                 })
                 // The enclosing `tab_canvas_surface` owns the uniform base tint when
                 // a background is active; keeping the navigator rail transparent

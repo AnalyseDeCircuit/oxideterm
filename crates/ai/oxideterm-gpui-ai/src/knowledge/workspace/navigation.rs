@@ -155,6 +155,8 @@ impl KnowledgeWorkspaceView {
         let action_inset =
             (KNOWLEDGE_NAVIGATOR_ACTION_SIZE - KNOWLEDGE_NAVIGATOR_ACTION_ICON_SIZE) / 2.0;
         let modern = self.tokens.is_modern_shell();
+        // Match the adjacent navigator and editor header borders so the T-junction stays continuous.
+        let header_border = rgb(self.tokens.ui.border);
         div()
             .h(px(self.tokens.metrics.ui_button_lg_height))
             .flex_none()
@@ -164,11 +166,7 @@ impl KnowledgeWorkspaceView {
             .pl(px(self.tokens.spacing.two - action_inset))
             .pr(px(self.tokens.spacing.two))
             .border_b_1()
-            .border_color(if modern {
-                oxideterm_gpui_ui::hairline_divider_color(&self.tokens, self.has_background)
-            } else {
-                rgb(self.tokens.ui.border)
-            })
+            .border_color(header_border)
             .bg(if self.has_background {
                 oxideterm_gpui_ui::color_for_background(
                     if modern {

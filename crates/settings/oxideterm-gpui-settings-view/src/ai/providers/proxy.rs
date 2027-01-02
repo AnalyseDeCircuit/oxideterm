@@ -72,38 +72,81 @@ impl AiProviderSettingsView {
         if self.session_only || config.mode != Mode::Custom {
             return rows.into_any_element();
         }
-        let mut protocols = div().flex().flex_wrap().gap(px(4.));
-        for (protocol, key) in [
+        let protocol_specs = [
             (
                 Protocol::Http,
-                "settings_view.help.update_proxy_protocol_http",
+                self.i18n.t("settings_view.help.update_proxy_protocol_http"),
             ),
             (
                 Protocol::Https,
-                "settings_view.help.update_proxy_protocol_https",
+                self.i18n
+                    .t("settings_view.help.update_proxy_protocol_https"),
             ),
             (
                 Protocol::Socks5,
-                "settings_view.help.update_proxy_protocol_socks5",
+                self.i18n
+                    .t("settings_view.help.update_proxy_protocol_socks5"),
             ),
-        ] {
-            protocols = protocols.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    &self.tokens,
-                    self.i18n.t(key),
-                    config.protocol == protocol,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.change_proxy(index, move |p| p.protocol = protocol, cx);
-                        cx.stop_propagation();
-                    }),
-                ),
-            );
-        }
-        rows = rows.child(self.ai_provider_field(
-            "settings_view.network.protocol",
+        ];
+        let active_protocol = protocol_specs
+            .iter()
+            .position(|(protocol, _)| config.protocol == *protocol);
+        let protocol_width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            210.0,
+            320.0,
+            protocol_specs.iter().map(|(_, label)| label.as_str()),
+        );
+        let protocols = oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            gpui::SharedString::from(format!("ai-provider-proxy-protocol-tabs-{index}")),
+            active_protocol,
+            protocol_width,
+            protocol_specs
+                .into_iter()
+                .enumerate()
+                .map(|(option_index, (protocol, label))| {
+                    let selected = active_protocol == Some(option_index);
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        &self.tokens,
+                        label.clone(),
+                        selected,
+                    )
+                    .id(gpui::SharedString::from(format!(
+                        "ai-provider-proxy-protocol-{index}-{option_index}"
+                    )))
+                    .role(gpui::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(selected)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| {
+                        style.border_1().border_color(rgb(self.tokens.ui.accent))
+                    })
+                    .px(px(10.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.change_proxy(index, move |p| p.protocol = protocol, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.change_proxy(index, move |p| p.protocol = protocol, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .into_any_element()
+                })
+                .collect(),
+        );
+        rows = rows.child(crate::settings_row(
+            &self.tokens,
+            div()
+                .child(self.i18n.t("settings_view.network.protocol"))
+                .into_any_element(),
+            None,
             protocols.into_any_element(),
         ));
         for (input, key, value) in [

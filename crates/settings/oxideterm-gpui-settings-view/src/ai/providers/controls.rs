@@ -236,8 +236,12 @@ impl AiProviderSettingsView {
         provider: &AiProviderView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.ai_provider_field(
-            "settings_view.ai.api_protocol",
+        crate::settings_row(
+            &self.tokens,
+            div()
+                .child(self.i18n.t("settings_view.ai.api_protocol"))
+                .into_any_element(),
+            None,
             self.ai_provider_protocol_control(index, provider, cx),
         )
     }
@@ -248,41 +252,90 @@ impl AiProviderSettingsView {
         provider: &AiProviderView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut row = div().flex().flex_wrap().gap(px(4.0));
-        for (protocol, key) in [
+        let specs = [
             (
                 oxideterm_ai::AiApiProtocol::ChatCompletions,
-                "settings_view.ai.protocol_chat_completions",
+                self.i18n.t("settings_view.ai.protocol_chat_completions"),
             ),
             (
                 oxideterm_ai::AiApiProtocol::Responses,
-                "settings_view.ai.protocol_responses",
+                self.i18n.t("settings_view.ai.protocol_responses"),
             ),
-        ] {
-            row = row.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    &self.tokens,
-                    self.i18n.t(key),
-                    provider.api_protocol == protocol,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.edit_settings(
-                            move |settings| {
-                                ai_update_provider(settings, index, |provider| {
-                                    provider
-                                        .insert("apiProtocol".into(), serde_json::json!(protocol));
-                                });
-                            },
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                ),
-            );
-        }
-        row.into_any_element()
+        ];
+        let active_index = specs
+            .iter()
+            .position(|(protocol, _)| provider.api_protocol == *protocol);
+        let width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            220.0,
+            340.0,
+            specs.iter().map(|(_, label)| label.as_str()),
+        );
+        oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            gpui::SharedString::from(format!("ai-provider-protocol-tabs-{index}")),
+            active_index,
+            width,
+            specs
+                .into_iter()
+                .enumerate()
+                .map(|(option_index, (protocol, label))| {
+                    let selected = active_index == Some(option_index);
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        &self.tokens,
+                        label.clone(),
+                        selected,
+                    )
+                    .id(gpui::SharedString::from(format!(
+                        "ai-provider-protocol-{index}-{option_index}"
+                    )))
+                    .role(gpui::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(selected)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| {
+                        style.border_1().border_color(rgb(self.tokens.ui.accent))
+                    })
+                    .px(px(10.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.edit_settings(
+                                move |settings| {
+                                    ai_update_provider(settings, index, |provider| {
+                                        provider.insert(
+                                            "apiProtocol".into(),
+                                            serde_json::json!(protocol),
+                                        );
+                                    });
+                                },
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            this.edit_settings(
+                                move |settings| {
+                                    ai_update_provider(settings, index, |provider| {
+                                        provider.insert(
+                                            "apiProtocol".into(),
+                                            serde_json::json!(protocol),
+                                        );
+                                    });
+                                },
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .into_any_element()
+                })
+                .collect(),
+        )
+        .into_any_element()
     }
 
     pub(super) fn ai_provider_text_input_control(

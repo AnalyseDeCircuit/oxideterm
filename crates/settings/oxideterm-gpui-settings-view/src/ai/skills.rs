@@ -252,43 +252,67 @@ impl AiSkillsPage<'_> {
 
     fn ai_skill_scope_filter(&self, cx: &App) -> AnyElement {
         let selected = self.state.read(cx).skill_scope_filter;
-        let mut filters = div().flex().flex_wrap().gap(px(4.0));
-        for scope in [
+        let scopes = [
             None,
             Some(SkillScope::Workspace),
             Some(SkillScope::User),
             Some(SkillScope::Plugin),
-        ] {
-            let label = scope
-                .map(skill_scope_key)
-                .unwrap_or("settings_view.ai.skills_all");
-            filters = filters.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    &self.tokens,
-                    self.i18n.t(label),
-                    selected == scope,
-                )
-                .id(label)
-                .role(gpui::Role::Tab)
-                .aria_label(self.i18n.t(label))
-                .aria_selected(selected == scope)
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(|style| style.border_1().border_color(rgb(self.tokens.ui.accent)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.action(move |state, cx| {
+        ];
+        let specs: Vec<(Option<SkillScope>, &'static str, String)> = scopes
+            .into_iter()
+            .map(|scope| {
+                let key = scope
+                    .map(skill_scope_key)
+                    .unwrap_or("settings_view.ai.skills_all");
+                (scope, key, self.i18n.t(key))
+            })
+            .collect();
+        let active_index = specs.iter().position(|(scope, _, _)| *scope == selected);
+        let width = oxideterm_gpui_ui::tabs::spring_tabs_width(
+            &self.tokens,
+            240.0,
+            400.0,
+            specs.iter().map(|(_, _, label)| label.as_str()),
+        );
+        oxideterm_gpui_ui::tabs::spring_tabs_list(
+            &self.tokens,
+            "ai-skill-scope-filter-tabs",
+            active_index,
+            width,
+            specs
+                .into_iter()
+                .enumerate()
+                .map(|(index, (scope, key, label))| {
+                    oxideterm_gpui_ui::tabs::spring_tabs_trigger(
+                        &self.tokens,
+                        label.clone(),
+                        active_index == Some(index),
+                    )
+                    .id(key)
+                    .role(gpui::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(selected == scope)
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| {
+                        style.border_1().border_color(rgb(self.tokens.ui.accent))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.action(move |state, cx| {
+                            state.skill_scope_filter = scope;
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(self.key_action(move |state, cx| {
                         state.skill_scope_filter = scope;
                         cx.notify();
-                    }),
-                )
-                .on_key_down(self.key_action(move |state, cx| {
-                    state.skill_scope_filter = scope;
-                    cx.notify();
-                })),
-            );
-        }
-        filters.into_any_element()
+                    }))
+                    .into_any_element()
+                })
+                .collect(),
+        )
+        .into_any_element()
     }
 
     fn toggle_details(

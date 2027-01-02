@@ -270,49 +270,193 @@ impl CatalogView {
         }
     }
 
-    pub(super) fn render_session_manager_empty_view(&self, has_background: bool, cx: &App) -> Div {
+    fn render_session_manager_empty_action_chip(
+        &self,
+        id: &'static str,
+        icon: LucideIcon,
+        label: String,
+        on_activate: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let radius = if modern {
+            self.tokens.radii.modern_scaled(8.0, 10.0)
+        } else {
+            self.tokens.radii.md
+        };
+        let bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgb(theme.bg_panel)
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&self.tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let on_click = on_activate.clone();
+        let on_key = on_activate;
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |style| style.border_1().border_color(rgb(theme.accent)))
+            .h(px(30.0))
+            .px(px(11.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text_secondary))
+            .hover(move |chip| chip.bg(hover_bg).text_color(rgb(theme.text_heading)))
+            .child(Self::render_lucide_icon(icon, 13.0, rgb(theme.text_muted)))
+            .child(label)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, window, cx| {
+                    on_click(this, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    on_key(this, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn render_session_manager_empty_view(
+        &self,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let has_search = !self.session_manager.read(cx).search_query.trim().is_empty();
+        let badge_radius = if modern {
+            self.tokens.radii.modern_scaled(14.0, 16.0)
+        } else {
+            self.tokens.radii.lg
+        };
+        let badge_bg = if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
+        } else {
+            rgb(theme.bg_panel)
+        };
+        let badge_border = if modern {
+            oxideterm_gpui_ui::control_border_color(&self.tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let title = if has_search {
+            self.i18n.t_ref("sessionManager.table.no_search_results")
+        } else {
+            self.i18n.t_ref("sessionManager.table.no_connections")
+        };
+
+        let mut actions = div()
+            .mt(px(16.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(8.0));
+        if !has_search {
+            actions = actions
+                .child(self.render_session_manager_empty_action_chip(
+                    "session-manager-empty-new-connection",
+                    LucideIcon::Plus,
+                    self.i18n.t("sessionManager.toolbar.new_connection"),
+                    |this, window, cx| {
+                        this.action(
+                            CatalogAction::NewConnectionInGroup(String::new()),
+                            Some(window),
+                            cx,
+                        );
+                    },
+                    cx,
+                ))
+                .child(self.render_session_manager_empty_action_chip(
+                    "session-manager-empty-ssh-config",
+                    LucideIcon::FolderInput,
+                    self.i18n.t("settings_view.connections.ssh_config.title"),
+                    |this, _window, cx| {
+                        this.close_session_row_menus(cx);
+                        this.action(CatalogAction::OpenSshConfigImporter, None, cx);
+                    },
+                    cx,
+                ));
+            if self.host_tools {
+                actions = actions.child(self.render_session_manager_empty_action_chip(
+                    "session-manager-empty-importers",
+                    LucideIcon::Download,
+                    self.i18n.t("settings_view.connections.importers.title"),
+                    |this, window, cx| {
+                        this.close_session_row_menus(cx);
+                        this.action(CatalogAction::OpenImporters, Some(window), cx);
+                    },
+                    cx,
+                ));
+            }
+        }
+
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
-            .py_4()
+            .justify_center()
+            .px(px(24.0))
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             })
-            // Place the empty state at the upper golden-ratio point (38.2% / 61.8%).
-            .child(div().flex_basis(px(0.0)).flex_grow(1.0))
             .child(
                 div()
-                    .flex_none()
+                    .size(px(52.0))
+                    .rounded(px(badge_radius))
+                    .border_1()
+                    .border_color(badge_border)
+                    .bg(badge_bg)
                     .flex()
-                    .flex_col()
                     .items_center()
-                    .gap(px(10.0))
+                    .justify_center()
                     .child(Self::render_lucide_icon(
-                        LucideIcon::Server,
-                        28.0,
-                        rgba((theme.text_muted << 8) | 0x52),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(MANAGER_ROW_TEXT_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text))
-                            .opacity(0.74)
-                            .child(
-                                if self.session_manager.read(cx).search_query.trim().is_empty() {
-                                    self.i18n.t_ref("sessionManager.table.no_connections")
-                                } else {
-                                    self.i18n.t_ref("sessionManager.table.no_search_results")
-                                },
-                            ),
-                    ),
+                        if has_search {
+                            LucideIcon::Search
+                        } else {
+                            LucideIcon::Server
+                        },
+                        24.0,
+                        rgb(theme.text_secondary),
+                    )),
             )
-            .child(div().flex_basis(px(0.0)).flex_grow(1.618))
+            .child(
+                div()
+                    .mt(px(14.0))
+                    .text_size(px(14.5))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.text_heading))
+                    .child(title),
+            )
+            .when(!has_search, |empty| empty.child(actions))
     }
 
     pub(super) fn render_session_manager_grid_view(
@@ -4376,13 +4520,7 @@ impl CatalogView {
                             .child(self.i18n.t("sessionManager.table.no_search_results"))
                             .into_any_element()
                     } else {
-                        self.render_sidebar_empty_state(
-                            LucideIcon::Server,
-                            "session-manager-sidebar-empty-title",
-                            self.i18n.t("sessionManager.table.no_connections"),
-                            None,
-                            cx,
-                        )
+                        div().flex_1().min_h(px(0.0)).w_full().into_any_element()
                     }),
             )
             .into_any_element()

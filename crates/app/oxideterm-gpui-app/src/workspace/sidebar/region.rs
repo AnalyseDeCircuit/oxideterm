@@ -540,24 +540,8 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn render_empty_sessions_sidebar_content(
         &self,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = self.render_display_text_with_role(
-            SelectableTextRole::NonSelectable,
-            "sessions-sidebar-empty-title",
-            (),
-            self.i18n.t("sessions.tree.no_sessions"),
-            self.tokens.ui.text,
-            cx,
-        );
-        let subtitle = self.render_display_text_with_role(
-            SelectableTextRole::NonSelectable,
-            "sessions-sidebar-empty-subtitle",
-            (),
-            self.i18n.t("sessions.tree.click_to_add"),
-            self.tokens.ui.text_muted,
-            cx,
-        );
-        session_view::empty(&self.tokens, title, Some(subtitle))
+        self.render_blank_sidebar_content()
     }
 }
