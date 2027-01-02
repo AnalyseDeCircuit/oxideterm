@@ -115,6 +115,8 @@ impl IdeSurface {
         let mut options = MarkdownOptions::from_theme(&self.tokens);
         options.background_surface_active = self.runtime_settings.background_active;
         options.content_max_width = Some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
+        options.viewport_padding_x = 16.0;
+        options.viewport_padding_y = 16.0;
         options.html_details_label = self.labels.markdown_details.clone();
         options.mermaid_error_prefix = self.labels.markdown_mermaid_error.clone();
         options.mermaid_loading_label = self.labels.markdown_mermaid_loading.clone();
@@ -265,7 +267,6 @@ impl IdeSurface {
         div()
             .debug_selector(|| "ide-markdown-preview".into())
             .size_full()
-            .p_4()
             .child(
                 oxideterm_gpui_markdown::render::render_document_virtual_selectable(
                     SharedString::from(format!("ide-markdown-preview-{}", tab_id.0)),

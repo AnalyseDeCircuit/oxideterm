@@ -528,13 +528,16 @@ pub fn render_document_virtual(
 }
 
 fn effective_viewport_width(viewport_width: f32, opts: &MarkdownOptions) -> f32 {
+    let available = (viewport_width - opts.viewport_padding_x.max(0.0) * 2.0).max(0.0);
     opts.content_max_width
         .filter(|max_w| *max_w > 0.0)
-        .map_or(viewport_width, |max_w| viewport_width.min(max_w))
+        .map_or(available, |max_w| available.min(max_w))
 }
 
 fn wrap_viewport_content(content: AnyElement, opts: &MarkdownOptions) -> AnyElement {
-    match opts.content_max_width.filter(|max_w| *max_w > 0.0) {
+    let pad_x = opts.viewport_padding_x.max(0.0);
+    let pad_y = opts.viewport_padding_y.max(0.0);
+    let inner = match opts.content_max_width.filter(|max_w| *max_w > 0.0) {
         Some(max_w) => div()
             .w_full()
             .flex()
@@ -542,6 +545,16 @@ fn wrap_viewport_content(content: AnyElement, opts: &MarkdownOptions) -> AnyElem
             .child(div().w_full().max_w(px(max_w)).min_w_0().child(content))
             .into_any_element(),
         None => content,
+    };
+    if pad_x > 0.0 || pad_y > 0.0 {
+        div()
+            .w_full()
+            .px(px(pad_x))
+            .py(px(pad_y))
+            .child(inner)
+            .into_any_element()
+    } else {
+        inner
     }
 }
 
@@ -564,21 +577,23 @@ pub fn render_document_virtual_with_code_actions(
         .navigation
         .get_or_insert_with(|| scroll_handle.navigation.clone());
     let opts = &options;
+    let top_padding = opts.viewport_padding_y.max(0.0);
     let viewport_top = opts.scroll_sync.as_ref().map_or_else(
         || markdown_scroll_top_from_gpui_offset(scroll_handle.offset().y),
-        |sync| sync.begin(&layout, 0.0, scroll_handle),
+        |sync| sync.begin(&layout, 0.0, top_padding, scroll_handle),
     );
     if let Some(navigation) = &opts.navigation {
         navigation.prepare(document, &layout, opts);
     }
     let viewport_height = f32::from(scroll_handle.bounds().size.height);
+    let content_viewport_top = (viewport_top - top_padding).max(0.0);
     let content = wrap_viewport_content(
         render_document_windowed_with_code_actions(
             document,
             &layout,
             tokens,
             opts,
-            viewport_top,
+            content_viewport_top,
             viewport_height,
             MARKDOWN_VIRTUAL_OVERDRAW_PX,
             code_actions,
@@ -640,20 +655,22 @@ pub fn render_document_virtual_selectable(
         .navigation
         .get_or_insert_with(|| scroll_handle.navigation.clone());
     let opts = &options;
+    let top_padding = opts.viewport_padding_y.max(0.0);
     let viewport_top = opts.scroll_sync.as_ref().map_or_else(
         || markdown_scroll_top_from_gpui_offset(scroll_handle.offset().y),
-        |sync| sync.begin(&layout, 0.0, scroll_handle),
+        |sync| sync.begin(&layout, 0.0, top_padding, scroll_handle),
     );
     if let Some(navigation) = &opts.navigation {
         navigation.prepare(document, &layout, opts);
     }
+    let content_viewport_top = (viewport_top - top_padding).max(0.0);
     let content = wrap_viewport_content(
         render_document_windowed_selectable_with_code_actions(
             document,
             &layout,
             tokens,
             opts,
-            viewport_top,
+            content_viewport_top,
             f32::from(scroll_handle.bounds().size.height),
             MARKDOWN_VIRTUAL_OVERDRAW_PX,
             code_actions,
@@ -1487,11 +1504,11 @@ pub(crate) fn render_mermaid_header(
         .border_b_1()
         .border_color(style::code_block_header_border_color(tokens))
         .bg(style::code_block_header_bg_color(tokens, opts))
-        // Modern Mermaid blocks clip via `.clip_rounded()`; keep manual top rounding
-        // only for classic mode where overflow clipping is rectangular.
-        .when(!tokens.is_modern_shell(), |header| {
-            header.rounded_t(px(tokens.radii.md))
-        })
+        // Keep concentric top rounding on the header itself so nested Mermaid
+        // blocks still clip cleanly when GPUI's filter depth pool is exhausted.
+        .rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+            tokens.radii.md,
+        )))
         .child(
             div()
                 .text_size(style::code_label_font_size(opts))
@@ -1659,6 +1676,7 @@ fn render_code_block_shell(
                 .whitespace_nowrap()
                 .restrict_scroll_to_axis()
                 .overflow_x_scrollbar()
+                .horizontal_scrollbar_inset(if footer.is_none() { block_radius } else { 0.0 })
                 .p(px(opts.code_block_padding))
                 .text_size(style::code_font_size(opts))
                 .line_height(relative(1.5))
@@ -1706,13 +1724,11 @@ fn render_code_block_header(
             style::code_block_header_border_color(tokens)
         })
         .bg(style::code_block_header_bg_color(tokens, opts))
-        // Modern code blocks clip via `.clip_rounded()`; keep manual top rounding
-        // only for classic mode where overflow clipping is rectangular.
-        .when(!modern, |header| {
-            header.rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-                block_radius,
-            )))
-        })
+        // Keep concentric top rounding on the header itself so code blocks nested
+        // inside tables or callouts stay cleanly rounded past MAX_FILTER_DEPTH.
+        .rounded_t(px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+            block_radius,
+        )))
         .child(
             div()
                 .text_size(style::code_label_font_size(opts))
@@ -1896,13 +1912,6 @@ impl RenderOnce for TableCopyAction {
             |_, _| CodeCopyState::default(),
         );
         let copied = state.read(cx).copied;
-        let light = self.tokens.ui.is_light();
-        let modern = self.tokens.is_modern_shell();
-        let surface_hex = if light {
-            self.tokens.ui.bg_card
-        } else {
-            self.tokens.ui.bg_elevated
-        };
         let (icon, label, base_color, hover_color) = if copied {
             let success = style::hex_to_hsla(self.tokens.ui.success);
             (
@@ -1920,8 +1929,7 @@ impl RenderOnce for TableCopyAction {
             )
         };
         let table_markdown = self.table_markdown;
-        let inset = if self.opts.compact_tables { 2.0 } else { 4.0 };
-        let pill = render_code_action_button(
+        let button = render_code_action_button(
             Some(icon),
             label,
             base_color,
@@ -1929,14 +1937,6 @@ impl RenderOnce for TableCopyAction {
             &self.tokens,
             &self.opts,
         )
-        .border_1()
-        .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
-        .bg(gpui::rgba(
-            (surface_hex << 8) | if light { 0xeb } else { 0xe6 },
-        ))
-        .when(modern, |btn| {
-            btn.shadow(oxideterm_gpui_ui::modern_control_shadow(&self.tokens))
-        })
         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(table_markdown.to_string()));
             state.update(cx, |state, cx| state.mark_copied(cx));
@@ -1944,14 +1944,15 @@ impl RenderOnce for TableCopyAction {
         });
 
         div()
-            .absolute()
-            .top(px(inset))
-            .right(px(inset))
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_end()
             .when(!copied, |wrap| {
-                wrap.opacity(0.0)
+                wrap.opacity(0.75)
                     .group_hover(self.group, |style| style.opacity(1.0))
             })
-            .child(pill)
+            .child(button)
     }
 }
 
@@ -2195,46 +2196,54 @@ fn render_blockquote_shell(
     opts: &MarkdownOptions,
     body: AnyElement,
 ) -> AnyElement {
-    let modern = tokens.is_modern_shell();
-    let is_callout = kind.is_some();
     let accent = callout_color(kind, tokens);
-    let bg = style::blockquote_bg_color(is_callout, accent, tokens, opts);
+    if let Some(kind) = kind {
+        let modern = tokens.is_modern_shell();
+        let bg = style::blockquote_bg_color(true, accent, tokens, opts);
+        return div()
+            .w_full()
+            .min_w_0()
+            .bg(bg)
+            .border_1()
+            .border_color(style::callout_outer_border_color(accent))
+            .rounded(px(if modern {
+                tokens.radii.modern_scaled(10.0, 14.0)
+            } else {
+                tokens.radii.md
+            }))
+            .px(px(opts.code_block_padding))
+            .py(px(10.0))
+            .flex()
+            .flex_col()
+            .child(render_callout_label(kind, accent, opts))
+            .child(body)
+            .into_any_element();
+    }
+
+    // Plain blockquotes render a lightweight pill-capped vertical rail without
+    // an enclosing card or `.clip_rounded()` so nested quotes stay clean and
+    // consistent at any depth.
     div()
         .w_full()
         .min_w_0()
-        .overflow_hidden()
-        .bg(bg)
-        .rounded(px(if modern {
-            tokens.radii.modern_scaled(10.0, 16.0)
-        } else {
-            tokens.radii.md
-        }))
-        .when(modern, |el| el.clip_rounded())
-        .when(is_callout, |el| {
-            el.border_1()
-                .border_color(style::callout_outer_border_color(accent))
-        })
         .flex()
         .flex_row()
+        .items_stretch()
         .child(
-            // Paint the left accent stripe as its own element so a callout's
-            // faint outer border colour stays distinct from the solid accent bar.
             div()
-                .w(px(opts.blockquote_border_width))
+                .w(px(opts.blockquote_border_width.max(3.0)))
                 .flex_shrink_0()
+                .my(px(2.0))
+                .rounded_full()
                 .bg(accent),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .px(px(opts.code_block_padding))
-                .py(px(10.0))
-                .flex()
-                .flex_col()
-                .when_some(kind, |content, kind| {
-                    content.child(render_callout_label(kind, accent, opts))
-                })
+                .pl(px(14.0))
+                .py(px(2.0))
+                .opacity(0.88)
                 .child(body),
         )
         .into_any_element()
@@ -2446,13 +2455,14 @@ fn render_selectable_table(
     let modern = tokens.is_modern_shell();
     let compact = opts.compact_tables;
     let has_body_rows = !rows.is_empty();
-    let outer_table_radius = px(if modern {
+    let outer_table_radius_px = if modern {
         tokens.radii.lg
     } else {
         tokens.radii.md
-    });
-    let classic_inner_table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
-        tokens.radii.md,
+    };
+    let outer_table_radius = px(outer_table_radius_px);
+    let inner_table_radius = px(oxideterm_gpui_ui::modal::rounded_shell_child_radius(
+        outer_table_radius_px,
     ));
     let cell_divider = style::table_cell_divider_color(tokens);
     let compact_hairline = oxideterm_gpui_ui::hairline_divider_color(tokens, false);
@@ -2475,13 +2485,11 @@ fn render_selectable_table(
         .when(!compact, |row| row.bg(style::table_header_bg(tokens)))
         .border_b_1()
         .border_color(style::table_border_color(tokens))
-        // Modern tables clip via `.clip_rounded()`; keep manual row corner radii
-        // only for classic mode where overflow clipping is rectangular.
-        .when(!modern && !compact, |row| {
-            row.rounded_t(classic_inner_table_radius)
-                .when(!has_body_rows, |row| {
-                    row.rounded_b(classic_inner_table_radius)
-                })
+        // Keep concentric row corner radii in both shells so nested tables stay
+        // cleanly rounded even when GPUI's filter depth pool is exhausted.
+        .when(!compact, |row| {
+            row.rounded_t(inner_table_radius)
+                .when(!has_body_rows, |row| row.rounded_b(inner_table_radius))
         })
         .children((0..col_count).map(|ci| {
             let cell: &[Block] = headers.get(ci).map(|v| v.as_slice()).unwrap_or(&[]);
@@ -2543,8 +2551,8 @@ fn render_selectable_table(
             .when(ri + 1 != rows.len(), |row| {
                 row.border_b_1().border_color(row_border_color)
             })
-            .when(!modern && !compact && ri + 1 == rows.len(), |row| {
-                row.rounded_b(classic_inner_table_radius)
+            .when(!compact && ri + 1 == rows.len(), |row| {
+                row.rounded_b(inner_table_radius)
             })
             .children((0..col_count).map(|ci| {
                 let cell: &[Block] = row.get(ci).map(|v| v.as_slice()).unwrap_or(&[]);
@@ -2609,6 +2617,11 @@ fn render_selectable_table(
         .min_w_0()
         .restrict_scroll_to_axis()
         .overflow_x_scrollbar()
+        .horizontal_scrollbar_inset(if !compact {
+            f32::from(outer_table_radius)
+        } else {
+            0.0
+        })
         .child(
             div()
                 .w_full()
@@ -2637,10 +2650,11 @@ fn render_selectable_table(
 
     div()
         .group(table_group.clone())
-        .relative()
         .w_full()
         .min_w_0()
-        .child(table_scroller)
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
         .when(!table_markdown.is_empty(), |wrapper| {
             wrapper.child(TableCopyAction {
                 key: SharedString::from(path.to_string()),
@@ -2650,6 +2664,7 @@ fn render_selectable_table(
                 opts: opts.clone(),
             })
         })
+        .child(table_scroller)
         .into_any_element()
 }
 
@@ -3659,10 +3674,17 @@ fn flat_text(
 fn heading_anchor(id: &str, opts: &MarkdownOptions) -> AnyElement {
     let id = id.to_string();
     let navigation = opts.navigation.clone();
+    let scroll_sync = opts.scroll_sync.clone();
     gpui::canvas(
         move |bounds, window, cx| {
             if let Some(navigation) = navigation {
-                navigation.measure(&id, f32::from(bounds.origin.y), window, cx);
+                navigation.measure(
+                    &id,
+                    f32::from(bounds.origin.y),
+                    scroll_sync.as_ref(),
+                    window,
+                    cx,
+                );
             }
         },
         |_, _, _, _| {},
@@ -3676,8 +3698,11 @@ fn heading_anchor(id: &str, opts: &MarkdownOptions) -> AnyElement {
 
 fn open_markdown_link(url: &str, opts: &MarkdownOptions, window: &mut Window, cx: &mut App) {
     if url.starts_with('#') {
-        if let Some(navigation) = &opts.navigation {
-            navigation.open(url, window);
+        if let Some(navigation) = &opts.navigation
+            && navigation.open(url, window)
+            && let Some(scroll_sync) = &opts.scroll_sync
+        {
+            scroll_sync.user_input();
         }
     } else if let Some(resolved) = resolved_link_url(url, opts) {
         cx.open_url(&resolved);

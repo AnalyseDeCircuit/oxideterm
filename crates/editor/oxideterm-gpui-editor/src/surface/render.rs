@@ -1648,10 +1648,10 @@ impl TextEditorView {
         div()
             .debug_selector(|| "editor-caret".into())
             .absolute()
-            .top(px(self.metrics.line_height * 0.11))
+            .top_0()
             .left(px(left))
             .w(px(CM_CURSOR_WIDTH))
-            .h(px(self.metrics.line_height * 0.78))
+            .h(px(self.metrics.line_height))
             .bg(rgb(self.appearance.accent_hex))
     }
 

@@ -45,14 +45,9 @@ pub(crate) struct HtmlDisclosure {
 
 impl RenderOnce for HtmlDisclosure {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window
-            .use_keyed_state(
-                gpui::SharedString::from(format!("html-details-state:{}", self.id)),
-                cx,
-                |_, _| self.state.clone(),
-            )
-            .read(cx)
-            .clone();
+        // Read the live DisclosureState owned by the document layout directly so
+        // programmatic fragment navigation and re-parsed documents stay in sync.
+        let state = self.state;
         let open = state.is_open(&self.id, self.default_open);
         let focus = window
             .use_keyed_state(

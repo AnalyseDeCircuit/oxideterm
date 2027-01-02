@@ -8,6 +8,8 @@ impl SftpDialogView {
     ) -> AnyElement {
         let mut opts = self.markdown_options.clone();
         opts.content_max_width = Some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
+        opts.viewport_padding_x = 16.0;
+        opts.viewport_padding_y = 16.0;
         let (preview_pane, preview_path) = {
             let sftp_view = self.sftp_view().read(cx);
             (sftp_view.preview_pane, sftp_view.preview_path.clone())
@@ -47,7 +49,6 @@ impl SftpDialogView {
         let code_actions = &self.markdown_actions;
         div()
             .size_full()
-            .p(px(16.0))
             .child(
                 oxideterm_gpui_markdown::render::render_document_virtual_with_code_actions(
                     "sftp-preview-markdown-virtual",

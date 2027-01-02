@@ -98,6 +98,8 @@ impl SettingsMarkdownDialog<'_> {
         self.options.block_gap = 12.0;
         // Scale down headings slightly inside the modal sheet so H1/H2 feel balanced.
         self.options.heading_font_scales = [1.5, 1.28, 1.12, 1.0, 0.92, 0.88];
+        self.options.viewport_padding_x = 28.0;
+        self.options.viewport_padding_y = 20.0;
         let options = self.options;
         let backdrop = dismissible_dialog_backdrop().on_mouse_down(MouseButton::Left, {
             let finish = finish.clone();
@@ -187,8 +189,6 @@ impl SettingsMarkdownDialog<'_> {
                         .when(!modern, |body| {
                             body.rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
                         })
-                        .px(px(28.0))
-                        .py(px(20.0))
                         .bg(rgb(self.tokens.ui.bg_card))
                         .text_color(rgb(self.tokens.ui.text))
                         .child(render_document_virtual_with_code_actions(

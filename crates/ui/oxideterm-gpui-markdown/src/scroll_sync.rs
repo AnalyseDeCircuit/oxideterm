@@ -91,6 +91,7 @@ impl MarkdownScrollSync {
         &self,
         layout: &MarkdownBlockLayout,
         gap: f32,
+        top_padding: f32,
         scroll: &ScrollHandle,
     ) -> f32 {
         let mut state = self.0.borrow_mut();
@@ -101,7 +102,7 @@ impl MarkdownScrollSync {
         state.layout_id = layout_id;
         state.sequence += 1;
         state.geometry.clear();
-        let mut top = 0.0;
+        let mut top = top_padding;
         let mut target = None;
         if state.pending
             && let Some(anchor) = state.anchor
@@ -139,7 +140,7 @@ impl MarkdownScrollSync {
         }
         if let Some(target) = target {
             let viewport = f32::from(scroll.bounds().size.height);
-            let maximum = (top - gap - viewport).max(0.0);
+            let maximum = (top + top_padding - gap - viewport).max(0.0);
             let anchor = state.anchor.unwrap();
             let target = if anchor.at_start {
                 0.0
@@ -238,6 +239,7 @@ impl MarkdownScrollSync {
             .last_offset
             .is_some_and(|last| (last - offset).abs() > 0.5);
         if state.user_input || (moved && !state.pending && !layout_changed) {
+            let had_user_input = state.user_input;
             state.user_input = false;
             state.pending = false;
             if let Some(position) = position_at_y(&geometry, offset) {
@@ -255,6 +257,10 @@ impl MarkdownScrollSync {
                 if moved && let Some(callback) = callback {
                     callback(anchor, window, cx);
                 }
+                return;
+            }
+            if had_user_input {
+                state.last_offset = Some(offset);
                 return;
             }
         }

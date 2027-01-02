@@ -137,7 +137,7 @@ pub fn code_block_border_color(tokens: &ThemeTokens) -> Hsla {
 
 pub fn code_block_header_bg_color(tokens: &ThemeTokens, opts: &MarkdownOptions) -> Hsla {
     let mut c = background_surface_color(tokens.ui.bg_elevated, opts);
-    if !opts.background_surface_active {
+    if !opts.background_surface_active && !oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
         c.a = 0.65;
     }
     c
@@ -145,7 +145,7 @@ pub fn code_block_header_bg_color(tokens: &ThemeTokens, opts: &MarkdownOptions) 
 
 fn background_surface_color(color: u32, opts: &MarkdownOptions) -> Hsla {
     let mut color = hex_to_hsla(color);
-    if opts.background_surface_active {
+    if opts.background_surface_active || oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
         color.a = BACKGROUND_SURFACE_CODE_ALPHA;
     }
     color
@@ -262,7 +262,7 @@ pub fn table_cell_divider_color(tokens: &ThemeTokens) -> Hsla {
 /// Background colour for inline code spans (semantically separate from code blocks).
 pub fn inline_code_bg_color(tokens: &ThemeTokens, opts: &MarkdownOptions) -> Hsla {
     let mut c = background_surface_color(tokens.ui.bg_elevated, opts);
-    if !opts.background_surface_active {
+    if !opts.background_surface_active && !oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
         c.a = 0.85;
     }
     c

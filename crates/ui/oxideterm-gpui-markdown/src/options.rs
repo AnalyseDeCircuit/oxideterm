@@ -86,6 +86,14 @@ pub struct MarkdownOptions {
     /// scrollable viewport.
     pub content_max_width: Option<f32>,
 
+    /// Horizontal padding applied inside the scrollable virtual viewport so
+    /// the overlay scrollbar stays flush with the pane edge without overlapping
+    /// document content.
+    pub viewport_padding_x: f32,
+
+    /// Vertical padding applied inside the scrollable virtual viewport.
+    pub viewport_padding_y: f32,
+
     /// Base directory used to resolve relative image paths.
     pub image_base_dir: Option<PathBuf>,
 
@@ -175,6 +183,8 @@ impl MarkdownOptions {
             image_cache_id: MARKDOWN_IMAGE_CACHE_ID,
             max_image_width: metrics.markdown_max_image_width,
             content_max_width: None,
+            viewport_padding_x: 0.0,
+            viewport_padding_y: 0.0,
             image_base_dir: None,
             allowed_link_schemes: vec!["http", "https", "mailto", "file"],
             allowed_image_schemes: vec!["http", "https", "file", "data"],

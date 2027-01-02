@@ -1008,6 +1008,8 @@ impl Render for KnowledgeDocumentEditor {
         options.background_surface_active = self.has_background_image;
         options.content_max_width = (self.mode == KnowledgeEditorMode::Preview)
             .then_some(oxideterm_gpui_markdown::MARKDOWN_PREVIEW_MAX_WIDTH);
+        options.viewport_padding_x = KNOWLEDGE_PREVIEW_PADDING;
+        options.viewport_padding_y = KNOWLEDGE_PREVIEW_PADDING;
         options.navigation = Some(self.preview_navigation.clone());
         options.scroll_sync = Some(self.preview_scroll.scroll_sync.clone());
         options.code_block_padding = self.tokens.spacing.two;
@@ -1064,11 +1066,8 @@ impl Render for KnowledgeDocumentEditor {
                     })
                     .child(div().flex_1().min_h_0().child(self.editor.clone()));
                 let preview_pane = if preview && self.is_markdown {
-                    div()
-                        .size_full()
-                        .min_h_0()
-                        .p(px(KNOWLEDGE_PREVIEW_PADDING))
-                        .child(if let Some(document) = self.preview_document.as_ref() {
+                    div().size_full().min_h_0().child(
+                        if let Some(document) = self.preview_document.as_ref() {
                             let mut order = 0;
                             oxideterm_gpui_markdown::render::render_document_virtual_selectable(
                                 preview_id,
@@ -1091,11 +1090,13 @@ impl Render for KnowledgeDocumentEditor {
                             )
                         } else {
                             div()
+                                .p(px(KNOWLEDGE_PREVIEW_PADDING))
                                 .text_size(px(self.tokens.metrics.ui_text_sm))
                                 .text_color(rgb(self.tokens.ui.text_muted))
                                 .child(self.labels.loading.clone())
                                 .into_any_element()
-                        })
+                        },
+                    )
                 } else {
                     div()
                 };

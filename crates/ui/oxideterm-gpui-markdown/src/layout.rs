@@ -23,6 +23,7 @@ const CODE_AVERAGE_CHAR_WIDTH: f32 = 0.6;
 const CODE_LINE_HEIGHT: f32 = 1.5;
 const HEADING_LINE_HEIGHT: f32 = 1.25;
 const TABLE_ROW_EXTRA: f32 = 10.0;
+const TABLE_TOOLBAR_HEIGHT: f32 = 24.0;
 const MIN_BLOCK_HEIGHT: f32 = 18.0;
 const LINE_BREAK_ESTIMATED_TEXT_LEN: usize = 128;
 
@@ -170,7 +171,7 @@ impl RowLayout {
                         .map(|row| size(px(0.), px(height(row))))
                         .collect(),
                     0.,
-                    height(headers),
+                    height(headers) + TABLE_TOOLBAR_HEIGHT,
                 )
             }
             Block::UnorderedList { items } | Block::OrderedList { items, .. }
@@ -595,7 +596,10 @@ fn estimate_block_height(block: &Block, opts: &MarkdownOptions) -> f32 {
                     .fold(opts.base_font_size * BODY_LINE_HEIGHT, f32::max)
                     + TABLE_ROW_EXTRA
             };
-            row_height(headers) + rows.iter().map(|row| row_height(row)).sum::<f32>() + 2.0
+            TABLE_TOOLBAR_HEIGHT
+                + row_height(headers)
+                + rows.iter().map(|row| row_height(row)).sum::<f32>()
+                + 2.0
         }
     }
     .max(MIN_BLOCK_HEIGHT)

@@ -7,9 +7,11 @@ impl FileManagerView {
         source_path: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let opts = self
+        let mut opts = self
             .localized_markdown_options()
             .with_source_path(source_path);
+        opts.viewport_padding_x = 16.0;
+        opts.viewport_padding_y = 16.0;
         let code_actions = self.markdown_mermaid_actions(cx);
         let (document, markdown_scroll) = self.file_manager.update(cx, |state, cx| {
             let owner = state
@@ -37,7 +39,6 @@ impl FileManagerView {
         };
         div()
             .size_full()
-            .p(px(16.0))
             .child(
                 oxideterm_gpui_markdown::render::render_document_virtual_with_code_actions(
                     "file-manager-preview-markdown-virtual",

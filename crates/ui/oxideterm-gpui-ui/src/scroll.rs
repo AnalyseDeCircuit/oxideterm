@@ -191,7 +191,25 @@ struct ScrollbarDragState {
     on_scroll: Option<Rc<dyn Fn()>>,
     scroll_handle: ScrollbarHandle,
     axis: ScrollbarAxis,
+    start_inset: f32,
+    end_inset: f32,
     grab_offset: Rc<Cell<f32>>,
+}
+
+fn clamped_track_insets(viewport_length: f32, start_inset: f32, end_inset: f32) -> (f32, f32) {
+    let start = start_inset.max(0.0);
+    let end = end_inset.max(0.0);
+    let total = start + end;
+    if total <= 0.0 || viewport_length <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let max_total = (viewport_length - 16.0).max(0.0);
+    if total <= max_total {
+        (start, end)
+    } else {
+        let scale = max_total / total;
+        (start * scale, end * scale)
+    }
 }
 
 fn scroll_position_from_handle_offset(offset: f32, max_offset: f32) -> f32 {
@@ -199,28 +217,43 @@ fn scroll_position_from_handle_offset(offset: f32, max_offset: f32) -> f32 {
     (-offset).clamp(0.0, max_offset)
 }
 
-fn scrollbar_geometry(
+fn scrollbar_geometry_for_track(
     viewport_length: f32,
+    track_length: f32,
     max_offset: f32,
     scroll_position: f32,
 ) -> Option<ScrollbarGeometry> {
-    if viewport_length <= 0.0 || max_offset <= 0.0 {
+    if viewport_length <= 0.0 || track_length <= 0.0 || max_offset <= 0.0 {
         return None;
     }
     let content_length = viewport_length + max_offset;
     // Compact scroll surfaces can be shorter than the preferred thumb size.
     // Cap the minimum first so `clamp` always receives an ordered range.
-    let minimum_thumb_length = SCROLLBAR_MIN_THUMB_LENGTH.min(viewport_length);
-    let thumb_length = (viewport_length / content_length * viewport_length)
-        .clamp(minimum_thumb_length, viewport_length);
-    let thumb_travel = (viewport_length - thumb_length).max(0.0);
+    let minimum_thumb_length = SCROLLBAR_MIN_THUMB_LENGTH.min(track_length);
+    let thumb_length =
+        (viewport_length / content_length * track_length).clamp(minimum_thumb_length, track_length);
+    let thumb_travel = (track_length - thumb_length).max(0.0);
     let thumb_start = scroll_position.clamp(0.0, max_offset) / max_offset * thumb_travel;
     Some(ScrollbarGeometry {
-        viewport_length,
+        viewport_length: track_length,
         max_offset,
         thumb_length,
         thumb_start,
     })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn scrollbar_geometry(
+    viewport_length: f32,
+    max_offset: f32,
+    scroll_position: f32,
+) -> Option<ScrollbarGeometry> {
+    scrollbar_geometry_for_track(
+        viewport_length,
+        viewport_length,
+        max_offset,
+        scroll_position,
+    )
 }
 
 fn scroll_position_for_thumb_start(thumb_start: f32, geometry: ScrollbarGeometry) -> f32 {
@@ -269,10 +302,15 @@ impl ScrollbarDragState {
             ),
             ScrollbarAxis::Both => return,
         };
-        let Some(geometry) = scrollbar_geometry(viewport_length, maximum, 0.0) else {
+        let (start_inset, end_inset) =
+            clamped_track_insets(viewport_length, self.start_inset, self.end_inset);
+        let track_length = (viewport_length - start_inset - end_inset).max(0.0);
+        let Some(geometry) =
+            scrollbar_geometry_for_track(viewport_length, track_length, maximum, 0.0)
+        else {
             return;
         };
-        let thumb_start = pointer_position - track_start - self.grab_offset.get();
+        let thumb_start = pointer_position - (track_start + start_inset) - self.grab_offset.get();
         let scroll_position = scroll_position_for_thumb_start(thumb_start, geometry);
         let current = self.scroll_handle.offset();
         let next = match self.axis {
@@ -373,6 +411,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     element: E,
     axis: ScrollbarAxis,
     vertical_right_inset: f32,
+    horizontal_end_inset: f32,
     external_scroll_handle: Option<ScrollHandle>,
     stop_scroll_propagation: bool,
 }
@@ -388,6 +427,7 @@ where
             element,
             axis,
             vertical_right_inset: 0.0,
+            horizontal_end_inset: 0.0,
             external_scroll_handle: None,
             stop_scroll_propagation: false,
         }
@@ -412,6 +452,13 @@ where
     /// outside an overlaid right-edge resize hotzone.
     pub fn vertical_scrollbar_right_inset(mut self, inset: f32) -> Self {
         self.vertical_right_inset = inset.max(0.0);
+        self
+    }
+
+    /// Insets the left and right ends of a horizontal scrollbar so its track
+    /// stays on the straight bottom segment of a rounded parent shell.
+    pub fn horizontal_scrollbar_inset(mut self, inset: f32) -> Self {
+        self.horizontal_end_inset = inset.max(0.0);
         self
     }
 }
@@ -489,6 +536,16 @@ where
         } else {
             None
         };
+        let rem_size = window.rem_size();
+        let corner_px = |radius: Option<gpui::AbsoluteLength>| {
+            radius.map_or(0.0, |len| f32::from(len.to_pixels(rem_size)).max(0.0))
+        };
+        let vertical_top_inset = corner_px(style.corner_radii.top_right);
+        let vertical_bottom_inset = corner_px(style.corner_radii.bottom_right);
+        let horizontal_left_inset =
+            corner_px(style.corner_radii.bottom_left).max(self.horizontal_end_inset);
+        let horizontal_right_inset =
+            corner_px(style.corner_radii.bottom_right).max(self.horizontal_end_inset);
         *root.style() = style;
         root.style()
             .position
@@ -540,7 +597,9 @@ where
             Scrollbar::new(&scroll_handle)
                 .id("scrollbar")
                 .axis(self.axis)
-                .right_inset(self.vertical_right_inset),
+                .right_inset(self.vertical_right_inset)
+                .vertical_end_insets(vertical_top_inset, vertical_bottom_inset)
+                .horizontal_end_insets(horizontal_left_inset, horizontal_right_inset),
         )
     }
 }
@@ -559,6 +618,10 @@ pub struct Scrollbar {
     scroll_handle: ScrollbarHandle,
     axis: ScrollbarAxis,
     right_inset: f32,
+    vertical_top_inset: f32,
+    vertical_bottom_inset: f32,
+    horizontal_left_inset: f32,
+    horizontal_right_inset: f32,
 }
 
 impl Scrollbar {
@@ -569,6 +632,10 @@ impl Scrollbar {
             scroll_handle: ScrollbarHandle::Scroll(scroll_handle.clone()),
             axis: ScrollbarAxis::Vertical,
             right_inset: 0.0,
+            vertical_top_inset: 0.0,
+            vertical_bottom_inset: 0.0,
+            horizontal_left_inset: 0.0,
+            horizontal_right_inset: 0.0,
         }
     }
 
@@ -579,6 +646,10 @@ impl Scrollbar {
             scroll_handle: ScrollbarHandle::List(state.clone()),
             axis: ScrollbarAxis::Vertical,
             right_inset: 0.0,
+            vertical_top_inset: 0.0,
+            vertical_bottom_inset: 0.0,
+            horizontal_left_inset: 0.0,
+            horizontal_right_inset: 0.0,
         }
     }
 
@@ -599,6 +670,18 @@ impl Scrollbar {
         self
     }
 
+    pub fn vertical_end_insets(mut self, top: f32, bottom: f32) -> Self {
+        self.vertical_top_inset = top.max(0.0);
+        self.vertical_bottom_inset = bottom.max(0.0);
+        self
+    }
+
+    pub fn horizontal_end_insets(mut self, left: f32, right: f32) -> Self {
+        self.horizontal_left_inset = left.max(0.0);
+        self.horizontal_right_inset = right.max(0.0);
+        self
+    }
+
     pub fn on_vertical_scroll(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_scroll = Some(Rc::new(callback));
         self
@@ -612,12 +695,18 @@ impl RenderOnce for Scrollbar {
                 self.id,
                 &self.scroll_handle,
                 self.right_inset,
+                self.vertical_top_inset,
+                self.vertical_bottom_inset,
                 self.on_scroll,
                 window,
             ),
-            ScrollbarAxis::Horizontal => {
-                render_horizontal_scrollbar(self.id, &self.scroll_handle, window)
-            }
+            ScrollbarAxis::Horizontal => render_horizontal_scrollbar(
+                self.id,
+                &self.scroll_handle,
+                self.horizontal_left_inset,
+                self.horizontal_right_inset,
+                window,
+            ),
             ScrollbarAxis::Both => div()
                 .id(self.id)
                 .absolute()
@@ -629,12 +718,16 @@ impl RenderOnce for Scrollbar {
                     "vertical-scrollbar",
                     &self.scroll_handle,
                     self.right_inset,
+                    self.vertical_top_inset,
+                    self.vertical_bottom_inset,
                     self.on_scroll,
                     window,
                 ))
                 .child(render_horizontal_scrollbar(
                     "horizontal-scrollbar",
                     &self.scroll_handle,
+                    self.horizontal_left_inset,
+                    self.horizontal_right_inset,
                     window,
                 ))
                 .into_any_element(),
@@ -646,6 +739,8 @@ fn render_vertical_scrollbar(
     id: impl Into<ElementId>,
     scroll_handle: &ScrollbarHandle,
     right_inset: f32,
+    top_inset: f32,
+    bottom_inset: f32,
     on_scroll: Option<Rc<dyn Fn()>>,
     window: &mut Window,
 ) -> AnyElement {
@@ -654,7 +749,12 @@ fn render_vertical_scrollbar(
     let max_offset_y = f32::from(scroll_handle.max_offset().y);
     let scroll_position =
         scroll_position_from_handle_offset(f32::from(scroll_handle.offset().y), max_offset_y);
-    let Some(geometry) = scrollbar_geometry(viewport_height, max_offset_y, scroll_position) else {
+    let (clamped_top, clamped_bottom) =
+        clamped_track_insets(viewport_height, top_inset, bottom_inset);
+    let track_height = (viewport_height - clamped_top - clamped_bottom).max(0.0);
+    let Some(geometry) =
+        scrollbar_geometry_for_track(viewport_height, track_height, max_offset_y, scroll_position)
+    else {
         return div().id(id).into_any_element();
     };
     let base_color = window.text_style().color;
@@ -666,6 +766,8 @@ fn render_vertical_scrollbar(
         on_scroll: on_scroll.clone(),
         scroll_handle: scroll_handle.clone(),
         axis: ScrollbarAxis::Vertical,
+        start_inset: top_inset,
+        end_inset: bottom_inset,
         grab_offset: Rc::new(Cell::new(0.0)),
     };
 
@@ -677,26 +779,32 @@ fn render_vertical_scrollbar(
         .id(id)
         .group("vertical-scrollbar-track")
         .absolute()
-        .top_0()
+        .top(px(clamped_top))
         .right(px(right_inset))
-        .bottom_0()
+        .bottom(px(clamped_bottom))
         .w(px(SCROLLBAR_LAYER_WIDTH))
         .cursor_pointer()
         .hover(move |track| track.bg(track_hover_color))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             let bounds = track_handle.bounds();
+            let viewport_height = f32::from(bounds.size.height);
             let max_offset = f32::from(track_handle.max_offset().y);
             let current = track_handle.offset();
             let scroll_position =
                 scroll_position_from_handle_offset(f32::from(current.y), max_offset);
-            let Some(current_geometry) =
-                scrollbar_geometry(f32::from(bounds.size.height), max_offset, scroll_position)
-            else {
+            let (start, end) = clamped_track_insets(viewport_height, top_inset, bottom_inset);
+            let track_height = (viewport_height - start - end).max(0.0);
+            let Some(current_geometry) = scrollbar_geometry_for_track(
+                viewport_height,
+                track_height,
+                max_offset,
+                scroll_position,
+            ) else {
                 return;
             };
             let Some(target) = scroll_position_for_track_click(
                 f32::from(event.position.y),
-                f32::from(bounds.top()),
+                f32::from(bounds.top()) + start,
                 current_geometry,
             ) else {
                 return;
@@ -749,6 +857,8 @@ fn render_vertical_scrollbar(
 fn render_horizontal_scrollbar(
     id: impl Into<ElementId>,
     scroll_handle: &ScrollbarHandle,
+    left_inset: f32,
+    right_inset: f32,
     window: &mut Window,
 ) -> AnyElement {
     let bounds = scroll_handle.bounds();
@@ -756,7 +866,12 @@ fn render_horizontal_scrollbar(
     let max_offset_x = f32::from(scroll_handle.max_offset().x);
     let scroll_position =
         scroll_position_from_handle_offset(f32::from(scroll_handle.offset().x), max_offset_x);
-    let Some(geometry) = scrollbar_geometry(viewport_width, max_offset_x, scroll_position) else {
+    let (clamped_left, clamped_right) =
+        clamped_track_insets(viewport_width, left_inset, right_inset);
+    let track_width = (viewport_width - clamped_left - clamped_right).max(0.0);
+    let Some(geometry) =
+        scrollbar_geometry_for_track(viewport_width, track_width, max_offset_x, scroll_position)
+    else {
         return div().id(id).into_any_element();
     };
     let base_color = window.text_style().color;
@@ -768,6 +883,8 @@ fn render_horizontal_scrollbar(
         on_scroll: None,
         scroll_handle: scroll_handle.clone(),
         axis: ScrollbarAxis::Horizontal,
+        start_inset: left_inset,
+        end_inset: right_inset,
         grab_offset: Rc::new(Cell::new(0.0)),
     };
 
@@ -776,26 +893,32 @@ fn render_horizontal_scrollbar(
         .id(id)
         .group("horizontal-scrollbar-track")
         .absolute()
-        .left_0()
-        .right_0()
+        .left(px(clamped_left))
+        .right(px(clamped_right))
         .bottom_0()
         .h(px(SCROLLBAR_LAYER_WIDTH))
         .cursor_pointer()
         .hover(move |track| track.bg(track_hover_color))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             let bounds = track_handle.bounds();
+            let viewport_width = f32::from(bounds.size.width);
             let max_offset = f32::from(track_handle.max_offset().x);
             let current = track_handle.offset();
             let scroll_position =
                 scroll_position_from_handle_offset(f32::from(current.x), max_offset);
-            let Some(current_geometry) =
-                scrollbar_geometry(f32::from(bounds.size.width), max_offset, scroll_position)
-            else {
+            let (start, end) = clamped_track_insets(viewport_width, left_inset, right_inset);
+            let track_width = (viewport_width - start - end).max(0.0);
+            let Some(current_geometry) = scrollbar_geometry_for_track(
+                viewport_width,
+                track_width,
+                max_offset,
+                scroll_position,
+            ) else {
                 return;
             };
             let Some(target) = scroll_position_for_track_click(
                 f32::from(event.position.x),
-                f32::from(bounds.left()),
+                f32::from(bounds.left()) + start,
                 current_geometry,
             ) else {
                 return;

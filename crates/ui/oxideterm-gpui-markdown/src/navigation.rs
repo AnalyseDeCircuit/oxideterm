@@ -69,7 +69,7 @@ impl MarkdownNavigation {
         ));
         state.offsets.clear();
         state.ancestors.clear();
-        let mut top = 0.0;
+        let mut top = opts.viewport_padding_y.max(0.0);
         for (block, size) in document.blocks.iter().zip(layout.item_sizes().iter()) {
             register_targets(block, top, &[], &mut state);
             top += f32::from(size.height);
@@ -82,28 +82,42 @@ impl MarkdownNavigation {
         }
     }
 
-    pub(crate) fn open(&self, fragment: &str, window: &mut Window) {
+    pub(crate) fn open(&self, fragment: &str, window: &mut Window) -> bool {
         let Some(encoded) = fragment.strip_prefix('#') else {
-            return;
+            return false;
         };
         let Some(id) = decode_fragment(encoded) else {
-            return;
+            return false;
         };
         let mut state = self.state.borrow_mut();
         if let Some(top) = state.select_target(&id) {
             self.scroll.set_offset(point(px(0.0), px(-top)));
             window.refresh();
+            true
+        } else {
+            false
         }
     }
 
-    pub(crate) fn measure(&self, id: &str, y: f32, window: &mut Window, cx: &mut App) {
+    pub(crate) fn measure(
+        &self,
+        id: &str,
+        y: f32,
+        scroll_sync: Option<&crate::scroll_sync::MarkdownScrollSync>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let top = y - f32::from(self.scroll.bounds().origin.y) - f32::from(self.scroll.offset().y);
         let mut state = self.state.borrow_mut();
         state.offsets.insert(id.to_string(), top);
         if state.pending.as_deref() == Some(id) {
             state.pending = None;
             let scroll = self.scroll.clone();
+            let scroll_sync = scroll_sync.cloned();
             window.defer(cx, move |window, _| {
+                if let Some(sync) = scroll_sync.as_ref() {
+                    sync.user_input();
+                }
                 scroll.set_offset(point(px(0.0), px(-top)));
                 window.refresh();
             });
