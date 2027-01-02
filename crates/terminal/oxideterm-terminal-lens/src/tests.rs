@@ -299,7 +299,8 @@ fn secrets_in_env_http_dotenv_and_history_are_redacted_before_serialization() {
         concat!(
             " 41  PASSWORD='hidden secret' TOKEN=hidden-a SECRET=hidden-b API_KEY=hidden-c run --password=hidden-d --token \"hidden value\"\n",
             " 42 curl -u 'alice:hidden words' --proxy-user=bob:hidden-proxy -H 'Authorization: Bearer hidden-e' https://example.org\n",
-            " 43 cmd --token=hidden-f --password hidden-g --verbose",
+            " 43 cmd --token=hidden-f --password hidden-g --verbose\n",
+            " 44 docker run -u 1000:1000 alpine && sudo /usr/bin/curl -H 'X: a;b' -u dev:hidden-h host; rsync -au host:path dest",
         ),
     );
     assert!(!serde_json::to_string(&history).unwrap().contains("hidden"));
@@ -323,6 +324,13 @@ fn secrets_in_env_http_dotenv_and_history_are_redacted_before_serialization() {
         "curl -u •••• --proxy-user=•••• -H 'Authorization: Bearer ••••' https://example.org"
     );
     assert_eq!(s2[0].text, "cmd --token=•••• --password •••• --verbose");
+    let LensCell::Spans(s3) = &t.rows[3][1] else {
+        panic!()
+    };
+    assert_eq!(
+        s3[0].text,
+        "docker run -u 1000:1000 alpine && sudo /usr/bin/curl -H 'X: a;b' -u •••• host; rsync -au host:path dest"
+    );
 }
 
 #[test]

@@ -110,6 +110,7 @@ pub fn redact_command_secrets(command: &str) -> String {
     // argument, and splitting on whitespace would expose parts of quoted secrets.
     let mut rest = command;
     let mut out = String::new();
+    let mut curl_context = None;
     while let Some(start) = rest.find(key_char) {
         out.push_str(&rest[..start]);
         let wrapper = rest[..start]
@@ -127,6 +128,7 @@ pub fn redact_command_secrets(command: &str) -> String {
                     c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | '\'' | '"')
                 })
             && let Some((prefix, remaining)) = user_credentials(rest, key, wrapper)
+            && curl_option_context(&out, wrapper, &mut curl_context)
         {
             out.push_str(prefix);
             out.push_str("••••");
@@ -187,8 +189,49 @@ fn key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
-// curl accepts both separate and attached credentials, including short option
-// clusters. Require the separator so e.g. "git push -u origin" stays readable.
+// Inspect only the already redacted prefix, never the credential argument. Reuse
+// the command decision until an unquoted shell separator starts another command.
+fn curl_option_context(
+    prefix: &str,
+    wrapper: Option<char>,
+    context: &mut Option<(usize, bool)>,
+) -> bool {
+    let prefix = wrapper
+        .and_then(|q| prefix.strip_suffix(q))
+        .unwrap_or(prefix);
+    let mut rest = &prefix[context.map_or(0, |(end, _)| end)..];
+    let mut invocation = prefix;
+    while !rest.is_empty() {
+        rest = &rest[secret_end(rest, None)..];
+        let Some(separator) = rest.chars().next() else {
+            break;
+        };
+        rest = &rest[separator.len_utf8()..];
+        if matches!(separator, ';' | '|' | '&' | '\r' | '\n') {
+            invocation = rest;
+            *context = None;
+        }
+    }
+    if let Some((end, curl)) = context {
+        *end = prefix.len();
+        return *curl;
+    }
+    let Some(command) = ParsedCommand::parse(invocation) else {
+        // Compound syntax may be outside the lens grammar. Don't cache an
+        // incomplete wrapper (e.g. sudo -u) as the final program.
+        return invocation.split_ascii_whitespace().any(is_curl);
+    };
+    let curl = is_curl(command.program());
+    *context = Some((prefix.len(), curl));
+    curl
+}
+
+fn is_curl(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\', '(']).next().unwrap_or_default();
+    name.eq_ignore_ascii_case("curl") || name.eq_ignore_ascii_case("curl.exe")
+}
+
+// curl accepts both separate and attached credentials, including short option clusters.
 fn user_credentials<'a>(
     argument: &'a str,
     key: &str,
