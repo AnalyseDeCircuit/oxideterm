@@ -62,11 +62,17 @@ impl IdeSurface {
     }
 }
 
+struct PendingPreviewRequest {
+    request_id: u64,
+    location_key: Option<String>,
+    cancel: tokio::sync::watch::Sender<bool>,
+}
+
 #[derive(Default)]
 struct DesktopSession {
     preview_bridge: Option<IdePreviewBridge>,
     file_previews: HashMap<EditorTabId, IdeFilePreviewState>,
-    preview_cancels: HashMap<EditorTabId, (u64, tokio::sync::watch::Sender<bool>)>,
+    preview_cancels: HashMap<EditorTabId, PendingPreviewRequest>,
     next_preview_request_id: u64,
     transfer: Option<TreeTransfer>,
     access_request: Option<(String, String)>,
@@ -98,8 +104,8 @@ struct DesktopSession {
 
 impl Drop for DesktopSession {
     fn drop(&mut self) {
-        for (_, (_, cancel)) in self.preview_cancels.drain() {
-            cancel.send_replace(true);
+        for (_, pending) in self.preview_cancels.drain() {
+            pending.cancel.send_replace(true);
         }
     }
 }

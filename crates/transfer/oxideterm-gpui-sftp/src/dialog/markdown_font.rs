@@ -170,6 +170,7 @@ impl SftpDialogView {
                 div()
                     .id("sftp-font-preview-scroll")
                     .flex_1()
+                    .min_h_0()
                     .selectable_overflow_y_scroll(
                         &self.sftp_view().read(cx).font_preview_scroll,
                     )

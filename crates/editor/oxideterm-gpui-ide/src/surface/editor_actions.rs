@@ -907,15 +907,7 @@ impl IdeSurface {
         if let Some(path) = remote_path(&location) {
             let extra_plugin_mime = self.extra_plugin_preview_mime(path, cx);
             if path_prefers_auto_preview(path, extra_plugin_mime.as_deref()) {
-                self.start_remote_file_preview(
-                    tab_id,
-                    location,
-                    false,
-                    None,
-                    source,
-                    restore,
-                    cx,
-                );
+                self.start_remote_file_preview(tab_id, location, false, None, source, restore, cx);
                 return Some(tab_id);
             }
         }
@@ -961,16 +953,17 @@ impl IdeSurface {
                 this.loading_file_tabs.remove(&tab_id);
                 #[cfg(not(target_family = "wasm"))]
                 if let Err(ref error) = result
-                    && (error.kind == IdeFileErrorKind::Binary
-                        || (error.kind == IdeFileErrorKind::TooLarge
-                            && this.runtime_settings.preview_max_size_bytes
-                                > oxideterm_ide_core::MAX_EDITABLE_FILE_SIZE))
+                    && matches!(
+                        error.kind,
+                        IdeFileErrorKind::Binary | IdeFileErrorKind::TooLarge
+                    )
                     && this
                         .workspace
                         .buffer(tab_id)
                         .is_some_and(|current| current.location == location)
                 {
-                    // Sniff magic headers for extensionless binaries, images, PDFs, or SQLite files.
+                    // Sniff magic headers for binaries/images/PDFs/archives/fonts and fall back to
+                    // chunked read-only streaming for oversized text/log files.
                     this.start_remote_file_preview(
                         tab_id,
                         location,
@@ -1462,6 +1455,8 @@ impl IdeSurface {
                                 {
                                     this.last_error = Some(error.to_string());
                                 }
+                                #[cfg(not(target_family = "wasm"))]
+                                this.reconcile_renamed_file_previews();
                                 refresh.insert(parent_remote_path(source_path));
                             }
                         }
@@ -1645,6 +1640,8 @@ impl IdeSurface {
                             {
                                 this.last_error = Some(error.to_string());
                             }
+                            #[cfg(not(target_family = "wasm"))]
+                            this.reconcile_renamed_file_previews();
                         }
                         this.clear_search_cache();
                         this.tree_name_input = None;

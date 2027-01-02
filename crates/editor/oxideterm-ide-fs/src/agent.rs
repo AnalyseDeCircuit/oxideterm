@@ -430,7 +430,8 @@ use binding::{BoundNodeOwner, RemoteBinding};
 pub use binding::{IdeBindError, IdeBindStage};
 pub(crate) use preview::OptionalPathStat;
 pub use preview::{
-    IdePreviewClassification, IdePreviewPrepare, IdePreviewTarget, IdeSqliteSnapshotDir,
-    SQLITE_SNAPSHOT_REQUIRED_KEY, classify_ide_preview, extract_pem_certificates_only,
+    IDE_TEXT_STREAM_PAGE_BYTES, IdeFileRangeChunk, IdePreviewClassification, IdePreviewPrepare,
+    IdePreviewTarget, IdeSqliteSnapshotDir, IdeStreamIdentity, SQLITE_SNAPSHOT_REQUIRED_KEY,
+    classify_ide_preview, extract_pem_certificates_only, list_ide_archive_contents,
     path_prefers_auto_preview, path_supports_toggle_preview, write_ide_preview_temp_asset,
 };

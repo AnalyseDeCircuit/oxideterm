@@ -1201,10 +1201,13 @@ impl FileManagerView {
             }));
         if files.is_empty() {
             return list
+                .flex()
+                .flex_col()
                 .child(
                     div()
+                        .flex_1()
                         .w_full()
-                        .py(px(48.0))
+                        .p_6()
                         .flex()
                         .flex_col()
                         .items_center()

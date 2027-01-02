@@ -17,15 +17,16 @@ mod node_sftp;
 #[cfg(not(target_family = "wasm"))]
 pub use agent::{
     AgentInstallProgress, AgentStatus, AgentUpdate, CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION,
-    IdeBindError, IdeBindStage, IdePreviewClassification, IdePreviewPrepare, IdePreviewTarget,
-    IdeSearchMatch, IdeSqliteSnapshotDir, IdeWatchSubscription, NodeAgentIdeFileSystem,
+    IDE_TEXT_STREAM_PAGE_BYTES, IdeBindError, IdeBindStage, IdeFileRangeChunk,
+    IdePreviewClassification, IdePreviewPrepare, IdePreviewTarget, IdeSearchMatch,
+    IdeSqliteSnapshotDir, IdeStreamIdentity, IdeWatchSubscription, NodeAgentIdeFileSystem,
     NodeAgentMode, NodeAgentRpcError, PluginRemoteAgentBinary,
     ReadFileResult as NodeAgentReadFileResult, RemoteAccess, SQLITE_SNAPSHOT_REQUIRED_KEY,
     SymbolIndexResult as NodeAgentSymbolIndexResult, SymbolInfo as NodeAgentSymbolInfo,
     SymbolKind as NodeAgentSymbolKind, WriteFileResult as NodeAgentWriteFileResult,
     classify_ide_preview, extract_pem_certificates_only, has_plugin_remote_agents,
-    path_prefers_auto_preview, path_supports_toggle_preview, set_plugin_remote_agents,
-    write_ide_preview_temp_asset,
+    list_ide_archive_contents, path_prefers_auto_preview, path_supports_toggle_preview,
+    set_plugin_remote_agents, write_ide_preview_temp_asset,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use local::LocalIdeFileSystem;

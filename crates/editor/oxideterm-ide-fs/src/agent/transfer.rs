@@ -219,6 +219,92 @@ impl AgentSession {
             .map_err(ide_error_from_agent_error)
     }
 
+    pub(super) async fn read_file_range_chunk(
+        &self,
+        path: &str,
+        start_offset: u64,
+        max_bytes: usize,
+        cancel: &watch::Receiver<bool>,
+    ) -> Result<crate::agent::IdeFileRangeChunk, IdeFileError> {
+        if !self.supports_capability("single-file-transfer") {
+            return Err(IdeFileError::new(
+                IdeFileErrorKind::Unsupported,
+                "Agent update required",
+            ));
+        }
+        let max_bytes = max_bytes.clamp(1, 1024 * 1024);
+        let mut out = Zeroizing::new(Vec::with_capacity(max_bytes.min(CHUNK * 4)));
+        let mut offset = start_offset;
+        let mut total_size: Option<u64> = None;
+        let mut version_token: Option<String> = None;
+        let invalid_response = || error("Invalid transfer response");
+
+        while out.len() < max_bytes {
+            check_cancelled(cancel)?;
+            let mut value = self
+                .transfer_rpc("transfer/read", json!({"path": path, "offset": offset}))
+                .await?;
+            let Some(Value::String(content)) = value.get_mut("content").map(Value::take) else {
+                return Err(invalid_response());
+            };
+            let content = Zeroizing::new(content);
+            let total = value["size"].as_u64().ok_or_else(invalid_response)?;
+            let version = value["version"].as_str().ok_or_else(invalid_response)?;
+            if let Some(expected_total) = total_size {
+                if expected_total != total || version_token.as_deref() != Some(version) {
+                    return Err(IdeFileError::new(
+                        IdeFileErrorKind::Conflict,
+                        "Remote file changed during preview",
+                    ));
+                }
+            } else {
+                total_size = Some(total);
+                version_token = Some(version.to_owned());
+            }
+            if offset > total {
+                return Err(IdeFileError::new(
+                    IdeFileErrorKind::Conflict,
+                    "Remote file changed during preview",
+                ));
+            }
+            if content.len() > CHUNK.div_ceil(3) * 4 {
+                return Err(error("Invalid transfer size"));
+            }
+            let bytes = Zeroizing::new(
+                base64::engine::general_purpose::STANDARD
+                    .decode(content.as_bytes())
+                    .map_err(|_| error("Invalid transfer data"))?,
+            );
+            let expected_len = (total - offset).min(CHUNK as u64);
+            if bytes.len() as u64 != expected_len {
+                return Err(IdeFileError::new(
+                    IdeFileErrorKind::Conflict,
+                    "Remote file changed during preview",
+                ));
+            }
+            let remaining = max_bytes - out.len();
+            let take_len = bytes.len().min(remaining);
+            out.extend_from_slice(&bytes[..take_len]);
+            offset = offset.saturating_add(take_len as u64);
+            if offset >= total || take_len == 0 {
+                break;
+            }
+        }
+
+        let total = total_size.unwrap_or(0);
+        let eof = offset >= total || out.is_empty();
+        Ok(crate::agent::IdeFileRangeChunk {
+            bytes: out,
+            total_size: total,
+            eof,
+            identity: crate::agent::IdeStreamIdentity {
+                canonical_path: path.to_owned(),
+                size: total,
+                version: version_token,
+            },
+        })
+    }
+
     async fn download_single(
         &self,
         path: &str,

@@ -115,17 +115,54 @@ impl NodeSftpIdeFileSystem {
         node_id: &str,
         path: &str,
     ) -> Result<zeroize::Zeroizing<Vec<u8>>, IdeFileError> {
+        let chunk = self
+            .read_file_range(node_id, path, 0, crate::text::FILE_PREFIX_BYTES)
+            .await?;
+        Ok(chunk.bytes)
+    }
+
+    pub(crate) async fn read_file_range(
+        &self,
+        node_id: &str,
+        path: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> Result<crate::agent::IdeFileRangeChunk, IdeFileError> {
         let node_id = NodeId::new(node_id.to_owned());
         let path = path.to_owned();
         self.with_sftp_retry(&node_id, |sftp| {
             let path = path.clone();
             Box::pin(async move {
                 let sftp = sftp.lock().await;
-                let (_, _, prefix) = sftp
-                    .read_file_range(&path, 0, crate::text::FILE_PREFIX_BYTES)
+                let before = sftp.stat(&path).await.map_err(map_sftp_error)?;
+                let (canonical_path, total_size, bytes) = sftp
+                    .read_file_range(&before.path, offset, max_bytes)
                     .await
                     .map_err(map_sftp_error)?;
-                Ok(prefix)
+                let after = sftp.stat(&canonical_path).await.map_err(map_sftp_error)?;
+                if before.path != canonical_path
+                    || after.path != canonical_path
+                    || before.size != total_size
+                    || after.size != total_size
+                    || before.modified != after.modified
+                {
+                    return Err(IdeFileError::new(
+                        IdeFileErrorKind::Conflict,
+                        "Remote file changed during preview",
+                    ));
+                }
+                let eof =
+                    bytes.is_empty() || offset.saturating_add(bytes.len() as u64) >= total_size;
+                Ok(crate::agent::IdeFileRangeChunk {
+                    bytes,
+                    total_size,
+                    eof,
+                    identity: crate::agent::IdeStreamIdentity {
+                        canonical_path,
+                        size: total_size,
+                        version: Some(after.modified.to_string()),
+                    },
+                })
             })
         })
         .await

@@ -4,11 +4,13 @@
 use crate::{plugin_entity, plugin_host, plugin_runtime};
 use base64::Engine;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, CursorStyle, DispatchPhase, Entity, FontWeight,
-    ListAlignment, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Rgba,
-    ScrollHandle, Window, div, point, prelude::*, px, rgb, rgba, svg,
+    AnyElement, App, BoxShadow, Context, CursorStyle, DispatchPhase, Entity, Focusable, FontWeight,
+    ListAlignment, MouseButton, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Render,
+    RenderImage, Rgba, ScrollEvent, ScrollHandle, Window, div, point, prelude::*, px, rgb, rgba,
+    svg,
 };
 use oxideterm_gpui_editor::TextEditorView;
+use oxideterm_gpui_editor::line_edit::{FieldEvent, LineField};
 use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill, status_pill_element};
 use oxideterm_gpui_ui::button::{
     ActionChipOptions, ActionChipTextTone, ButtonRadius, ButtonVariant, IconButtonOptions,
@@ -36,6 +38,28 @@ use std::sync::Arc;
 use std::{io::Cursor, time::Duration};
 mod inspection;
 mod table;
+
+const PDF_MIN_ZOOM: f32 = 0.25;
+const PDF_MAX_ZOOM: f32 = 4.0;
+const PDF_ZOOM_STEP_PERCENT: f32 = 25.0;
+
+fn parse_pdf_zoom_percent(raw: &str) -> Option<f32> {
+    let trimmed = raw.trim().trim_end_matches('%').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let percent = trimmed.parse::<f32>().ok()?;
+    if !percent.is_finite() || percent <= 0.0 {
+        return None;
+    }
+    Some((percent / 100.0).clamp(PDF_MIN_ZOOM, PDF_MAX_ZOOM))
+}
+
+fn step_pdf_zoom(current: f32, delta_percent: f32) -> f32 {
+    let next_percent = ((current * 100.0).round() + delta_percent)
+        .clamp(PDF_MIN_ZOOM * 100.0, PDF_MAX_ZOOM * 100.0);
+    next_percent / 100.0
+}
 
 enum RenderedPage {
     Image(Arc<RenderImage>, u32, f32),
@@ -66,6 +90,8 @@ pub struct PluginFilePreview {
     page: u32,
     page_count: u32,
     zoom: f32,
+    zoom_field: Entity<LineField>,
+    editing_zoom: bool,
     width: f32,
     stage_scroll: ScrollHandle,
     page_slider_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
@@ -93,6 +119,8 @@ pub struct PluginFilePreview {
     job: Option<tokio::task::AbortHandle>,
     delivery: Option<gpui::Task<()>>,
     _registry_subscription: gpui::Subscription,
+    _zoom_field_sub: gpui::Subscription,
+    _zoom_blur_sub: Option<gpui::Subscription>,
 }
 
 impl PluginFilePreview {
@@ -130,6 +158,15 @@ impl PluginFilePreview {
                 this.render_page(cx);
             }
         });
+        let zoom_field = cx.new(|cx| LineField::new(tokens, "100".into(), true, cx).fill_height());
+        let zoom_field_sub = cx.subscribe(&zoom_field, |this, _, event, cx| match event {
+            FieldEvent::Submit => this.commit_zoom_input(cx),
+            FieldEvent::Cancel => {
+                this.editing_zoom = false;
+                cx.notify();
+            }
+            FieldEvent::Changed => {}
+        });
         cx.on_release(|this, cx| {
             if let Some(image) = this.image.take() {
                 cx.drop_image(image, None);
@@ -145,6 +182,8 @@ impl PluginFilePreview {
             page: 0,
             page_count: 0,
             zoom: 1.0,
+            zoom_field,
+            editing_zoom: false,
             width: 800.0,
             stage_scroll: ScrollHandle::new(),
             page_slider_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default())),
@@ -172,12 +211,16 @@ impl PluginFilePreview {
             job: None,
             delivery: None,
             _registry_subscription: subscription,
+            _zoom_field_sub: zoom_field_sub,
+            _zoom_blur_sub: None,
         }
     }
 
     pub fn set_appearance(&mut self, tokens: ThemeTokens, i18n: I18n, cx: &mut Context<Self>) {
         self.tokens = tokens;
         self.i18n = i18n;
+        self.zoom_field
+            .update(cx, |field, cx| field.environment(tokens, "100".into(), cx));
         cx.notify();
     }
 
@@ -188,6 +231,7 @@ impl PluginFilePreview {
         self.page_count = 0;
         self.source = Some(source);
         self.page = 0;
+        self.editing_zoom = false;
         self.dragging_page_slider = None;
         self.page_scrub_job = None;
         self.stage_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -275,6 +319,63 @@ impl PluginFilePreview {
 
     fn pixel_width(&self) -> u32 {
         (self.width * self.zoom * 2.).clamp(256., 2048.) as u32
+    }
+
+    fn apply_pdf_zoom(&mut self, next_zoom: f32, immediate: bool, cx: &mut Context<Self>) {
+        let clamped = next_zoom.clamp(PDF_MIN_ZOOM, PDF_MAX_ZOOM);
+        let was_editing = self.editing_zoom;
+        self.editing_zoom = false;
+        if (clamped - self.zoom).abs() < 0.001 {
+            if was_editing {
+                cx.notify();
+            }
+            return;
+        }
+        self.zoom = clamped;
+        if immediate {
+            // Skip redundant PDF re-rasterization when the target pixel width is unchanged
+            // (for example, zooming further above the plugin's 2048px raster cap).
+            if self.image.is_some()
+                && self.error_key.is_none()
+                && self.pixel_width() == self.requested_width
+            {
+                self.width_job = None;
+                cx.notify();
+            } else {
+                self.render_page(cx);
+            }
+        } else {
+            self.resize_pdf(cx);
+            cx.notify();
+        }
+    }
+
+    fn begin_zoom_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let current = format!("{}", (self.zoom * 100.0).round() as u32);
+        self.zoom_field.update(cx, |field, cx| {
+            field.environment(self.tokens, "100".into(), cx);
+            field.reset(&current, true, cx);
+        });
+        self.editing_zoom = true;
+        let handle = self.zoom_field.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    fn commit_zoom_input(&mut self, cx: &mut Context<Self>) {
+        if !self.editing_zoom {
+            return;
+        }
+        let raw = self.zoom_field.read(cx).text().to_owned();
+        if let Some(next_zoom) = parse_pdf_zoom_percent(&raw) {
+            self.apply_pdf_zoom(next_zoom, true, cx);
+        } else {
+            self.editing_zoom = false;
+            cx.notify();
+        }
     }
 
     fn resize_pdf(&mut self, cx: &mut Context<Self>) {
@@ -635,7 +736,25 @@ impl Drop for PluginFilePreview {
 }
 
 impl Render for PluginFilePreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._zoom_blur_sub.is_none() {
+            let handle = self.zoom_field.read(cx).focus_handle(cx);
+            self._zoom_blur_sub = Some(cx.on_blur(&handle, window, |this, _, cx| {
+                if !this.editing_zoom {
+                    return;
+                }
+                // Defer past LineField's own blur handler (which commits any active IME composition)
+                // and past toolbar button mouse-down handlers that supersede pending edits.
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if this.editing_zoom && !this.zoom_field.read(cx).composing() {
+                            this.commit_zoom_input(cx);
+                        }
+                    });
+                });
+            }));
+        }
         if self.source.as_ref().is_some_and(|source| {
             matches!(
                 source.mime_type(),
@@ -786,56 +905,86 @@ impl Render for PluginFilePreview {
 
         let zoom_pct = (self.zoom * 100.0).round() as u32;
         let is_fit_width = (self.zoom - 1.0).abs() < 0.01;
+        let zoom_value_control: AnyElement = if self.editing_zoom {
+            div()
+                .w(px(64.0))
+                .h(px(24.0))
+                .px(px(6.0))
+                .rounded(px(self.tokens.radii.sm))
+                .border_1()
+                .border_color(rgb(theme.accent))
+                .bg(control_field_fill_color(&self.tokens))
+                .overflow_hidden()
+                .clip_rounded()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .font_family(self.tokens.metrics.markdown_code_font_family)
+                .font_features(tabular_nums_features())
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.zoom_field.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(theme.text_muted))
+                        .child("%"),
+                )
+                .into_any_element()
+        } else {
+            let hover_bg = control_soft_hover_color(&self.tokens);
+            div()
+                .min_w(px(54.0))
+                .h(px(24.0))
+                .px(px(6.0))
+                .rounded(px(self.tokens.radii.sm))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family(self.tokens.metrics.markdown_code_font_family)
+                .font_features(tabular_nums_features())
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme.text))
+                .when(!self.loading, |el| {
+                    el.cursor_text()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.begin_zoom_edit(window, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                })
+                .child(format!("{zoom_pct}%"))
+                .into_any_element()
+        };
         let zoom_group = self
             .preview_control_group()
             .child(self.preview_icon_button(
                 "pdf-zoom-out",
                 LucideIcon::Minus,
                 "-25%".into(),
-                self.loading || self.zoom <= 0.5,
+                self.loading || self.zoom <= PDF_MIN_ZOOM + 0.001,
                 |this, cx| {
-                    this.zoom = (this.zoom - 0.25).max(0.5);
-                    this.render_page(cx);
+                    this.apply_pdf_zoom(step_pdf_zoom(this.zoom, -PDF_ZOOM_STEP_PERCENT), true, cx);
                 },
                 cx,
             ))
-            .child(
-                div()
-                    .min_w(px(48.0))
-                    .px(px(6.0))
-                    .py(px(3.0))
-                    .rounded(px(self.tokens.radii.sm))
-                    .text_center()
-                    .font_family(self.tokens.metrics.markdown_code_font_family)
-                    .font_features(tabular_nums_features())
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .when(!is_fit_width && !self.loading, |el| {
-                        let hover_bg = control_soft_hover_color(&self.tokens);
-                        el.cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    if !this.loading {
-                                        this.zoom = 1.0;
-                                        this.render_page(cx);
-                                    }
-                                    cx.stop_propagation();
-                                }),
-                            )
-                    })
-                    .child(format!("{zoom_pct}%")),
-            )
+            .child(zoom_value_control)
             .child(self.preview_icon_button(
                 "pdf-zoom-in",
                 LucideIcon::Plus,
                 "+25%".into(),
-                self.loading || self.zoom >= 3.0,
+                self.loading || self.zoom >= PDF_MAX_ZOOM - 0.001,
                 |this, cx| {
-                    this.zoom = (this.zoom + 0.25).min(3.0);
-                    this.render_page(cx);
+                    this.apply_pdf_zoom(step_pdf_zoom(this.zoom, PDF_ZOOM_STEP_PERCENT), true, cx);
                 },
                 cx,
             ));
@@ -856,9 +1005,8 @@ impl Render for PluginFilePreview {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
-                if !this.loading && (this.zoom - 1.0).abs() >= 0.01 {
-                    this.zoom = 1.0;
-                    this.render_page(cx);
+                if !this.loading {
+                    this.apply_pdf_zoom(1.0, true, cx);
                 }
                 cx.stop_propagation();
             }),
@@ -889,12 +1037,28 @@ impl Render for PluginFilePreview {
 
         let mut stage = div()
             .min_w_full()
+            .min_h_full()
             .px_5()
             .py_5()
             .flex()
             .flex_col()
             .items_center()
-            .gap_3();
+            .gap_3()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let zoom_modifier = (event.modifiers.platform || event.modifiers.control)
+                    && !event.modifiers.alt
+                    && !event.modifiers.shift;
+                if !zoom_modifier || this.image.is_none() || this.error_key.is_some() {
+                    return;
+                }
+                let vertical = f32::from(event.delta.pixel_delta(px(24.0)).y);
+                if vertical.abs() < f32::EPSILON {
+                    return;
+                }
+                let factor = (1.0 + vertical * 0.004).clamp(0.82, 1.22);
+                this.apply_pdf_zoom(this.zoom * factor, false, cx);
+                cx.stop_propagation();
+            }));
 
         if let Some(key) = self.error_key {
             stage = stage.child(self.render_error_panel(key, |this, cx| this.render_page(cx), cx));
@@ -942,6 +1106,7 @@ impl Render for PluginFilePreview {
                 .flex_none()
                 .rounded(px(paper_radius))
                 .overflow_hidden()
+                .clip_rounded()
                 .border_1()
                 .border_color(paper_border)
                 .bg(rgb(0xffffff))
@@ -958,6 +1123,22 @@ impl Render for PluginFilePreview {
             .restrict_scroll_to_axis()
             .overflow_scrollbar()
             .track_scroll(&self.stage_scroll)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.editing_zoom {
+                        this.commit_zoom_input(cx);
+                    }
+                }),
+            )
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _window, cx| {
+                if this.image.is_none() || this.error_key.is_some() {
+                    return;
+                }
+                let factor = (1.0 + event.delta).clamp(0.75, 1.35);
+                this.apply_pdf_zoom(this.zoom * factor, false, cx);
+                cx.stop_propagation();
+            }))
             .child(stage);
 
         div()
@@ -1118,4 +1299,30 @@ async fn render_page(
         }
     }
     Ok(RenderedPage::Image(image, count, aspect))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PDF_MAX_ZOOM, PDF_MIN_ZOOM, parse_pdf_zoom_percent, step_pdf_zoom};
+
+    #[test]
+    fn pdf_zoom_input_parses_clamps_and_rejects_invalid_values() {
+        assert_eq!(parse_pdf_zoom_percent("125"), Some(1.25));
+        assert_eq!(parse_pdf_zoom_percent(" 75 % "), Some(0.75));
+        assert_eq!(parse_pdf_zoom_percent("10"), Some(PDF_MIN_ZOOM));
+        assert_eq!(parse_pdf_zoom_percent("999%"), Some(PDF_MAX_ZOOM));
+        assert_eq!(parse_pdf_zoom_percent(""), None);
+        assert_eq!(parse_pdf_zoom_percent("0"), None);
+        assert_eq!(parse_pdf_zoom_percent("-50"), None);
+        assert_eq!(parse_pdf_zoom_percent("NaN"), None);
+        assert_eq!(parse_pdf_zoom_percent("abc"), None);
+    }
+
+    #[test]
+    fn pdf_zoom_step_advances_in_25_percent_increments_within_bounds() {
+        assert_eq!(step_pdf_zoom(1.0, 25.0), 1.25);
+        assert_eq!(step_pdf_zoom(1.0, -25.0), 0.75);
+        assert_eq!(step_pdf_zoom(0.3, -25.0), PDF_MIN_ZOOM);
+        assert_eq!(step_pdf_zoom(3.9, 25.0), PDF_MAX_ZOOM);
+    }
 }

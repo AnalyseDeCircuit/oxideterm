@@ -212,7 +212,13 @@ impl FileSystemBridge for DesktopFileSystem {
                 oxideterm_preview::inspection_mime_type,
             );
             let font = if matches!(preview, LocalPreview::Font { .. }) {
-                reader.take().map(LocalPreviewReader::into_bytes)
+                reader.take().map(|reader| {
+                    let raw = reader.into_bytes()?;
+                    // Unpack WOFF containers on the background worker so the UI thread never
+                    // stalls during font decompression.
+                    oxideterm_preview::normalize_preview_font_bytes(raw)
+                        .ok_or_else(|| "Unsupported or invalid font container".to_string())
+                })
             } else {
                 None
             };

@@ -241,7 +241,7 @@ impl FileManagerView {
         let sample_font = font_family.clone();
         div()
             .size_full()
-            .min_h(px(520.0))
+            .min_h_0()
             .flex()
             .flex_col()
             .child(
@@ -326,6 +326,7 @@ impl FileManagerView {
                 div()
                     .id("file-manager-metadata-scroll")
                     .flex_1()
+                    .min_h_0()
                     .selectable_overflow_y_scrollbar(
                         &self.file_manager.read(cx).preview_metadata_scroll,
                     )

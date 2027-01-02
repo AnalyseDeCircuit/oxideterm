@@ -21,6 +21,7 @@ struct Glyph {
 
 impl FontSpecimen {
     pub fn new(bytes: Vec<u8>, fallback: String) -> Option<Rc<Self>> {
+        let bytes = oxideterm_preview::normalize_preview_font_bytes(bytes)?;
         let font = FontRef::from_index(&bytes, 0)?;
         if !ScaleContext::new().builder(font).build().has_outlines() {
             return None;
@@ -77,6 +78,13 @@ impl FontSpecimen {
     }
     fn shape(&self, text: &str, size: f32, height: f32) -> Rc<Vec<Vec<Glyph>>> {
         let font = FontRef::from_index(&self.bytes, 0).expect("validated preview font");
+        let metrics = font.metrics(&[]).scale(size);
+        let baseline = if metrics.ascent > 0.0 && (metrics.ascent + metrics.descent) > 0.0 {
+            let line_box = metrics.ascent + metrics.descent;
+            ((height - line_box) * 0.5 + metrics.ascent).clamp(size * 0.6, height * 0.92)
+        } else {
+            (height - size) * 0.5 + size * 0.82
+        };
         let mut shaping = ShapeContext::new();
         let mut scales = ScaleContext::new();
         let mut scaler = scales.builder(font).size(size).build();
@@ -99,10 +107,7 @@ impl FontSpecimen {
                     let path = scaler.scale_outline(glyph.id).and_then(|outline| {
                         let mut path = gpui::PathBuilder::fill();
                         let at = |p: swash::zeno::Point| {
-                            point(
-                                px(glyph.x + p.x),
-                                px((height - size) * 0.5 + size * 0.82 - glyph.y - p.y),
-                            )
+                            point(px(glyph.x + p.x), px(baseline - glyph.y - p.y))
                         };
                         for cmd in outline.path().commands() {
                             match cmd {
@@ -127,5 +132,31 @@ impl FontSpecimen {
             rows.push(row);
         }
         Rc::new(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FontSpecimen;
+
+    #[test]
+    fn font_specimen_loads_and_shapes_bundled_ttf_and_rejects_invalid_bytes() {
+        let ttf = include_bytes!("../../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
+        let specimen = FontSpecimen::new(ttf.to_vec(), "fallback".into())
+            .expect("bundled TTF should load into FontSpecimen");
+        assert!(
+            specimen.family.contains("IBM Plex Sans"),
+            "unexpected font family: {}",
+            specimen.family
+        );
+        let rows = specimen.shape("Abc 123", 24.0, 32.0);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]
+                .iter()
+                .any(|glyph| glyph.path.is_some() && glyph.width > 0.0),
+            "expected shaped vector glyph outlines"
+        );
+        assert!(FontSpecimen::new(b"not a font".to_vec(), "fallback".into()).is_none());
     }
 }

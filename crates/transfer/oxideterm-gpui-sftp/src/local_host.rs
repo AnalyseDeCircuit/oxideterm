@@ -90,10 +90,13 @@ impl SftpLocalHost for DesktopLocalHost {
         source: oxideterm_preview::PreviewAssetOwner,
         cx: &gpui::App,
     ) -> FileIo<io::Result<Vec<u8>>> {
-        FileIo::Pending(Box::pin(
-            cx.background_executor()
-                .spawn(async move { std::fs::read(source.path()) }),
-        ))
+        FileIo::Pending(Box::pin(cx.background_executor().spawn(async move {
+            let raw = std::fs::read(source.path())?;
+            // Unpack WOFF containers off the UI thread before delivering to FontSpecimen.
+            oxideterm_preview::normalize_preview_font_bytes(raw).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "fileManager.fontLoadError")
+            })
+        })))
     }
     fn image(&self, path: &str) -> gpui::ImageSource {
         Path::new(path).into()
