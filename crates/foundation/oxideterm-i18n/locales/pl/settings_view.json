@@ -2404,7 +2404,8 @@
       "header_value_placeholder": "Wartość nagłówka",
       "add_header": "Dodaj nagłówek",
       "extra_headers_hint": "Dodatkowe nagłówki są zapisywane jako zwykłe ustawienia. Sekrety umieszczaj w polu tokenu uwierzytelniania.",
-      "retry_on_disconnect": "Ponawiaj automatycznie po rozłączeniu"
+      "retry_on_disconnect": "Ponawiaj automatycznie po rozłączeniu",
+      "request_timeout": "Limit czasu żądania (s)"
     },
     "reconnect": {
       "title": "Automatyczne ponowne łączenie",

@@ -770,6 +770,32 @@ mod tests {
         assert!(validate_mcp_http_url("file:///tmp/mcp").is_err());
     }
 
+    #[test]
+    fn mcp_timeout_is_not_connection_failure_and_config_clamps_request_timeout() {
+        let err = McpError::Timeout("grok-search".to_string(), 180);
+        assert!(!err.is_connection_failure());
+        assert_eq!(err.recovery(), crate::agent::Recovery::Transient);
+        assert_eq!(err.to_string(), "MCP server grok-search timed out (180s)");
+
+        let mut cfg = http_test_config("srv", McpTransport::Stdio, "");
+        assert_eq!(
+            cfg.request_timeout(),
+            Duration::from_secs(DEFAULT_MCP_REQUEST_TIMEOUT_SECS)
+        );
+        cfg.request_timeout_secs = Some(1);
+        assert_eq!(
+            cfg.request_timeout(),
+            Duration::from_secs(MIN_MCP_REQUEST_TIMEOUT_SECS)
+        );
+        cfg.request_timeout_secs = Some(180);
+        assert_eq!(cfg.request_timeout(), Duration::from_secs(180));
+        cfg.request_timeout_secs = Some(999);
+        assert_eq!(
+            cfg.request_timeout(),
+            Duration::from_secs(MAX_MCP_REQUEST_TIMEOUT_SECS)
+        );
+    }
+
     fn http_test_config(id: &str, transport: McpTransport, url: &str) -> McpServerConfig {
         McpServerConfig {
             id: id.to_string(),
@@ -784,6 +810,7 @@ mod tests {
             headers: HashMap::new(),
             enabled: true,
             retry_on_disconnect: false,
+            request_timeout_secs: None,
             auth_token: None,
         }
     }

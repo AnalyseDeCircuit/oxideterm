@@ -368,6 +368,37 @@ impl AiMcpSettingsView {
                             )
                             .child(self.ai_mcp_status_badge(status))
                             .child(self.ai_mcp_transport_badge(config.transport))
+                            .when_some(
+                                config.request_timeout_secs.filter(|secs| {
+                                    *secs != oxideterm_ai::DEFAULT_MCP_REQUEST_TIMEOUT_SECS
+                                }),
+                                |row, secs| {
+                                    let clamped = secs.clamp(
+                                        oxideterm_ai::MIN_MCP_REQUEST_TIMEOUT_SECS,
+                                        oxideterm_ai::MAX_MCP_REQUEST_TIMEOUT_SECS,
+                                    );
+                                    row.child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(2.0))
+                                            .rounded(px(self.tokens.radii.sm))
+                                            .border_1()
+                                            .border_color(oxideterm_gpui_ui::control_border_color(
+                                                &self.tokens,
+                                            ))
+                                            .bg(oxideterm_gpui_ui::control_soft_fill_color(
+                                                &self.tokens,
+                                            ))
+                                            .font_features(
+                                                oxideterm_gpui_ui::typography::tabular_nums_features(
+                                                ),
+                                            )
+                                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                            .text_color(rgb(self.tokens.ui.text_muted))
+                                            .child(format!("{clamped}s")),
+                                    )
+                                },
+                            )
                             .when(
                                 snapshot.is_some_and(|snapshot| {
                                     snapshot.resolved_transport.as_deref() == Some("legacy-sse")

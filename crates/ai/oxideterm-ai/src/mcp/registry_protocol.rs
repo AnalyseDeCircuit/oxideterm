@@ -51,6 +51,7 @@ impl McpRegistry {
         &self,
         runtime_id: &str,
         protocol: McpProtocol,
+        timeout: Duration,
     ) -> Result<(McpProtocol, McpServerCapabilities), McpError> {
         let init = self
             .processes
@@ -63,6 +64,7 @@ impl McpRegistry {
                     "capabilities": {},
                     "clientInfo": { "name": MCP_CLIENT_NAME, "version": MCP_CLIENT_VERSION },
                 }),
+                timeout,
             )
             .await?;
         let negotiated_version = init
@@ -88,6 +90,7 @@ impl McpRegistry {
                 &protocol,
                 "notifications/initialized",
                 serde_json::json!({}),
+                timeout,
             )
             .await?;
         let capabilities = serde_json::from_value(capabilities)
@@ -123,7 +126,13 @@ impl McpRegistry {
             .ok_or_else(|| McpError::Message("MCP protocol was not negotiated".to_string()))?;
         let params = request_params_for_protocol(protocol, params, input_responses, request_state)?;
         self.processes
-            .send_protocol_request(runtime_id, protocol, method, params)
+            .send_protocol_request(
+                runtime_id,
+                protocol,
+                method,
+                params,
+                server.config.request_timeout(),
+            )
             .await
     }
 
@@ -463,7 +472,10 @@ impl McpRegistry {
                 .map(|ttl| ttl.min(MCP_TASK_MAX_WAIT))
                 .unwrap_or(MCP_TASK_MAX_WAIT);
             if started_at.elapsed() >= wait_limit {
-                return Err(McpError::Timeout(format!("task {}", task.task_id)));
+                return Err(McpError::Timeout(
+                    format!("task {}", task.task_id),
+                    wait_limit.as_secs().max(1),
+                ));
             }
             let interval = Duration::from_millis(
                 task.poll_interval_ms
@@ -588,12 +600,13 @@ impl McpRegistry {
         insert_modern_request_headers(&mut headers, &request, None)?;
         let client = oxideterm_network_proxy::application_http_client()
             .map_err(|error| McpError::Message(error.to_string()))?;
+        let timeout = server.config.request_timeout();
         let response = tokio::time::timeout(
-            MCP_REQUEST_TIMEOUT,
+            timeout,
             client.post(endpoint).headers(headers).json(&request).send(),
         )
         .await
-        .map_err(|_| McpError::Timeout(server.config.name.clone()))?
+        .map_err(|_| McpError::Timeout(server.config.name.clone(), timeout.as_secs()))?
         .map_err(|error| McpError::Message(error.without_url().to_string()))?;
         if !response.status().is_success() {
             return Err(McpError::HttpStatus(
@@ -743,13 +756,11 @@ impl McpRegistry {
         )?;
         let client = oxideterm_network_proxy::application_http_client()
             .map_err(|error| McpError::Message(error.to_string()))?;
-        let response = tokio::time::timeout(
-            MCP_REQUEST_TIMEOUT,
-            client.get(&url).headers(headers).send(),
-        )
-        .await
-        .map_err(|_| McpError::Timeout(config.name.clone()))?
-        .map_err(|error| McpError::Message(error.without_url().to_string()))?;
+        let timeout = config.request_timeout();
+        let response = tokio::time::timeout(timeout, client.get(&url).headers(headers).send())
+            .await
+            .map_err(|_| McpError::Timeout(config.name.clone(), timeout.as_secs()))?
+            .map_err(|error| McpError::Message(error.without_url().to_string()))?;
         if !response.status().is_success() {
             return Err(McpError::HttpStatus(
                 response.status(),
@@ -760,9 +771,9 @@ impl McpRegistry {
                     .to_string(),
             ));
         }
-        let endpoint = tokio::time::timeout(MCP_REQUEST_TIMEOUT, read_sse_until_endpoint(response))
+        let endpoint = tokio::time::timeout(timeout, read_sse_until_endpoint(response, timeout))
             .await
-            .map_err(|_| McpError::Timeout(url.clone()))??;
+            .map_err(|_| McpError::Timeout(config.name.clone(), timeout.as_secs()))??;
         let base =
             reqwest::Url::parse(&url).map_err(|error| McpError::Message(error.to_string()))?;
         base.join(&endpoint)
@@ -797,7 +808,8 @@ impl McpRegistry {
         }
         let client = oxideterm_network_proxy::application_http_client()
             .map_err(|error| McpError::Message(error.to_string()))?;
-        tokio::time::timeout(MCP_REQUEST_TIMEOUT, async {
+        let timeout = config.request_timeout();
+        tokio::time::timeout(timeout, async {
             let response = client
                 .post(&url)
                 .headers(headers)
@@ -830,6 +842,6 @@ impl McpRegistry {
             })
         })
         .await
-        .map_err(|_| McpError::Timeout(endpoint_url.to_string()))?
+        .map_err(|_| McpError::Timeout(config.name.clone(), timeout.as_secs()))?
     }
 }

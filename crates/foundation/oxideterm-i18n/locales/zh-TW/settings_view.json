@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "Header 值",
       "add_header": "新增 Header",
       "extra_headers_hint": "額外 Headers 會作為一般設定儲存。密鑰請放在認證令牌欄位中。",
-      "retry_on_disconnect": "斷線後自動重連"
+      "retry_on_disconnect": "斷線後自動重連",
+      "request_timeout": "請求逾時（秒）"
     },
     "reconnect": {
       "title": "自動重連",

@@ -2379,7 +2379,8 @@
       "header_value_placeholder": "Valor do cabeçalho",
       "add_header": "Adicionar cabeçalho",
       "extra_headers_hint": "Cabeçalhos extras são salvos como configurações normais. Coloque segredos no campo de token de autenticação.",
-      "retry_on_disconnect": "Reconectar automaticamente ao desconectar"
+      "retry_on_disconnect": "Reconectar automaticamente ao desconectar",
+      "request_timeout": "Tempo limite da solicitação (s)"
     },
     "reconnect": {
       "title": "Reconexão automática",

@@ -3,6 +3,9 @@ use serde_json::Value;
 use std::{collections::HashMap, fmt};
 
 const MCP_TOOL_OUTPUT_MAX_CHARS: usize = 8_192;
+pub const DEFAULT_MCP_REQUEST_TIMEOUT_SECS: u64 = 30;
+pub const MIN_MCP_REQUEST_TIMEOUT_SECS: u64 = 5;
+pub const MAX_MCP_REQUEST_TIMEOUT_SECS: u64 = 300;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -41,8 +44,21 @@ pub struct McpServerConfig {
     pub enabled: bool,
     #[serde(default)]
     pub retry_on_disconnect: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_timeout_secs: Option<u64>,
     #[serde(default)]
     pub auth_token: Option<String>,
+}
+
+impl McpServerConfig {
+    /// Returns the effective per-request timeout, defaulting to 30s and clamped to 5–300s.
+    pub fn request_timeout(&self) -> std::time::Duration {
+        let secs = self
+            .request_timeout_secs
+            .unwrap_or(DEFAULT_MCP_REQUEST_TIMEOUT_SECS)
+            .clamp(MIN_MCP_REQUEST_TIMEOUT_SECS, MAX_MCP_REQUEST_TIMEOUT_SECS);
+        std::time::Duration::from_secs(secs)
+    }
 }
 
 impl fmt::Debug for McpServerConfig {
@@ -61,6 +77,7 @@ impl fmt::Debug for McpServerConfig {
             .field("headers", &redacted_map_debug(&self.headers))
             .field("enabled", &self.enabled)
             .field("retry_on_disconnect", &self.retry_on_disconnect)
+            .field("request_timeout_secs", &self.request_timeout_secs)
             .field(
                 "auth_token",
                 &self.auth_token.as_ref().map(|_| "[redacted token]"),

@@ -435,14 +435,6 @@ pub fn sftp_directory_parallelism_options() -> &'static [i64] {
     &[1, 2, 3, 4, 5, 6, 8, 10, 12, 16]
 }
 
-pub fn preview_max_size_mb_options() -> &'static [i64] {
-    &[5, 10, 20, 50, 100, 200]
-}
-
-pub fn preview_max_size_label(size_mb: i64) -> String {
-    format!("{size_mb} MB")
-}
-
 pub fn sftp_transfer_count_label(i18n: &I18n, count: i64) -> String {
     i18n.t_count("settings_view.sftp.transfer_count", count.max(0) as u64)
 }

@@ -288,7 +288,18 @@ impl AiMcpDialogView {
                                         cx,
                                     )),
                             )
-                            .children(self.ai_mcp_transport_fields(transport, auth_mode_label, cx)),
+                            .children(self.ai_mcp_transport_fields(transport, auth_mode_label, cx))
+                            .child(self.ai_mcp_labeled_input(
+                                "settings_view.mcp.request_timeout",
+                                SettingsInput::AiMcpRequestTimeoutSecs,
+                                format!(
+                                    "{} ({}-{}s)",
+                                    oxideterm_ai::DEFAULT_MCP_REQUEST_TIMEOUT_SECS,
+                                    oxideterm_ai::MIN_MCP_REQUEST_TIMEOUT_SECS,
+                                    oxideterm_ai::MAX_MCP_REQUEST_TIMEOUT_SECS,
+                                ),
+                                cx,
+                            )),
                     )
                     .vertical_scrollbar(&self.scroll),
             )

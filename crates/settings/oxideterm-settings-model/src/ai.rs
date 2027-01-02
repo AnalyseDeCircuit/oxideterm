@@ -1106,6 +1106,7 @@ mod tests {
             headers: std::collections::HashMap::new(),
             enabled: true,
             retry_on_disconnect: false,
+            request_timeout_secs: None,
             auth_token: Some("secret-1".to_string()),
         };
         let mut changed_secret = config.clone();
@@ -1282,6 +1283,7 @@ pub struct AiMcpServerDraft {
     pub auth_header_mode: McpAuthHeaderMode,
     pub auth_token: String,
     pub headers: Vec<(String, String)>,
+    pub request_timeout_secs: String,
     pub retry_on_disconnect: bool,
     pub show_auth_token: bool,
 }
@@ -1306,6 +1308,7 @@ impl Zeroize for AiMcpServerDraft {
             value.zeroize();
         }
         self.headers.clear();
+        self.request_timeout_secs.zeroize();
         self.retry_on_disconnect = false;
         self.show_auth_token = false;
     }
@@ -1339,6 +1342,7 @@ impl fmt::Debug for AiMcpServerDraft {
             .field("auth_header_mode", &self.auth_header_mode)
             .field("auth_token", &redacted_if_present(&self.auth_token))
             .field("header_entry_count", &self.headers.len())
+            .field("request_timeout_secs", &self.request_timeout_secs)
             .field("retry_on_disconnect", &self.retry_on_disconnect)
             .field("show_auth_token", &self.show_auth_token)
             .finish()
@@ -1362,6 +1366,7 @@ impl Default for AiMcpServerDraft {
             auth_header_mode: McpAuthHeaderMode::Bearer,
             auth_token: String::new(),
             headers: Vec::new(),
+            request_timeout_secs: oxideterm_ai::DEFAULT_MCP_REQUEST_TIMEOUT_SECS.to_string(),
             retry_on_disconnect: false,
             show_auth_token: false,
         }
@@ -1390,6 +1395,7 @@ pub fn ai_mcp_server_signature(
     config.headers.len().hash(&mut hasher);
     config.enabled.hash(&mut hasher);
     config.retry_on_disconnect.hash(&mut hasher);
+    config.request_timeout_secs.hash(&mut hasher);
     if let Some(snapshot) = snapshot {
         snapshot.status.hash(&mut hasher);
         snapshot.endpoint_url.hash(&mut hasher);
@@ -1424,7 +1430,17 @@ pub fn ai_mcp_draft_valid_for_names(
     configured_names: &HashSet<String>,
 ) -> bool {
     let name = draft.name.trim();
-    !name.is_empty()
+    let timeout_valid = {
+        let raw = draft.request_timeout_secs.trim();
+        raw.is_empty()
+            || raw.parse::<u64>().is_ok_and(|secs| {
+                (oxideterm_ai::MIN_MCP_REQUEST_TIMEOUT_SECS
+                    ..=oxideterm_ai::MAX_MCP_REQUEST_TIMEOUT_SECS)
+                    .contains(&secs)
+            })
+    };
+    timeout_valid
+        && !name.is_empty()
         && name
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')

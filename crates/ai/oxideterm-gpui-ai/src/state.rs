@@ -4489,6 +4489,15 @@ fn mcp_server_config_from_draft(
         object.insert("headers".to_string(), headers);
     }
     object.insert("enabled".to_string(), serde_json::json!(true));
+    if let Ok(secs) = take_trimmed_mcp_value(&mut draft.request_timeout_secs).parse::<u64>() {
+        let clamped = secs.clamp(
+            oxideterm_ai::MIN_MCP_REQUEST_TIMEOUT_SECS,
+            oxideterm_ai::MAX_MCP_REQUEST_TIMEOUT_SECS,
+        );
+        if clamped != oxideterm_ai::DEFAULT_MCP_REQUEST_TIMEOUT_SECS {
+            object.insert("requestTimeoutSecs".to_string(), serde_json::json!(clamped));
+        }
+    }
     if draft.retry_on_disconnect {
         object.insert("retryOnDisconnect".to_string(), serde_json::json!(true));
     }

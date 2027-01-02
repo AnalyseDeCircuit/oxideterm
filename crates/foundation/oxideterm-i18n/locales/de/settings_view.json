@@ -2379,7 +2379,8 @@
       "header_value_placeholder": "Header-Wert",
       "add_header": "Header hinzufügen",
       "extra_headers_hint": "Zusätzliche Header werden als normale Einstellungen gespeichert. Geheimnisse gehören in das Auth-Token-Feld.",
-      "retry_on_disconnect": "Automatisch bei Trennung erneut verbinden"
+      "retry_on_disconnect": "Automatisch bei Trennung erneut verbinden",
+      "request_timeout": "Anfrage-Zeitlimit (s)"
     },
     "reconnect": {
       "title": "Automatische Wiederverbindung",

@@ -2379,7 +2379,8 @@
       "header_value_placeholder": "Valore header",
       "add_header": "Aggiungi header",
       "extra_headers_hint": "Gli header aggiuntivi sono salvati come impostazioni normali. Inserisci i segreti nel campo del token di autenticazione.",
-      "retry_on_disconnect": "Riconnetti automaticamente"
+      "retry_on_disconnect": "Riconnetti automaticamente",
+      "request_timeout": "Timeout richiesta (s)"
     },
     "reconnect": {
       "title": "Riconnessione automatica",

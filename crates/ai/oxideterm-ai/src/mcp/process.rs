@@ -205,9 +205,10 @@ impl McpProcessRegistry {
         protocol: &McpProtocol,
         method: &str,
         params: Value,
+        timeout: Duration,
     ) -> Result<Value, McpError> {
         let framing = protocol.stdio_framing;
-        self.send_request_with_framing(server_id, method, params, MCP_REQUEST_TIMEOUT, framing)
+        self.send_request_with_framing(server_id, method, params, timeout, framing)
             .await
     }
 
@@ -357,7 +358,10 @@ impl McpProcessRegistry {
                         "MCP server {server_id} connection lost"
                     )))
                 }
-                Err(_) => Err(McpError::Timeout(server_id.to_string())),
+                Err(_) => Err(McpError::Timeout(
+                    server_id.to_string(),
+                    timeout.as_secs().max(1),
+                )),
             }
         } else {
             let result = rx.await;

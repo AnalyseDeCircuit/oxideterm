@@ -161,8 +161,9 @@ impl McpRegistry {
                     .await;
                 let legacy_runtime_id = self.spawn_stdio_process(&config).await?;
                 let standard_protocol = McpProtocol::legacy_streamable_http();
+                let timeout = config.request_timeout();
                 match self
-                    .initialize_legacy_stdio(&legacy_runtime_id, standard_protocol)
+                    .initialize_legacy_stdio(&legacy_runtime_id, standard_protocol, timeout)
                     .await
                 {
                     Ok((protocol, capabilities)) => {
@@ -171,7 +172,10 @@ impl McpRegistry {
                             .await;
                         (legacy_runtime_id, protocol, capabilities)
                     }
-                    Err(error) if error.is_connection_failure() => {
+                    Err(error)
+                        if error.is_connection_failure()
+                            || matches!(error, McpError::Timeout(..)) =>
+                    {
                         self.processes
                             .terminate_unnegotiated(&legacy_runtime_id)
                             .await;
@@ -181,6 +185,7 @@ impl McpRegistry {
                             .initialize_legacy_stdio(
                                 &compatibility_runtime_id,
                                 compatibility_protocol,
+                                timeout,
                             )
                             .await
                         {

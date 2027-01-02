@@ -2,7 +2,7 @@
 use crate::entity::SettingsWorkspaceEntity;
 #[cfg(not(target_family = "wasm"))]
 use gpui::Entity;
-use gpui::{AnyElement, App, div, prelude::*, px};
+use gpui::{AnyElement, App, div, prelude::*, px, rgb};
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{
     SftpDefaultEditor, SftpExternalEditConflictAction, SftpExternalEditor,
@@ -12,7 +12,7 @@ use oxideterm_settings_model::SettingsSectionId;
 
 use crate::{
     SettingsInput, SettingsSelect, components::SettingsControls, conflict_label,
-    file_transfer_protocol_label, preview_max_size_label, sftp_transfer_count_label,
+    file_transfer_protocol_label, sftp_transfer_count_label,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -243,9 +243,9 @@ impl SettingsControls<'_> {
             self.setting_row(
                 "settings_view.sftp.preview_max_size",
                 "",
-                self.sftp_select_control(
-                    SettingsSelect::SftpPreviewMaxSize,
-                    preview_max_size_label(settings.sftp.preview_max_size_mb),
+                self.sftp_preview_size_mb_control(
+                    SettingsInput::SftpPreviewMaxSizeMb,
+                    settings.sftp.preview_max_size_mb,
                     cx,
                 ),
                 cx,
@@ -253,9 +253,9 @@ impl SettingsControls<'_> {
             self.setting_row(
                 "settings_view.sftp.local_preview_max_size",
                 "",
-                self.sftp_select_control(
-                    SettingsSelect::LocalPreviewMaxSize,
-                    preview_max_size_label(settings.sftp.local_preview_max_size_mb),
+                self.sftp_preview_size_mb_control(
+                    SettingsInput::LocalPreviewMaxSizeMb,
+                    settings.sftp.local_preview_max_size_mb,
                     cx,
                 ),
                 cx,
@@ -268,6 +268,32 @@ impl SettingsControls<'_> {
             "",
             self.separated_settings_rows(performance_rows),
         )
+    }
+
+    fn sftp_preview_size_mb_control(
+        &self,
+        input: SettingsInput,
+        value: i64,
+        cx: &App,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .child(self.number_input(
+                input,
+                value.to_string(),
+                self.tokens.metrics.settings_number_input_width,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child("MB"),
+            )
+            .into_any_element()
     }
 
     fn render_sftp_editing_card(

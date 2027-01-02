@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "Header 值",
       "add_header": "添加 Header",
       "extra_headers_hint": "额外 Headers 会作为普通设置保存。密钥请放在认证令牌字段中。",
-      "retry_on_disconnect": "断开后自动重连"
+      "retry_on_disconnect": "断开后自动重连",
+      "request_timeout": "请求超时（秒）"
     },
     "reconnect": {
       "title": "自动重连",

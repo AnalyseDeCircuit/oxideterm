@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "Başlık değeri",
       "add_header": "Başlık ekle",
       "extra_headers_hint": "Ek başlıklar normal ayar olarak saklanır. Gizli bilgileri doğrulama belirteci alanına girin.",
-      "retry_on_disconnect": "Bağlantı kesilince otomatik dene"
+      "retry_on_disconnect": "Bağlantı kesilince otomatik dene",
+      "request_timeout": "İstek zaman aşımı (sn)"
     },
     "reconnect": {
       "title": "Otomatik Yeniden Bağlan",

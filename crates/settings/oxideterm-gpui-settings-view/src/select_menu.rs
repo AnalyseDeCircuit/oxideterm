@@ -680,58 +680,6 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 }
                 Some(popup)
             }
-            (SettingsTab::Sftp, SettingsSelect::SftpPreviewMaxSize) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                for &size_mb in preview_max_size_mb_options() {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            preview_max_size_label(size_mb),
-                            size_mb == settings.sftp.preview_max_size_mb,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.sftp.preview_max_size_mb = size_mb
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                Some(popup)
-            }
-            (SettingsTab::Sftp, SettingsSelect::LocalPreviewMaxSize) => {
-                let mut popup = select_overlay_popup(&self.tokens, width);
-                for &size_mb in preview_max_size_mb_options() {
-                    popup = popup.child(select_option_action(
-                        select_option(
-                            &self.tokens,
-                            preview_max_size_label(size_mb),
-                            size_mb == settings.sftp.local_preview_max_size_mb,
-                        ),
-                        false,
-                        false,
-                        self.action(move |this, _event, _window, cx| {
-                            this.send(SelectMenuRequest::Close, _window, cx);
-                            this.send(
-                                SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.sftp.local_preview_max_size_mb = size_mb
-                                })),
-                                _window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ));
-                }
-                Some(popup)
-            }
             (SettingsTab::Sftp, SettingsSelect::SftpDefaultEditor) => {
                 use oxideterm_settings::SftpDefaultEditor;
                 let mut popup = select_overlay_popup(&self.tokens, width);

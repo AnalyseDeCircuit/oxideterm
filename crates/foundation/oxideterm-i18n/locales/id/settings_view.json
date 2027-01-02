@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "Nilai header",
       "add_header": "Tambah header",
       "extra_headers_hint": "Header tambahan disimpan sebagai pengaturan biasa. Masukkan rahasia di kolom token autentikasi.",
-      "retry_on_disconnect": "Coba sambung ulang otomatis saat terputus"
+      "retry_on_disconnect": "Coba sambung ulang otomatis saat terputus",
+      "request_timeout": "Batas waktu permintaan (d)"
     },
     "reconnect": {
       "title": "Sambung Ulang Otomatis",

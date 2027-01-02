@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "ヘッダー値",
       "add_header": "ヘッダーを追加",
       "extra_headers_hint": "追加ヘッダーは通常の設定として保存されます。シークレットは認証トークン欄に入れてください。",
-      "retry_on_disconnect": "切断時に自動再接続"
+      "retry_on_disconnect": "切断時に自動再接続",
+      "request_timeout": "リクエストタイムアウト（秒）"
     },
     "reconnect": {
       "title": "自動再接続",

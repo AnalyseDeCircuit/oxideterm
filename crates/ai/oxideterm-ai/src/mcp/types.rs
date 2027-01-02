@@ -24,7 +24,6 @@ use crate::{AiProviderKeyStore, AiToolDefinition};
 const MCP_CLIENT_NAME: &str = "OxideTerm";
 const MCP_CLIENT_VERSION: &str = "1.0.0";
 const MAX_MCP_MESSAGE_BYTES: usize = 10 * 1024 * 1024;
-const MCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MCP_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
 const MCP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const MCP_MAX_RETRIES: u32 = 3;
@@ -58,8 +57,8 @@ pub enum McpError {
         data: Option<Value>,
         status: Option<StatusCode>,
     },
-    #[error("MCP server {0} timed out (30s)")]
-    Timeout(String),
+    #[error("MCP server {0} timed out ({1}s)")]
+    Timeout(String, u64),
     #[error("MCP server {0} is not connected")]
     NotConnected(String),
 }
@@ -68,7 +67,7 @@ impl McpError {
     pub fn recovery(&self) -> crate::agent::Recovery {
         use crate::agent::Recovery;
         match self {
-            Self::Timeout(_) => Recovery::Transient,
+            Self::Timeout(_, _) => Recovery::Transient,
             Self::NotConnected(_) => Recovery::NeedsUser,
             Self::HttpStatus(status, _)
             | Self::Rpc {
@@ -82,7 +81,10 @@ impl McpError {
 
     fn is_connection_failure(&self) -> bool {
         match self {
-            Self::Timeout(_) | Self::NotConnected(_) => true,
+            // A single request timeout does not imply the underlying transport or stdio child
+            // process has died; tearing down the server permanently breaks healthy stdio servers.
+            Self::Timeout(_, _) => false,
+            Self::NotConnected(_) => true,
             Self::HttpStatus(status, _) => status.is_server_error(),
             Self::Message(message) => {
                 message.contains("connection lost")

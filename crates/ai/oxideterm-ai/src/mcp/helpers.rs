@@ -409,10 +409,13 @@ async fn read_sse_matching_response(
     ))
 }
 
-async fn read_sse_until_endpoint(response: reqwest::Response) -> Result<String, McpError> {
+async fn read_sse_until_endpoint(
+    response: reqwest::Response,
+    timeout: Duration,
+) -> Result<String, McpError> {
     let mut stream = response.bytes_stream();
     let mut parser = SseEventParser::default();
-    while let Some(chunk) = tokio::time::timeout(MCP_REQUEST_TIMEOUT, stream.next())
+    while let Some(chunk) = tokio::time::timeout(timeout, stream.next())
         .await
         .map_err(|_| McpError::Message("Legacy MCP SSE endpoint discovery timed out".to_string()))?
     {

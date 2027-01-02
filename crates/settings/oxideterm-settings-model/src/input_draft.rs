@@ -11,11 +11,12 @@ use std::path::Path;
 
 use oxideterm_settings::{
     DEFAULT_AI_TOOL_MAX_CALLS_PER_ROUND, DEFAULT_AI_TOOL_MAX_ROUNDS,
-    MAX_AI_TOOL_MAX_CALLS_PER_ROUND, MAX_AI_TOOL_MAX_ROUNDS, MAX_TERMINAL_CHARACTER_SPACING,
-    MAX_TERMINAL_FONT_WEIGHT, MAX_TERMINAL_PADDING, MIN_AI_TOOL_MAX_CALLS_PER_ROUND,
-    MIN_AI_TOOL_MAX_ROUNDS, MIN_TERMINAL_CHARACTER_SPACING, MIN_TERMINAL_FONT_WEIGHT,
-    MIN_TERMINAL_LINE_HEIGHT, PersistedSettings, RECOMMENDED_FOCUS_HANDOFF_COMMANDS,
-    SettingsUpstreamProxyAuth, TERMINAL_SCROLLBACK_MAX, TERMINAL_SCROLLBACK_MIN, UpdateProxyMode,
+    MAX_AI_TOOL_MAX_CALLS_PER_ROUND, MAX_AI_TOOL_MAX_ROUNDS, MAX_PREVIEW_MAX_SIZE_MB,
+    MAX_TERMINAL_CHARACTER_SPACING, MAX_TERMINAL_FONT_WEIGHT, MAX_TERMINAL_PADDING,
+    MIN_AI_TOOL_MAX_CALLS_PER_ROUND, MIN_AI_TOOL_MAX_ROUNDS, MIN_PREVIEW_MAX_SIZE_MB,
+    MIN_TERMINAL_CHARACTER_SPACING, MIN_TERMINAL_FONT_WEIGHT, MIN_TERMINAL_LINE_HEIGHT,
+    PersistedSettings, RECOMMENDED_FOCUS_HANDOFF_COMMANDS, SettingsUpstreamProxyAuth,
+    TERMINAL_SCROLLBACK_MAX, TERMINAL_SCROLLBACK_MIN, UpdateProxyMode,
     parse_terminal_session_log_content_template, parse_terminal_session_log_directory_template,
     parse_terminal_session_log_file_name_template, reindex_highlight_rules,
 };
@@ -175,6 +176,8 @@ pub fn persisted_settings_input_value(
         SettingsInput::UpdateProxyPort => settings.general.update_proxy.port.to_string(),
         SettingsInput::UpdateProxyNoProxy => settings.general.update_proxy.no_proxy.clone(),
         SettingsInput::SftpSpeedLimitKbps => settings.sftp.speed_limit_kbps.to_string(),
+        SettingsInput::SftpPreviewMaxSizeMb => settings.sftp.preview_max_size_mb.to_string(),
+        SettingsInput::LocalPreviewMaxSizeMb => settings.sftp.local_preview_max_size_mb.to_string(),
         SettingsInput::InBandTransferMaxChunkBytes => settings
             .terminal
             .in_band_transfer
@@ -674,6 +677,18 @@ pub fn apply_persisted_settings_input_draft(
         }
         SettingsInput::SftpSpeedLimitKbps => parse_i64(draft)
             .map(|value| settings.sftp.speed_limit_kbps = value.max(0))
+            .into(),
+        SettingsInput::SftpPreviewMaxSizeMb => parse_i64(draft)
+            .map(|value| {
+                settings.sftp.preview_max_size_mb =
+                    value.clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB)
+            })
+            .into(),
+        SettingsInput::LocalPreviewMaxSizeMb => parse_i64(draft)
+            .map(|value| {
+                settings.sftp.local_preview_max_size_mb =
+                    value.clamp(MIN_PREVIEW_MAX_SIZE_MB, MAX_PREVIEW_MAX_SIZE_MB)
+            })
             .into(),
         SettingsInput::InBandTransferMaxChunkBytes => parse_i64(draft)
             .map(|value| settings.terminal.in_band_transfer.max_chunk_bytes = value.max(1024))
@@ -1381,6 +1396,55 @@ mod tests {
             SettingsInputDraftApply::Applied
         );
         assert_eq!(settings.terminal.session_log.max_file_size_mib, 0);
+    }
+
+    #[test]
+    fn sftp_preview_max_size_drafts_clamp_within_bounds_and_reject_invalid_text() {
+        let mut settings = PersistedSettings::default();
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::SftpPreviewMaxSizeMb,
+                "0",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.sftp.preview_max_size_mb, MIN_PREVIEW_MAX_SIZE_MB);
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::SftpPreviewMaxSizeMb,
+                "9999",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.sftp.preview_max_size_mb, MAX_PREVIEW_MAX_SIZE_MB);
+        assert_eq!(
+            persisted_settings_input_value(&settings, SettingsInput::SftpPreviewMaxSizeMb),
+            Some(MAX_PREVIEW_MAX_SIZE_MB.to_string())
+        );
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::LocalPreviewMaxSizeMb,
+                "64",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.sftp.local_preview_max_size_mb, 64);
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::LocalPreviewMaxSizeMb,
+                "not-a-number",
+            ),
+            SettingsInputDraftApply::Invalid
+        );
+        assert_eq!(settings.sftp.local_preview_max_size_mb, 64);
     }
 
     #[test]

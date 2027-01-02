@@ -145,6 +145,7 @@ pub use live_windows::{live_content_page, live_message_view};
 #[cfg(not(target_family = "wasm"))]
 pub use mcp::McpRegistry;
 pub use mcp::{
+    DEFAULT_MCP_REQUEST_TIMEOUT_SECS, MAX_MCP_REQUEST_TIMEOUT_SECS, MIN_MCP_REQUEST_TIMEOUT_SECS,
     McpAuthHeaderMode, McpCallToolResult, McpResource, McpResourceContent, McpServerConfig,
     McpServerStateSnapshot, McpTransport, is_mcp_tool_name, mcp_resource_output, mcp_tool_output,
 };

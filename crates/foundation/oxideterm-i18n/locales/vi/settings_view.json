@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "Giá trị header",
       "add_header": "Thêm header",
       "extra_headers_hint": "Header bổ sung được lưu như cài đặt thường. Hãy đặt bí mật trong trường token xác thực.",
-      "retry_on_disconnect": "Tự động kết nối lại khi mất kết nối"
+      "retry_on_disconnect": "Tự động kết nối lại khi mất kết nối",
+      "request_timeout": "Thời gian chờ yêu cầu (giây)"
     },
     "reconnect": {
       "title": "Tự động kết nối lại",

@@ -177,8 +177,6 @@ pub enum SettingsSelect {
     SftpExternalEditConflict,
     SftpConcurrent,
     SftpDirectoryParallelism,
-    SftpPreviewMaxSize,
-    LocalPreviewMaxSize,
     SftpConflict,
     TerminalSemanticScheme,
     SemanticSchemeRuleClass(usize),
@@ -297,6 +295,8 @@ pub enum SettingsInput {
     UpdateProxyPort,
     UpdateProxyNoProxy,
     SftpSpeedLimitKbps,
+    SftpPreviewMaxSizeMb,
+    LocalPreviewMaxSizeMb,
     SftpEditorName,
     SftpEditorExecutable,
     SftpEditorArgs,
@@ -370,6 +370,7 @@ pub enum SettingsInput {
     AiMcpUrl,
     AiMcpAuthHeaderName,
     AiMcpAuthToken,
+    AiMcpRequestTimeoutSecs,
     AiMcpEnvKey(usize),
     AiMcpEnvValue(usize),
     AiMcpHeaderKey(usize),
@@ -810,6 +811,8 @@ impl SettingsInput {
             Self::UpdateProxyPort => 32_101,
             Self::UpdateProxyNoProxy => 32_102,
             Self::SftpSpeedLimitKbps => 12,
+            Self::SftpPreviewMaxSizeMb => 33_304,
+            Self::LocalPreviewMaxSizeMb => 33_305,
             Self::SftpEditorName => 33_300,
             Self::SftpEditorExecutable => 33_301,
             Self::SftpEditorArgs => 33_302,
@@ -885,6 +888,7 @@ impl SettingsInput {
             Self::AiMcpUrl => 25_003,
             Self::AiMcpAuthHeaderName => 25_004,
             Self::AiMcpAuthToken => 25_005,
+            Self::AiMcpRequestTimeoutSecs => 25_006,
             Self::AiMcpEnvKey(index) => 25_100 + index as u64 * 2,
             Self::AiMcpEnvValue(index) => 25_101 + index as u64 * 2,
             Self::AiMcpHeaderKey(index) => 25_300 + index as u64 * 2,
@@ -996,6 +1000,7 @@ impl SettingsInput {
                 | Self::AiMcpUrl
                 | Self::AiMcpAuthHeaderName
                 | Self::AiMcpAuthToken
+                | Self::AiMcpRequestTimeoutSecs
                 | Self::AiMcpEnvKey(_)
                 | Self::AiMcpEnvValue(_)
                 | Self::AiMcpHeaderKey(_)

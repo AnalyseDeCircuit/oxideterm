@@ -2379,7 +2379,8 @@
       "header_value_placeholder": "Header value",
       "add_header": "Add header",
       "extra_headers_hint": "Extra headers are stored as normal settings. Put secrets in the auth token field.",
-      "retry_on_disconnect": "Auto-retry on disconnect"
+      "retry_on_disconnect": "Auto-retry on disconnect",
+      "request_timeout": "Request Timeout (s)"
     },
     "reconnect": {
       "title": "Auto-Reconnect",

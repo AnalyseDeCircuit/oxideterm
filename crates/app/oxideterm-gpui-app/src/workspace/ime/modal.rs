@@ -255,6 +255,7 @@ impl WorkspaceApp {
                             | SettingsInput::AiMcpUrl
                             | SettingsInput::AiMcpAuthHeaderName
                             | SettingsInput::AiMcpAuthToken
+                            | SettingsInput::AiMcpRequestTimeoutSecs
                             | SettingsInput::AiMcpEnvKey(_)
                             | SettingsInput::AiMcpEnvValue(_)
                             | SettingsInput::AiMcpHeaderKey(_)

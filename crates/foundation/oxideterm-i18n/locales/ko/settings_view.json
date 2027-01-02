@@ -2355,7 +2355,8 @@
       "header_value_placeholder": "헤더 값",
       "add_header": "헤더 추가",
       "extra_headers_hint": "추가 헤더는 일반 설정으로 저장됩니다. 비밀 값은 인증 토큰 필드에 넣으세요.",
-      "retry_on_disconnect": "연결 끊김 시 자동 재시도"
+      "retry_on_disconnect": "연결 끊김 시 자동 재시도",
+      "request_timeout": "요청 시간 제한(초)"
     },
     "reconnect": {
       "title": "자동 재연결",

@@ -2379,7 +2379,8 @@
       "header_value_placeholder": "Valeur d'en-tête",
       "add_header": "Ajouter un en-tête",
       "extra_headers_hint": "Les en-têtes supplémentaires sont stockés comme paramètres ordinaires. Placez les secrets dans le champ du jeton d'authentification.",
-      "retry_on_disconnect": "Reconnexion automatique"
+      "retry_on_disconnect": "Reconnexion automatique",
+      "request_timeout": "Délai d’expiration des requêtes (s)"
     },
     "reconnect": {
       "title": "Reconnexion automatique",
