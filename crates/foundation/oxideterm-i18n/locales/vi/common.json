@@ -1758,9 +1758,9 @@
     "directory_unavailable": "Thư mục khởi động không tồn tại. Hãy sửa phiên và chọn thư mục có sẵn.",
     "name_required": "Nhập tên để lưu phiên cục bộ này.",
     "executable": "Tệp thực thi",
-    "executable_placeholder": "Đường dẫn tệp thực thi hoặc lệnh tùy chọn (ghi đè Shell)",
+    "executable_placeholder": "Ghi đè Shell (vd: {example})",
     "args": "Tham số",
-    "args_placeholder": "Tham số khởi chạy tùy chọn (vd: pwsh -NoLogo)"
+    "args_placeholder": "Cách nhau bằng dấu cách (vd: {example})"
   },
   "privacy": {
     "badge": {

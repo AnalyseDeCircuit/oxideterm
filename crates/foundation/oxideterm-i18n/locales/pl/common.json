@@ -1796,9 +1796,9 @@
     "directory_unavailable": "Katalog startowy jest niedostępny. Edytuj sesję, aby wybrać istniejący katalog.",
     "name_required": "Wprowadź nazwę, aby zapisać tę sesję lokalną.",
     "executable": "Plik wykonywalny",
-    "executable_placeholder": "Opcjonalna ścieżka lub polecenie (zastępuje powłokę)",
+    "executable_placeholder": "Zastępuje powłokę (np. {example})",
     "args": "Argumenty",
-    "args_placeholder": "Opcjonalne argumenty uruchomienia (np. pwsh -NoLogo)"
+    "args_placeholder": "Rozdzielone spacją (np. {example})"
   },
   "privacy": {
     "badge": {

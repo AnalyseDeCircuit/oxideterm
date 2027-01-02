@@ -94,7 +94,16 @@ pub(crate) fn prepare_local_shell_launch(
                 }
                 args.remove(index);
             }
-            args.extend(["--cd".to_owned(), cwd.to_string_lossy().into_owned()]);
+            // Place `--cd` before any command delimiter (`--exec` / `-e` / `--`)
+            // so WSL handles the directory switch instead of forwarding it to the target command.
+            let insert_at = args
+                .iter()
+                .position(|arg| matches!(arg.as_str(), "--exec" | "-e" | "--"))
+                .unwrap_or(args.len());
+            args.splice(
+                insert_at..insert_at,
+                ["--cd".to_owned(), cwd.to_string_lossy().into_owned()],
+            );
         }
         args
     } else {
@@ -198,6 +207,45 @@ fn prepare_editor_integration(env: &mut HashMap<String, String>) -> Result<Local
     })
 }
 
+pub(crate) fn powershell_extra_args_override_command(extra_args: &[String]) -> bool {
+    extra_args.iter().any(|arg| {
+        matches!(
+            arg.to_ascii_lowercase().as_str(),
+            "-command" | "-c" | "-encodedcommand" | "-e" | "-ec" | "-file" | "-f" | "--"
+        )
+    })
+}
+
+fn shell_extra_args_bypass_integration(shell: &ShellInfo) -> bool {
+    if shell.extra_args.is_empty() {
+        return false;
+    }
+    match shell.id.as_str() {
+        "bash" | "git-bash" => shell.extra_args.iter().any(|arg| {
+            matches!(arg.as_str(), "-c" | "--rcfile" | "--init-file" | "--")
+                || arg.starts_with("--rcfile=")
+                || arg.starts_with("--init-file=")
+        }),
+        "zsh" => shell
+            .extra_args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-c" | "--")),
+        "fish" => shell.extra_args.iter().any(|arg| {
+            matches!(arg.as_str(), "-c" | "--command" | "-C" | "--init-command" | "--")
+                || arg.starts_with("--command=")
+                || arg.starts_with("--init-command=")
+        }),
+        "nu" | "nu.exe" => shell.extra_args.iter().any(|arg| {
+            matches!(arg.as_str(), "-c" | "--commands" | "--config" | "-e" | "--execute" | "--")
+                || arg.starts_with("--commands=")
+                || arg.starts_with("--config=")
+                || arg.starts_with("--execute=")
+        }),
+        "pwsh" | "powershell" => powershell_extra_args_override_command(&shell.extra_args),
+        _ => false,
+    }
+}
+
 fn prepare_known_shell(
     config: &LocalPtyConfig,
     shell: &ShellInfo,
@@ -214,7 +262,7 @@ fn prepare_known_shell(
         }
         return prepare_wsl(config, env, default_args).map(Some);
     }
-    if shell.id == "cmd" {
+    if shell.id == "cmd" || shell_extra_args_bypass_integration(shell) {
         return Ok(None);
     }
 
@@ -235,12 +283,13 @@ fn prepare_known_shell(
     } else {
         String::new()
     };
+    let extra_args = &shell.extra_args;
     let args = match shell.id.as_str() {
         "bash" | "git-bash"
             if !config.current_directory_shell_integration && config.load_profile =>
         {
             if config.command_integration_enabled {
-                prepare_login_bash(directory.path(), env, default_args, &hook)?
+                prepare_login_bash(directory.path(), env, default_args, extra_args, &hook)?
             } else {
                 let previous = env
                     .get("PROMPT_COMMAND")
@@ -254,10 +303,10 @@ fn prepare_known_shell(
                 default_args.to_vec()
             }
         }
-        "bash" | "git-bash" => prepare_bash(config, directory.path(), &hook)?,
-        "zsh" => prepare_zsh(config, directory.path(), env, &hook)?,
-        "fish" => prepare_fish(config, directory.path(), &hook)?,
-        "nu" | "nu.exe" => prepare_nushell(config, directory.path(), default_args)?,
+        "bash" | "git-bash" => prepare_bash(config, directory.path(), extra_args, &hook)?,
+        "zsh" => prepare_zsh(config, directory.path(), env, extra_args, &hook)?,
+        "fish" => prepare_fish(config, directory.path(), extra_args, &hook)?,
+        "nu" | "nu.exe" => prepare_nushell(config, directory.path(), default_args, extra_args)?,
         "pwsh" | "powershell" => prepare_powershell(config, directory.path(), default_args, &hook)?,
         _ => return Ok(None),
     };
@@ -316,6 +365,7 @@ fn prepare_login_bash(
     directory: &Path,
     env: &mut HashMap<String, String>,
     default_args: &[String],
+    extra_args: &[String],
     history: &str,
 ) -> Result<Vec<String>> {
     // Login Bash ignores --rcfile. Load the normal login files once, from the
@@ -373,11 +423,17 @@ __oxideterm_command_prompt
         format!("{prompt}\n{histfile}\nbuiltin source {path}"),
     );
     let mut args = default_args.to_vec();
-    args.push("--noprofile".into());
+    let insert_at = args.len().saturating_sub(extra_args.len());
+    args.insert(insert_at, "--noprofile".into());
     Ok(args)
 }
 
-fn prepare_bash(config: &LocalPtyConfig, directory: &Path, history: &str) -> Result<Vec<String>> {
+fn prepare_bash(
+    config: &LocalPtyConfig,
+    directory: &Path,
+    extra_args: &[String],
+    history: &str,
+) -> Result<Vec<String>> {
     let init_path = directory.join("bashrc");
     let profile_loader = if config.load_profile {
         format!("{BASH_LOGIN_FILES}\nelif [ -r \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"\nfi")
@@ -395,18 +451,21 @@ fn prepare_bash(config: &LocalPtyConfig, directory: &Path, history: &str) -> Res
             ),
         ),
     )?;
-    Ok(vec![
+    let mut args = vec![
         "--noprofile".to_string(),
         "--rcfile".to_string(),
         init_path.to_string_lossy().replace('\\', "/"),
         "-i".to_string(),
-    ])
+    ];
+    args.extend(extra_args.iter().cloned());
+    Ok(args)
 }
 
 fn prepare_zsh(
     config: &LocalPtyConfig,
     directory: &Path,
     env: &mut HashMap<String, String>,
+    extra_args: &[String],
     history: &str,
 ) -> Result<Vec<String>> {
     let original_zdotdir = env
@@ -456,10 +515,15 @@ fn prepare_zsh(
     env.insert("ZDOTDIR".to_string(), directory.display().to_string());
     // The PTY provides interactive mode; the temporary ZDOTDIR controls whether
     // user startup files are loaded without turning the session into a login shell.
-    Ok(Vec::new())
+    Ok(extra_args.to_vec())
 }
 
-fn prepare_fish(config: &LocalPtyConfig, directory: &Path, history: &str) -> Result<Vec<String>> {
+fn prepare_fish(
+    config: &LocalPtyConfig,
+    directory: &Path,
+    extra_args: &[String],
+    history: &str,
+) -> Result<Vec<String>> {
     let init_path = directory.join("fish.fish");
     write_private_file(
         &init_path,
@@ -479,6 +543,7 @@ fn prepare_fish(config: &LocalPtyConfig, directory: &Path, history: &str) -> Res
         "source {}",
         fish_quote(&init_path.display().to_string())
     ));
+    args.extend(extra_args.iter().cloned());
     Ok(args)
 }
 
@@ -486,12 +551,17 @@ fn prepare_nushell(
     config: &LocalPtyConfig,
     directory: &Path,
     default_args: &[String],
+    extra_args: &[String],
 ) -> Result<Vec<String>> {
     if !config.load_profile {
         // --config alone still loads env.nu and autoload files. Keep the
         // profile opt-out and execute only our hook, as in the WSL launcher.
         let mut args = default_args.to_vec();
-        args.extend(["--execute".into(), nushell_prompt_hook(config)]);
+        let insert_at = args.len().saturating_sub(extra_args.len());
+        args.splice(
+            insert_at..insert_at,
+            ["--execute".into(), nushell_prompt_hook(config)],
+        );
         return Ok(args);
     }
     let config_path = directory.join("config.nu");
@@ -505,10 +575,9 @@ fn prepare_nushell(
         &config_path,
         &format!("{source}{}", nushell_prompt_hook(config)),
     )?;
-    Ok(vec![
-        "--config".to_string(),
-        config_path.display().to_string(),
-    ])
+    let mut args = vec!["--config".to_string(), config_path.display().to_string()];
+    args.extend(extra_args.iter().cloned());
+    Ok(args)
 }
 
 fn prepare_powershell(
@@ -558,8 +627,8 @@ fn prepare_wsl(
         .tempdir()
         .context("create temporary WSL integration directory")?;
     let path = directory.path();
-    prepare_bash(config, path, "")?;
-    prepare_fish(config, path, "")?;
+    prepare_bash(config, path, &[], "")?;
+    prepare_fish(config, path, &[], "")?;
     prepare_powershell(config, path, &[], "")?;
     write_private_file(&path.join("nushell.nu"), &nushell_prompt_hook(config))?;
     write_private_file(
@@ -987,5 +1056,68 @@ mod tests {
         drop(launch);
 
         assert!(!startup_file.exists());
+    }
+
+    #[test]
+    fn extra_args_are_preserved_for_builtin_shells_and_bypass_integration_on_command_flags() {
+        for (shell_id, extra) in [
+            ("bash", vec!["-o".to_string(), "vi".to_string()]),
+            ("zsh", vec!["-l".to_string()]),
+            ("fish", vec!["--private".to_string()]),
+            ("nu", vec!["--login".to_string()]),
+            ("pwsh", vec!["-NoProfile".to_string()]),
+            ("cmd", vec!["/V:ON".to_string()]),
+        ] {
+            let (config, mut shell) = config_for(shell_id);
+            shell.extra_args = extra.clone();
+            let base = shell_args_for_profile(&shell, config.load_profile);
+            assert!(
+                base.ends_with(&extra),
+                "{shell_id}: profile args should keep user extra_args, got {base:?}"
+            );
+            let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), base);
+            assert!(
+                extra.iter().all(|arg| launch.args.contains(arg)),
+                "{shell_id}: prepared launch dropped user extra_args: {:?}",
+                launch.args
+            );
+            if shell_id != "cmd" {
+                assert_eq!(
+                    launch.integration_state,
+                    TerminalCwdIntegrationLaunchState::Prepared,
+                    "{shell_id}"
+                );
+            }
+        }
+
+        for (shell_id, extra) in [
+            ("bash", vec!["-c".to_string(), "echo ok".to_string()]),
+            ("zsh", vec!["-c".to_string(), "echo ok".to_string()]),
+            ("fish", vec!["-c".to_string(), "echo ok".to_string()]),
+            ("nu", vec!["-c".to_string(), "echo ok".to_string()]),
+            ("pwsh", vec!["-File".to_string(), "script.ps1".to_string()]),
+        ] {
+            let (config, mut shell) = config_for(shell_id);
+            shell.extra_args = extra.clone();
+            let base = shell_args_for_profile(&shell, config.load_profile);
+            let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), base.clone());
+            assert_eq!(
+                launch.integration_state,
+                TerminalCwdIntegrationLaunchState::Unavailable,
+                "{shell_id} command flag should skip hook injection"
+            );
+            assert_eq!(launch.args, base, "{shell_id}");
+        }
+
+        let (mut config, mut shell) = config_for("wsl-ubuntu");
+        config.cwd = Some("/srv/app".into());
+        shell.args = vec!["-d".into(), "Ubuntu".into()];
+        shell.extra_args = vec!["--exec".into(), "fish".into()];
+        let base = shell_args_for_profile(&shell, config.load_profile);
+        let launch = prepare_local_shell_launch(&config, &shell, HashMap::new(), base);
+        assert_eq!(
+            launch.args,
+            vec!["-d", "Ubuntu", "--cd", "/srv/app", "--exec", "fish"]
+        );
     }
 }

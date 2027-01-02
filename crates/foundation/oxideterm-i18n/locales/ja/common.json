@@ -1758,9 +1758,9 @@
     "directory_unavailable": "開始ディレクトリがありません。セッションを編集して既存のディレクトリを選択してください。",
     "name_required": "ローカルセッションを保存する名前を入力してください。",
     "executable": "実行ファイル",
-    "executable_placeholder": "任意の実行ファイルパスまたはコマンド（シェルを上書き）",
+    "executable_placeholder": "シェルを上書き（例: {example}）",
     "args": "起動引数",
-    "args_placeholder": "任意の起動引数（例: pwsh -NoLogo）"
+    "args_placeholder": "スペース区切り（例: {example}）"
   },
   "privacy": {
     "badge": {

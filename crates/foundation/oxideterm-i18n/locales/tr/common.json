@@ -1758,9 +1758,9 @@
     "directory_unavailable": "Başlangıç dizini kullanılamıyor. Mevcut bir dizin seçmek için oturumu düzenleyin.",
     "name_required": "Bu yerel oturumu kaydetmek için bir ad girin.",
     "executable": "Çalıştırılabilir dosya",
-    "executable_placeholder": "İsteğe bağlı dosya yolu veya komut (Kabuğu geçersiz kılar)",
+    "executable_placeholder": "Kabuğu geçersiz kılar (örn. {example})",
     "args": "Argümanlar",
-    "args_placeholder": "İsteğe bağlı başlangıç argümanları (örn. pwsh -NoLogo)"
+    "args_placeholder": "Boşlukla ayrılmış (örn. {example})"
   },
   "privacy": {
     "badge": {

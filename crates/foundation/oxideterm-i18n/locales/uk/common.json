@@ -1796,9 +1796,9 @@
     "directory_unavailable": "Початковий каталог недоступний. Відредагуйте сеанс, щоб вибрати наявний каталог.",
     "name_required": "Введіть назву, щоб зберегти цей локальний сеанс.",
     "executable": "Виконуваний файл",
-    "executable_placeholder": "Необов'язковий шлях або команда (перевизначає оболонку)",
+    "executable_placeholder": "Замінює оболонку (напр. {example})",
     "args": "Аргументи",
-    "args_placeholder": "Необов'язкові аргументи запуску (напр. pwsh -NoLogo)"
+    "args_placeholder": "Через пробіл (напр. {example})"
   },
   "privacy": {
     "badge": {

@@ -1777,9 +1777,9 @@
     "directory_unavailable": "O diretório inicial não está disponível. Edite a sessão para escolher um diretório existente.",
     "name_required": "Digite um nome para salvar esta sessão local.",
     "executable": "Executável",
-    "executable_placeholder": "Caminho do executável ou comando opcional (substitui o shell)",
+    "executable_placeholder": "Substitui o shell (ex.: {example})",
     "args": "Argumentos",
-    "args_placeholder": "Argumentos de inicialização opcionais (ex.: pwsh -NoLogo)"
+    "args_placeholder": "Separados por espaço (ex.: {example})"
   },
   "privacy": {
     "badge": {

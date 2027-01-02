@@ -1777,9 +1777,9 @@
     "directory_unavailable": "Le répertoire de démarrage est indisponible. Modifiez la session pour choisir un répertoire existant.",
     "name_required": "Saisissez un nom pour enregistrer cette session locale.",
     "executable": "Exécutable",
-    "executable_placeholder": "Chemin d'exécutable ou commande facultatif (remplace le shell)",
+    "executable_placeholder": "Remplace le shell (ex. {example})",
     "args": "Arguments",
-    "args_placeholder": "Arguments de démarrage facultatifs (ex. pwsh -NoLogo)"
+    "args_placeholder": "Séparés par des espaces (ex. {example})"
   },
   "privacy": {
     "badge": {

@@ -1777,9 +1777,9 @@
     "directory_unavailable": "La directory iniziale non è disponibile. Modifica la sessione e scegli una directory esistente.",
     "name_required": "Inserisci un nome per salvare questa sessione locale.",
     "executable": "Eseguibile",
-    "executable_placeholder": "Percorso eseguibile o comando facoltativo (sostituisce la shell)",
+    "executable_placeholder": "Sostituisce la shell (es. {example})",
     "args": "Argomenti",
-    "args_placeholder": "Argomenti di avvio facoltativi (es. pwsh -NoLogo)"
+    "args_placeholder": "Separati da spazi (es. {example})"
   },
   "privacy": {
     "badge": {

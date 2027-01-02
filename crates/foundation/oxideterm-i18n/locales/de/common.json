@@ -1777,9 +1777,9 @@
     "directory_unavailable": "Das Startverzeichnis ist nicht verfügbar. Wählen Sie in der Sitzung ein vorhandenes Verzeichnis.",
     "name_required": "Geben Sie einen Namen zum Speichern der lokalen Sitzung ein.",
     "executable": "Ausführbare Datei",
-    "executable_placeholder": "Optionaler Programmpfad oder Befehl (überschreibt Shell)",
+    "executable_placeholder": "Überschreibt Shell (z. B. {example})",
     "args": "Argumente",
-    "args_placeholder": "Optionale Startargumente (z. B. pwsh -NoLogo)"
+    "args_placeholder": "Startargumente (z. B. {example})"
   },
   "privacy": {
     "badge": {

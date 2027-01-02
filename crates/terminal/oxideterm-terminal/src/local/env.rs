@@ -89,6 +89,9 @@ fn powershell_init_args(config: &LocalPtyConfig, shell: &ShellInfo) -> Option<Ve
     if !matches!(shell.id.as_str(), "powershell" | "pwsh") {
         return None;
     }
+    if crate::local_shell_integration::powershell_extra_args_override_command(&shell.extra_args) {
+        return None;
+    }
 
     let mut init_parts = vec![
         "try { [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}".to_string(),

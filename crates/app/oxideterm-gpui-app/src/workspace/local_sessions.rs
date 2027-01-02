@@ -175,7 +175,7 @@ impl WorkspaceApp {
                         .or_else(|| shells.into_iter().next());
                 }
                 if let Some(shell) = config.shell.as_mut() {
-                    shell.args.extend(args.iter().cloned());
+                    shell.extra_args = args.to_vec();
                 }
             }
         }

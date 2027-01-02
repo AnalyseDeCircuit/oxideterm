@@ -1777,9 +1777,9 @@
     "directory_unavailable": "The startup directory is unavailable. Edit the session to choose an existing directory.",
     "name_required": "Enter a name to save this local session.",
     "executable": "Executable",
-    "executable_placeholder": "Optional executable path or command (overrides Shell)",
+    "executable_placeholder": "Overrides Shell (e.g. {example})",
     "args": "Arguments",
-    "args_placeholder": "Optional startup arguments (e.g. pwsh -NoLogo)"
+    "args_placeholder": "Space-separated (e.g. {example})"
   },
   "privacy": {
     "badge": {

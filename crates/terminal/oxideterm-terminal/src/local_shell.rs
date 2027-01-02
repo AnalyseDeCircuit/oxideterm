@@ -46,6 +46,9 @@ pub struct ShellInfo {
     pub label: String,
     pub path: PathBuf,
     pub args: Vec<String>,
+    /// User-supplied startup arguments appended on top of a selected shell's
+    /// profile arguments without replacing the shell identity.
+    pub extra_args: Vec<String>,
 }
 
 impl ShellInfo {
@@ -55,11 +58,17 @@ impl ShellInfo {
             label: label.into(),
             path: path.into(),
             args: Vec::new(),
+            extra_args: Vec::new(),
         }
     }
 
     pub fn with_args(mut self, args: Vec<String>) -> Self {
         self.args = args;
+        self
+    }
+
+    pub fn with_extra_args(mut self, extra_args: Vec<String>) -> Self {
+        self.extra_args = extra_args;
         self
     }
 
@@ -230,64 +239,67 @@ pub fn default_shell() -> ShellInfo {
 }
 
 pub fn shell_args_for_profile(shell: &ShellInfo, load_profile: bool) -> Vec<String> {
-    if shell.id.starts_with("wsl") {
-        return shell.args.clone();
-    }
-    match shell.id.as_str() {
-        "zsh" => {
-            if load_profile {
-                // A PTY already starts Zsh interactively, so it loads .zshrc without
-                // forcing login-only files such as .zprofile and .zlogin.
-                Vec::new()
-            } else {
-                vec!["--no-rcs".to_string()]
+    let mut args = if shell.id.starts_with("wsl") {
+        shell.args.clone()
+    } else {
+        match shell.id.as_str() {
+            "zsh" => {
+                if load_profile {
+                    // A PTY already starts Zsh interactively, so it loads .zshrc without
+                    // forcing login-only files such as .zprofile and .zlogin.
+                    Vec::new()
+                } else {
+                    vec!["--no-rcs".to_string()]
+                }
             }
-        }
-        "bash" | "git-bash" => {
-            if load_profile {
-                vec!["--login".to_string()]
-            } else {
-                vec!["--noprofile".to_string(), "--norc".to_string()]
+            "bash" | "git-bash" => {
+                if load_profile {
+                    vec!["--login".to_string()]
+                } else {
+                    vec!["--noprofile".to_string(), "--norc".to_string()]
+                }
             }
-        }
-        "fish" => {
-            if load_profile {
-                vec!["--login".to_string()]
-            } else {
-                vec!["--no-config".to_string()]
+            "fish" => {
+                if load_profile {
+                    vec!["--login".to_string()]
+                } else {
+                    vec!["--no-config".to_string()]
+                }
             }
-        }
-        "nu" | "nu.exe" => {
-            // Nushell loads its config by default; only pass a flag when the
-            // user explicitly disables shell profile loading.
-            if load_profile {
-                Vec::new()
-            } else {
-                vec!["--no-config-file".to_string()]
+            "nu" | "nu.exe" => {
+                // Nushell loads its config by default; only pass a flag when the
+                // user explicitly disables shell profile loading.
+                if load_profile {
+                    Vec::new()
+                } else {
+                    vec!["--no-config-file".to_string()]
+                }
             }
-        }
-        "sh" | "dash" => {
-            if load_profile {
-                vec!["--login".to_string()]
-            } else {
-                Vec::new()
+            "sh" | "dash" => {
+                if load_profile {
+                    vec!["--login".to_string()]
+                } else {
+                    Vec::new()
+                }
             }
-        }
-        "pwsh" | "powershell" => {
-            let mut args = vec![
-                "-NoLogo".to_string(),
-                "-NoExit".to_string(),
-                "-ExecutionPolicy".to_string(),
-                "Bypass".to_string(),
-            ];
-            if !load_profile {
-                args.push("-NoProfile".to_string());
+            "pwsh" | "powershell" => {
+                let mut args = vec![
+                    "-NoLogo".to_string(),
+                    "-NoExit".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                ];
+                if !load_profile {
+                    args.push("-NoProfile".to_string());
+                }
+                args
             }
-            args
+            "cmd" => vec!["/K".to_string(), "chcp 65001 >nul".to_string()],
+            _ => shell.args.clone(),
         }
-        "cmd" => vec!["/K".to_string(), "chcp 65001 >nul".to_string()],
-        _ => shell.args.clone(),
-    }
+    };
+    args.extend(shell.extra_args.iter().cloned());
+    args
 }
 
 fn default_args_for_shell(shell_id: &str) -> Vec<String> {

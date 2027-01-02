@@ -1758,9 +1758,9 @@
     "directory_unavailable": "啟動目錄不存在，請編輯工作階段並選擇有效目錄。",
     "name_required": "請輸入名稱以儲存本機工作階段。",
     "executable": "自訂程式",
-    "executable_placeholder": "選填，填寫後將覆蓋上方 Shell（如 gsudo.exe）",
+    "executable_placeholder": "覆蓋上方 Shell（如 {example}）",
     "args": "啟動參數",
-    "args_placeholder": "選填，以空格分隔（含空格可用雙引號，如 pwsh -NoLogo）"
+    "args_placeholder": "空格分隔，可用雙引號（如 {example}）"
   },
   "privacy": {
     "badge": {

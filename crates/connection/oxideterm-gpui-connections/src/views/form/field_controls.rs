@@ -3910,10 +3910,12 @@ impl ConnectionFormView {
                 shell.path.display()
             )
         });
+        let executable_overridden = !executable.trim().is_empty();
         let shell_field = div()
             .flex()
             .flex_col()
             .gap(px(self.tokens.spacing.two))
+            .when(executable_overridden, |field| field.opacity(0.55))
             .child(form_field(
                 &self.tokens,
                 self.i18n.t("settings_view.local_terminal.select_shell"),
@@ -3929,6 +3931,86 @@ impl ConnectionFormView {
                 field.child(self.render_connection_hint(path))
             })
             .into_any_element();
+        let directory_field = self.render_connection_field(
+            self.i18n.t("local_session.directory"),
+            &cwd,
+            self.i18n.t("local_session.inherit_directory"),
+            NewConnectionField::LocalCwd,
+            false,
+            cx,
+        );
+        let executable_field = self.render_connection_field(
+            self.i18n.t("local_session.executable"),
+            &executable,
+            self.i18n.t_with(
+                "local_session.executable_placeholder",
+                &[(
+                    "example",
+                    if cfg!(target_os = "windows") {
+                        "gsudo.exe"
+                    } else {
+                        "tmux"
+                    },
+                )],
+            ),
+            NewConnectionField::LocalExecutable,
+            false,
+            cx,
+        );
+        let args_field = self.render_connection_field(
+            self.i18n.t("local_session.args"),
+            &args,
+            self.i18n.t_with(
+                "local_session.args_placeholder",
+                &[(
+                    "example",
+                    if cfg!(target_os = "windows") {
+                        "pwsh -NoLogo"
+                    } else {
+                        "new -A -s work"
+                    },
+                )],
+            ),
+            NewConnectionField::LocalArgs,
+            false,
+            cx,
+        );
+        let primary_row = if layout.compact_content {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(shell_field)
+                .child(directory_field)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
+                .child(div().flex_1().min_w_0().child(shell_field))
+                .child(div().flex_1().min_w_0().child(directory_field))
+                .into_any_element()
+        };
+        let command_override_row = if layout.compact_content {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(executable_field)
+                .child(args_field)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
+                .child(div().flex_1().min_w_0().child(executable_field))
+                .child(div().flex_1().min_w_0().child(args_field))
+                .into_any_element()
+        };
         let notes_trimmed = notes.trim();
         let notes_highlighted = !notes_trimmed.is_empty() || appearance_customized;
         let notes_summary = if !notes_trimmed.is_empty() {
@@ -3958,31 +4040,8 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.form_hairline())
-            .child(shell_field)
-            .child(self.render_connection_field(
-                self.i18n.t("local_session.executable"),
-                &executable,
-                self.i18n.t("local_session.executable_placeholder"),
-                NewConnectionField::LocalExecutable,
-                false,
-                cx,
-            ))
-            .child(self.render_connection_field(
-                self.i18n.t("local_session.args"),
-                &args,
-                self.i18n.t("local_session.args_placeholder"),
-                NewConnectionField::LocalArgs,
-                false,
-                cx,
-            ))
-            .child(self.render_connection_field(
-                self.i18n.t("local_session.directory"),
-                &cwd,
-                self.i18n.t("local_session.inherit_directory"),
-                NewConnectionField::LocalCwd,
-                false,
-                cx,
-            ))
+            .child(primary_row)
+            .child(command_override_row)
             .child(self.form_hairline())
             .child(self.render_connection_pre_connect_command(cx))
             .child(self.form_hairline())
