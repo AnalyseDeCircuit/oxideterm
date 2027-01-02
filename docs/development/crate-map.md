@@ -14,7 +14,7 @@ Start in `crates/<domain>/<package>`. A feature's GPUI views and backend live in
 | `terminal/`, `connection/`, `transfer/`, `desktop/` | Terminal engine and tools, transports and forwarding, files and transfers, remote desktops |
 | `editor/`, `database/`, `ai/`, `plugin/` | Editor and IDE, SQLite and plugin database workbench, AI and MCP, plugin runtime and management |
 | `security/`, `settings/`, `media/`, `foundation/` | Credentials and audit, preferences and sync, media, shared infrastructure |
-| `vendor/`, `gpui/`, `fernomade/` | Maintained forks of Alacritty, VTE and russh-sftp; GPUI and Fernomade retain their own layouts |
+| `vendor/`, `gpui/`, `fernomade/` | Maintained forks of russh-sftp and suppaftp; GPUI and Fernomade retain their own layouts |
 
 Register members and local dependency paths in the root manifest. In callers, inherit dependencies with `workspace = true` and keep platform conditions, optional flags and feature selection at the usage site.
 
@@ -107,7 +107,7 @@ Some desktop integrations still live in the app, including [plugin management](.
 | [`oxideterm-db-core`](../../crates/database/oxideterm-db-core/src/lib.rs) | Defines engine-independent database workbench contracts (`DatabaseBackend`, values, schema metadata, query requests, mutation batches, and structured error codes) shared by local SQLite and plugin drivers. |
 | [`oxideterm-sqlite`](../../crates/database/oxideterm-sqlite/src/lib.rs) | Pure-domain SQLite engine owning `rusqlite` connections, SQL execution, staged edits, visual DDL, ER auto-layout, BI charts, search/diff, codegen, snippets, and import/export without GPUI dependencies. |
 | [`oxideterm-gpui-database`](../../crates/database/oxideterm-gpui-database/src/lib.rs) | Native database workbench UI owning tab-scoped sessions (`SqliteWorkbenchEntity` / `DatabaseWorkbenchEntity`), object tree, SQL editor integration, inspector, ER diagram, and DBA views across SQLite and `db.*` plugins. |
-| [`oxideterm-preview`](../../crates/transfer/oxideterm-preview/src/lib.rs) | Owns file preview classification, asset lifetimes, and media backend state shared by SFTP and the local file manager. |
+| [`oxideterm-preview`](../../crates/transfer/oxideterm-preview/src/lib.rs) | Owns file preview classification, asset lifetimes, and media backend state shared by SFTP, the local file manager, and Remote IDE. |
 | [`oxideterm-skills`](../../crates/ai/oxideterm-skills/src/lib.rs) | Parses Agent Skills and owns native skill discovery, cataloging, and bounded content loading. |
 
 ## Trace the boundary that failed

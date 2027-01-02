@@ -1974,8 +1974,8 @@ interface NativePluginDeclarativeUiControl {
 ```
 
 所有交互组件都需要稳定的 `id`：`text`、`textarea`、`codeEditor`、`searchBar`、`password`、
-`number`、`checkbox`、`switch`、`select`、单选组、分段选择、`tabs`、`collapsible`、`tree`、
-`dataGrid` / `data-grid`、滑块、按钮、图标按钮、`menuButton` / `menu-button`、`contextMenu` / `context-menu`、`modal` 和 `drawer`。按钮只有在
+`number`、`checkbox`、`switch`、`select`、单选组、分段选择、`tabs`、`collapsible`、`disclosure`、`tree`、
+`dataGrid` / `data-grid`、滑块、按钮、图标按钮、`menuButton` / `menu-button`、`contextMenu` / `context-menu`、`modal` 和 `drawer`。`collapsible` / `disclosure` 容器的初始折叠状态应使用 `collapsed`（而非仅用于 `tree` 节点的 `expanded`）。按钮只有在
 `disabled` 和 `loading` 均为 `false` 时可操作。为兼容旧结构，
 `componentVersion` 省略时默认为 `1`，但插件应明确声明它，以便将来协商组件变化。
 

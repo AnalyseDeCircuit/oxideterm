@@ -14,7 +14,7 @@
 | `terminal/`、`connection/`、`transfer/`、`desktop/` | 终端内核与工具、连接与转发、文件与传输、远程桌面 |
 | `editor/`、`database/`、`ai/`、`plugin/` | 编辑器与 IDE、SQLite 与插件数据库工作台、AI 与 MCP、插件运行时与管理 |
 | `security/`、`settings/`、`media/`、`foundation/` | 凭据与审计、设置与同步、媒体、公共基础设施 |
-| `vendor/`、`gpui/`、`fernomade/` | 自行维护的 Alacritty、VTE 和 russh-sftp 分支；GPUI 和 Fernomade 保留各自的目录结构 |
+| `vendor/`、`gpui/`、`fernomade/` | 自行维护的 russh-sftp 和 suppaftp 分支；GPUI 和 Fernomade 保留各自的目录结构 |
 
 在根清单登记工作区成员及内部依赖路径。调用方用 `workspace = true` 继承依赖，并在使用处保留平台条件、可选依赖标记和 feature 选择。
 
@@ -107,7 +107,7 @@
 | [`oxideterm-db-core`](../../../crates/database/oxideterm-db-core/src/lib.rs) | 定义本地 SQLite 与插件驱动共用的引擎无关数据库工作台契约（`DatabaseBackend`、值类型、结构元数据、查询请求、变更批次和结构化错误码）。 |
 | [`oxideterm-sqlite`](../../../crates/database/oxideterm-sqlite/src/lib.rs) | 不依赖 GPUI 的纯领域 SQLite 引擎，负责 `rusqlite` 连接、SQL 执行、暂存编辑、可视化 DDL、ER 图自动布局、BI 图表、搜索与对比、代码生成、片段和导入导出。 |
 | [`oxideterm-gpui-database`](../../../crates/database/oxideterm-gpui-database/src/lib.rs) | 原生数据库工作台界面，负责按标签页划分的会话（`SqliteWorkbenchEntity` / `DatabaseWorkbenchEntity`）、对象树、SQL 编辑器集成、检查器、ER 图和 DBA 视图，覆盖 SQLite 和 `db.*` 插件。 |
-| [`oxideterm-preview`](../../../crates/transfer/oxideterm-preview/src/lib.rs) | 管理 SFTP 与本地文件管理器共用的文件预览分类、资源生命周期和媒体后端状态。 |
+| [`oxideterm-preview`](../../../crates/transfer/oxideterm-preview/src/lib.rs) | 管理 SFTP、本地文件管理器与 Remote IDE 共用的文件预览分类、资源生命周期和媒体后端状态。 |
 | [`oxideterm-skills`](../../../crates/ai/oxideterm-skills/src/lib.rs) | 解析 Agent Skills，负责原生端技能的发现、编目和有界内容加载。 |
 
 ## 沿故障边界排查

@@ -2,7 +2,7 @@
 
 [简体中文](zh-Hans/host-tools.md)
 
-Host Tools operates on the selected local host or live SSH connection. A container daemon address is interpreted from that host, and Redis loopback means that host's loopback. Check the selected host before diagnosing availability or sending a mutation. The right host-tools rail ([`rail.rs`](../../crates/connection/oxideterm-gpui-host-tools/src/rail.rs)) organizes the 12 tools into Monitor / Ops / Tools groups with hover-pinning, true hiding, and custom grouping without changing tool ownership or backend subscriptions.
+Host Tools operates on the selected local host or live SSH connection. A container daemon address is interpreted from that host, and Redis loopback means that host's loopback. Check the selected host before diagnosing availability or sending a mutation. The right host-tools rail ([`rail.rs`](../../crates/connection/oxideterm-gpui-host-tools/src/rail.rs)) organizes the 12 tools into Monitor / Operations / Tools groups with hover-pinning, true hiding, and custom grouping without changing tool ownership or backend subscriptions.
 
 ## Ownership and Capture
 

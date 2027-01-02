@@ -2036,8 +2036,8 @@ interface NativePluginDeclarativeUiControl {
 
 Interactive controls require a stable `id`: `text`, `textarea`, `codeEditor`,
 `searchBar`, `password`, `number`, `checkbox`, `switch`, `select`, radio groups,
-segmented controls, `tabs`, `collapsible`, `tree`, `dataGrid`/`data-grid`, sliders, buttons, icon
-buttons, `menuButton`/`menu-button`, `contextMenu`/`context-menu`, `modal`, and `drawer`. Buttons are actionable only while `disabled` and `loading` are
+segmented controls, `tabs`, `collapsible`, `disclosure`, `tree`, `dataGrid`/`data-grid`, sliders, buttons, icon
+buttons, `menuButton`/`menu-button`, `contextMenu`/`context-menu`, `modal`, and `drawer`. Use `collapsed` (not `expanded`, which is only for `tree` nodes) to control the initial state of `collapsible`/`disclosure` containers. Buttons are actionable only while `disabled` and `loading` are
 both false. `componentVersion` defaults to `1` for compatibility, but plugins
 should declare it explicitly so future component changes can be negotiated.
 

@@ -36,7 +36,7 @@
    快捷命令分组的图标和颜色属于可移植的分组数据；命令栏所选分组保存为 [`quick_bar_category`](../../../crates/settings/oxideterm-settings/src/model/terminal.rs)，与快捷命令管理界面中的筛选分开。桌面端持久化的界面与文件预览偏好保存在 `settings.json` 各自所属的结构体中：自定义工具栏可见性与右侧主机工具栏分组（[`SidebarUiState`](../../../crates/settings/oxideterm-settings/src/model/ui_connection.rs) 中的 `hidden_toolbar_items`、`group_host_tools`、`pinned_host_tools` 和 `host_tools_layout`），以及可配置的 SFTP/本地文件预览大小上限（[`SftpSettings`](../../../crates/settings/oxideterm-settings/src/model/misc.rs) 中的 `preview_max_size_mb` 和 `local_preview_max_size_mb`，范围限制在 `1–512 MB`，默认 `10 MB`）。
 4. 使用合成的临时配置档案。检查当前格式、需要迁移的已发布输入结构，以及相关无效输入。通过负责的存储重新加载，断言生效值，或断言拒绝之后原始字节保持不变。变更会影响 CLI 或 GPUI 消费者的行为时，验证其实际装配路径。
 
-修改旧路径时请注意 v2.7.0 的设置与内置资源整合：知识库设置已合并至**设置 → AI**（旧版 `"knowledge"` 导航在 [`types.rs`](../../../crates/settings/oxideterm-settings-model/src/types.rs) 中解析为 `SettingsTab::Ai`）；旧版 1.x → 2.0 迁移向导已移除；[内置终端字体](../../../crates/app/oxideterm-gpui-app/src/bundled_fonts.rs)现随 Zstd 压缩的 Maple Mono NF CN 一同内置 `JetBrainsMono NF`（[`model/base.rs`](../../../crates/settings/oxideterm-settings/src/model/base.rs) 中的 `JETBRAINS_MONO_SUBSET_FAMILY`），而 `FontFamily::Meslo` 不再随包内置，改为从系统已安装字体中解析。
+修改旧路径时请注意 v2.7.0 的设置与内置资源整合：知识库设置已合并至**设置 → OxideSens**（旧版 `"knowledge"` 导航在 [`types.rs`](../../../crates/settings/oxideterm-settings-model/src/types.rs) 中解析为 `SettingsTab::Ai`）；旧版 1.x → 2.0 迁移向导已移除；[内置终端字体](../../../crates/app/oxideterm-gpui-app/src/bundled_fonts.rs)现随 Zstd 压缩的 Maple Mono NF CN 一同内置 `JetBrainsMono NF`（[`model/base.rs`](../../../crates/settings/oxideterm-settings/src/model/base.rs) 中的 `JETBRAINS_MONO_SUBSET_FAMILY`），而 `FontFamily::Meslo` 不再随包内置，改为从系统已安装字体中解析。
 
 如果改动看起来没有保存，先确认当前目录和配置档案，再检查是否发生了写入拒绝，以及字段是否包含在相应分区。浏览器偏好、桌面端默认值、被便携分区排除的值，处理方式各不相同。
 
