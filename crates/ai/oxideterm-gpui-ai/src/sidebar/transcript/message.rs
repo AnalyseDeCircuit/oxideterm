@@ -699,96 +699,6 @@ impl AiAssistantSidebarView {
                 body = body.child(group);
             }
         }
-        if !read_only
-            && user
-            && !editing
-            && let Some(branches) = message
-                .branches
-                .as_ref()
-                .filter(|branches| branches.total > 1)
-        {
-            let prev_disabled = branches.active_index == 0;
-            let next_disabled = branches.active_index >= branches.total.saturating_sub(1);
-            let prev_index = branches.active_index.saturating_sub(1);
-            let next_index = (branches.active_index + 1).min(branches.total.saturating_sub(1));
-            let prev_id = message.id.clone();
-            let next_id = message.id.clone();
-            body = body.child(
-                div()
-                    .mt(px(self.tokens.spacing.one))
-                    .flex()
-                    .items_center()
-                    .gap(px(self.tokens.spacing.one))
-                    .child(
-                        div()
-                            .p(px(self.tokens.spacing.one / 2.0))
-                            .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
-                            .opacity(if prev_disabled { 0.2 } else { 1.0 })
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(rgb(self.tokens.ui.text_muted)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::ChevronLeft,
-                                12.0,
-                                rgba((self.tokens.ui.text_muted << 8) | 0x66),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    if !prev_disabled {
-                                        this.switch_ai_message_branch(
-                                            prev_id.clone(),
-                                            prev_index,
-                                            cx,
-                                        );
-                                    }
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(28.0))
-                            .text_align(gpui::TextAlign::Center)
-                            .text_size(px(self.tokens.metrics.ui_text_2xs))
-                            .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x80))
-                            .child(self.render_display_text_with_role_and_alpha(
-                                SelectableTextRole::PlainDocument,
-                                "ai-message-branches",
-                                message.id.as_str(),
-                                format!("{}/{}", branches.active_index + 1, branches.total),
-                                self.tokens.ui.text_muted,
-                                0x80 as f32 / 255.0,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .p(px(self.tokens.spacing.one / 2.0))
-                            .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
-                            .opacity(if next_disabled { 0.2 } else { 1.0 })
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(rgb(self.tokens.ui.text_muted)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::ChevronRight,
-                                12.0,
-                                rgba((self.tokens.ui.text_muted << 8) | 0x66),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    if !next_disabled {
-                                        this.switch_ai_message_branch(
-                                            next_id.clone(),
-                                            next_index,
-                                            cx,
-                                        );
-                                    }
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    ),
-            );
-        }
         if !read_only && !user && !message.is_streaming && !editing {
             let copy_id = message.id.clone();
             let delete_id = message.id.clone();
@@ -870,7 +780,97 @@ impl AiAssistantSidebarView {
             let show_edit_delete = !read_only && !message.is_streaming;
             let collapsible =
                 !message.content.is_empty() && ai_user_message_needs_collapse(&message.content);
-            if show_edit_delete || collapsible {
+            let branch_controls = (!read_only)
+                .then(|| {
+                    message
+                        .branches
+                        .as_ref()
+                        .filter(|branches| branches.total > 1)
+                })
+                .flatten()
+                .map(|branches| {
+                    let prev_disabled = branches.active_index == 0;
+                    let next_disabled = branches.active_index >= branches.total.saturating_sub(1);
+                    let prev_index = branches.active_index.saturating_sub(1);
+                    let next_index =
+                        (branches.active_index + 1).min(branches.total.saturating_sub(1));
+                    let prev_id = message.id.clone();
+                    let next_id = message.id.clone();
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(self.tokens.spacing.one))
+                        .child(
+                            div()
+                                .p(px(self.tokens.spacing.one / 2.0))
+                                .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
+                                .opacity(if prev_disabled { 0.2 } else { 1.0 })
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(rgb(self.tokens.ui.text_muted)))
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::ChevronLeft,
+                                    12.0,
+                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        if !prev_disabled {
+                                            this.switch_ai_message_branch(
+                                                prev_id.clone(),
+                                                prev_index,
+                                                cx,
+                                            );
+                                        }
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(28.0))
+                                .text_align(gpui::TextAlign::Center)
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x80))
+                                .child(self.render_display_text_with_role_and_alpha(
+                                    SelectableTextRole::PlainDocument,
+                                    "ai-message-branches",
+                                    message.id.as_str(),
+                                    format!("{}/{}", branches.active_index + 1, branches.total),
+                                    self.tokens.ui.text_muted,
+                                    0x80 as f32 / 255.0,
+                                    cx,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .p(px(self.tokens.spacing.one / 2.0))
+                                .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x66))
+                                .opacity(if next_disabled { 0.2 } else { 1.0 })
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(rgb(self.tokens.ui.text_muted)))
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::ChevronRight,
+                                    12.0,
+                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        if !next_disabled {
+                                            this.switch_ai_message_branch(
+                                                next_id.clone(),
+                                                next_index,
+                                                cx,
+                                            );
+                                        }
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                });
+            if show_edit_delete || collapsible || branch_controls.is_some() {
                 let expanded = !collapsible
                     || self
                         .state
@@ -931,39 +931,50 @@ impl AiAssistantSidebarView {
                             ),
                         );
                 }
-                if collapsible {
-                    let toggle_id = message.id.clone();
-                    actions = actions.child(
-                        ai_message_action(
-                            &self.tokens,
-                            self.i18n.t(if expanded {
-                                "ai.message.collapse_message"
-                            } else {
-                                "ai.message.expand_message"
-                            }),
-                            Self::render_lucide_icon(
-                                if expanded {
-                                    LucideIcon::ChevronDown
+                if collapsible || branch_controls.is_some() {
+                    let mut trailing = div()
+                        .ml_auto()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0));
+                    if collapsible {
+                        let toggle_id = message.id.clone();
+                        trailing = trailing.child(
+                            ai_message_action(
+                                &self.tokens,
+                                self.i18n.t(if expanded {
+                                    "ai.message.collapse_message"
                                 } else {
-                                    LucideIcon::ChevronRight
-                                },
-                                12.0,
-                                rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                    "ai.message.expand_message"
+                                }),
+                                Self::render_lucide_icon(
+                                    if expanded {
+                                        LucideIcon::ChevronDown
+                                    } else {
+                                        LucideIcon::ChevronRight
+                                    },
+                                    12.0,
+                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                ),
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.state.update(cx, |ai, _| {
+                                        ai.toggle_user_message_expansion(toggle_id.clone());
+                                    });
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
                             ),
-                            false,
-                        )
-                        .when(show_edit_delete, |btn| btn.ml_auto())
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.state.update(cx, |ai, _| {
-                                    ai.toggle_user_message_expansion(toggle_id.clone());
-                                });
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        ),
-                    );
+                        );
+                    }
+                    if let Some(branch_controls) = branch_controls {
+                        trailing = trailing.child(branch_controls);
+                    }
+                    actions = actions.child(trailing);
                 }
                 body = body.child(actions);
             }

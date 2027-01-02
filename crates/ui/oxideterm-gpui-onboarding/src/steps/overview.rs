@@ -62,6 +62,7 @@ pub(crate) fn render_overview_step(frame: &OnboardingFrame, wide: bool) -> AnyEl
                                 .relative()
                                 .flex_none()
                                 .rounded(px(OVERVIEW_ICON_RADIUS))
+                                .clip_rounded()
                                 .overflow_hidden()
                                 .child(
                                     gpui::img(frame.app_icon_source.clone())

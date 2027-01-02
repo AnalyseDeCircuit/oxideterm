@@ -238,6 +238,7 @@ pub(crate) fn compact_pill_bar(
         .w_full()
         .min_w(px(0.0))
         .rounded(px(tokens.radii.md))
+        .clip_rounded()
         .border_1()
         .border_color(rgba(
             (tokens.ui.border << 8) | ONBOARDING_HEADER_BORDER_ALPHA,

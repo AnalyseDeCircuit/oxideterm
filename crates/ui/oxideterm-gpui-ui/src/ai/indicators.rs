@@ -77,14 +77,13 @@ pub fn ai_safety_indicator(
         } else {
             rgb(tokens.ui.text_muted)
         })
-        .when(bypass, |indicator| {
-            indicator
-                .border_1()
-                .border_color(tone_border(tokens, AiTone::Amber, AI_CHIP_BORDER_ALPHA))
-                .bg(tone_bg(tokens, AiTone::Amber, AI_CHIP_BG_ALPHA))
-        })
-        .when(!bypass, |indicator| {
-            indicator.hover(move |style| style.bg(hover_bg).text_color(rgb(tokens.ui.text)))
+        .cursor_pointer()
+        .hover(move |style| {
+            style.bg(hover_bg).text_color(rgb(if bypass {
+                tokens.ui.warning
+            } else {
+                tokens.ui.text
+            }))
         })
         .child(div().flex_none().child(icon))
         .child(div().min_w_0().truncate().child(label.into()))

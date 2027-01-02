@@ -667,10 +667,12 @@ fn render_unified_workbench_preview(frame: &OnboardingFrame) -> AnyElement {
     let font_size = (frame.settings.terminal.font_size as f32).clamp(11.0, 18.0);
     let line_height = (font_size * 1.55).round();
     let preview_radius = (frame.settings.appearance.border_radius as f32).clamp(0.0, 16.0);
+    let inner_radius = (preview_radius - 1.0).max(0.0);
 
     let mini_titlebar = div()
         .h(px(32.0))
         .px(px(12.0))
+        .rounded_t(px(inner_radius))
         .bg(rgb(ui.shell_bg()))
         .border_b_1()
         .border_color(rgba((ui.border << 8) | ONBOARDING_HAIRLINE_ALPHA))
@@ -731,6 +733,7 @@ fn render_unified_workbench_preview(frame: &OnboardingFrame) -> AnyElement {
         .w(px(114.0))
         .flex_none()
         .h_full()
+        .rounded_bl(px(inner_radius))
         .bg(rgb(ui.shell_bg()))
         .border_r_1()
         .border_color(rgba((ui.border << 8) | ONBOARDING_HAIRLINE_ALPHA))
@@ -800,6 +803,7 @@ fn render_unified_workbench_preview(frame: &OnboardingFrame) -> AnyElement {
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .rounded_br(px(inner_radius))
         .bg(rgb(term.background))
         .p(px(16.0))
         .font_family(mono_font)
@@ -874,6 +878,7 @@ fn render_unified_workbench_preview(frame: &OnboardingFrame) -> AnyElement {
         .flex_1()
         .min_h(px(290.0))
         .rounded(px(preview_radius))
+        .when(preview_radius > 0.0, |card| card.clip_rounded())
         .border_1()
         .border_color(rgba((ui.border << 8) | ONBOARDING_CARD_BORDER_ALPHA))
         .bg(rgb(ui.bg))
