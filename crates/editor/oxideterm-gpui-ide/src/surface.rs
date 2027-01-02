@@ -81,7 +81,6 @@ const IDE_TREE_MAX_WIDTH: f32 = 500.0;
 // The project header and editor tab strip align with the main shell tabbar height.
 const IDE_WORKSPACE_HEADER_HEIGHT: f32 = 34.0;
 const IDE_TAB_PADDING_X: f32 = 12.0;
-const IDE_TAB_PADDING_Y: f32 = 6.0;
 const IDE_ICON_SIZE: f32 = 16.0;
 const IDE_EMPTY_ICON_SIZE: f32 = 24.0;
 const IDE_ROW_HEIGHT: f32 = 22.0;

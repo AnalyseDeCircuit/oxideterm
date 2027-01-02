@@ -587,66 +587,6 @@ impl IdeSurface {
             .into_any_element()
     }
 
-    fn render_preview_download_button(
-        &self,
-        tab_id: EditorTabId,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let tab = self
-            .workspace
-            .tabs()
-            .iter()
-            .find(|tab| tab.id == tab_id)
-            .filter(|tab| matches!(tab.location, IdeLocation::Remote { .. }))
-            .cloned()?;
-        if !self.remote_actions_ready() || self.desktop.transfer.is_some() {
-            return None;
-        }
-        let tokens = self.tokens;
-        let label = self.labels.download.clone();
-        let location = tab.location;
-        let name = tab.title;
-        Some(
-            div()
-                .flex_none()
-                .px_1()
-                .child(
-                    icon_button(
-                        &tokens,
-                        self.icon(
-                            "lucide/download.svg",
-                            IDE_TREE_TOOLBAR_ICON_SIZE,
-                            tokens.ui.text_muted,
-                        ),
-                        IconButtonOptions::compact(IDE_TREE_TOOLBAR_BUTTON_SIZE),
-                    )
-                    .id("ide-file-preview-download")
-                    .debug_selector(|| "ide-file-preview-download".into())
-                    .tooltip(move |_, cx| {
-                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.pick_transfer_file(
-                                TreeContextMenu {
-                                    location: location.clone(),
-                                    is_directory: false,
-                                    name: name.clone(),
-                                    x: 0.0,
-                                    y: 0.0,
-                                },
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    ),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn render_active_file_preview(
         &self,
         tab_id: EditorTabId,
@@ -702,7 +642,7 @@ impl IdeSurface {
                 .flex()
                 .flex_col()
                 .bg(self.ide_editor_content_bg(theme.bg))
-                .child(view.clone())
+                .child(div().flex_1().min_h_0().w_full().child(view.clone()))
                 .into_any_element(),
         }
     }

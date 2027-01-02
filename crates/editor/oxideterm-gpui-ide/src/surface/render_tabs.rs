@@ -92,11 +92,7 @@ impl IdeSurface {
             )
         };
         let tab_count = tabs.len();
-        // GPUI treats an empty scroll container's `content_size` as `bounds.size`,
-        // so adding horizontal padding on an empty viewport creates a phantom
-        // `max_offset.x` equal to the padding width and shows a full-width scrollbar.
-        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle)
-            .when(modern && tab_count > 0, |vp| vp.px(px(6.0)).gap(px(4.0)));
+        let mut scroll_viewport = tab_scroll_viewport(&self.tab_scroll_handle);
         let next_is_active: Vec<bool> = tabs
             .iter()
             .enumerate()
@@ -117,12 +113,6 @@ impl IdeSurface {
                 .is_some_and(|drag| drag.activated && drag.tab_id == tab_id);
             let file_icon = file_icons::file_icon(&tab.title);
             let a11y_view = cx.entity();
-            let modern_active_bg = if self.tokens.ui.is_light() {
-                rgb(self.tokens.ui.bg_card)
-            } else {
-                rgb(self.tokens.ui.bg_elevated)
-            };
-            let modern_active_border = oxideterm_gpui_ui::control_border_color(&self.tokens);
             scroll_viewport = scroll_viewport.child(
                 oxideterm_gpui_ui::tab_a11y(
                     div().id(gpui::SharedString::from(format!("ide-tab-{}", tab_id.0))),
@@ -137,45 +127,32 @@ impl IdeSurface {
                         this.activate_tab(tab_id, cx);
                     });
                 })
-                .when(modern, |tab| {
-                    tab.h(px((IDE_WORKSPACE_HEADER_HEIGHT - 8.0).max(24.0)))
-                        .rounded(px(self.tokens.radii.modern_row()))
-                        .when(active, |tab| {
-                            tab.border_1().border_color(modern_active_border).shadow(
-                                oxideterm_gpui_ui::surface::modern_pill_shadow(&self.tokens),
-                            )
-                        })
+                .h_full()
+                .when(active && tab_index > 0, |tab| {
+                    tab.border_l_1().border_color(seam)
                 })
-                .when(!modern, |tab| {
-                    tab.h_full()
-                        .when(active && tab_index > 0, |tab| {
-                            tab.border_l_1().border_color(seam)
-                        })
-                        .when(active, |tab| tab.border_r_1().border_color(seam))
-                        .when(!active && !next_tab_active, |tab| {
-                            tab.child(
-                                div()
-                                    .absolute()
-                                    .right_0()
-                                    .top(px((IDE_WORKSPACE_HEADER_HEIGHT - 14.0).max(4.0) / 2.0))
-                                    .h(px(14.0))
-                                    .w(px(1.0))
-                                    .bg(seam),
-                            )
-                        })
+                .when(active, |tab| tab.border_r_1().border_color(seam))
+                .when(!active && !next_tab_active, |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top(px((IDE_WORKSPACE_HEADER_HEIGHT - 14.0).max(4.0) / 2.0))
+                            .h(px(14.0))
+                            .w(px(1.0))
+                            .bg(seam),
+                    )
                 })
                 .flex_none()
-                .px(px(IDE_TAB_PADDING_X))
-                .py(px(IDE_TAB_PADDING_Y))
+                .pl(px(if modern { 9.0 } else { IDE_TAB_PADDING_X }))
+                .pr(px(if modern { 6.0 } else { IDE_TAB_PADDING_X }))
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(px(if modern { 5.0 } else { 4.0 }))
                 .text_size(px(self.tokens.metrics.ui_text_xs))
                 .relative()
                 .bg(if active {
-                    if modern {
-                        modern_active_bg
-                    } else if self.runtime_settings.background_active {
+                    if self.runtime_settings.background_active {
                         oxideterm_gpui_ui::control_soft_fill_color(&self.tokens)
                     } else {
                         rgb(self.tokens.ui.bg)
@@ -273,8 +250,8 @@ impl IdeSurface {
                 })
                 .child(if loading {
                     div()
-                        .ml_1()
-                        .size(px(18.0))
+                        .ml(px(if modern { 2.0 } else { 4.0 }))
+                        .size(px(if modern { 16.0 } else { 18.0 }))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -287,8 +264,8 @@ impl IdeSurface {
                 } else {
                     let close_hover_bg = oxideterm_gpui_ui::control_soft_hover_color(&self.tokens);
                     div()
-                        .ml_1()
-                        .size(px(18.0))
+                        .ml(px(if modern { 2.0 } else { 4.0 }))
+                        .size(px(if modern { 16.0 } else { 18.0 }))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -308,7 +285,7 @@ impl IdeSurface {
                         )
                         .into_any_element()
                 })
-                .when(active && !modern, |this| {
+                .when(active, |this| {
                     this.child(
                         div()
                             .absolute()
@@ -329,14 +306,7 @@ impl IdeSurface {
             .flex_none()
             .h(px(IDE_WORKSPACE_HEADER_HEIGHT))
             .overflow_hidden()
-            .bg(self.ide_bg(
-                if modern {
-                    self.tokens.ui.bg
-                } else {
-                    self.tokens.ui.shell_bg()
-                },
-                0xff,
-            ))
+            .bg(self.ide_bg(self.tokens.ui.shell_bg(), 0xff))
             .flex()
             .items_center()
             // Paint the bottom chrome seam beneath the tab viewport so the
@@ -374,13 +344,8 @@ impl IdeSurface {
                 {
                     #[cfg(not(target_family = "wasm"))]
                     {
-                        if let Some((_, previewing)) = self.active_toggleable_preview_tab(cx) {
-                            Some(self.render_file_preview_toggle(previewing, cx))
-                        } else if let Some(tab_id) = self.active_file_preview_tab() {
-                            self.render_preview_download_button(tab_id, cx)
-                        } else {
-                            None
-                        }
+                        self.active_toggleable_preview_tab(cx)
+                            .map(|(_, previewing)| self.render_file_preview_toggle(previewing, cx))
                     }
                     #[cfg(target_family = "wasm")]
                     {
