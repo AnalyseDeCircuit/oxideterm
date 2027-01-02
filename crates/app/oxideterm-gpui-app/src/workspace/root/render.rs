@@ -57,6 +57,7 @@ impl WorkspaceApp {
                     cx.notify();
                 }
                 ChromeMenuAction::SwapSidebars => self.swap_sidebars(cx),
+                ChromeMenuAction::PrivacyControls => {}
             }
         }
     }
@@ -64,34 +65,137 @@ impl WorkspaceApp {
     fn render_chrome_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use oxideterm_gpui_ui::context_menu::*;
         let (action, position) = self.chrome_menu?;
-        let (key, icon) = match action {
-            ChromeMenuAction::NewTerminalInGroup => {
-                ("tabbar.new_terminal_in_group", "lucide/terminal.svg")
+        let menu = match action {
+            ChromeMenuAction::NewTerminalInGroup | ChromeMenuAction::SwapSidebars => {
+                let (key, icon) = match action {
+                    ChromeMenuAction::NewTerminalInGroup => {
+                        ("tabbar.new_terminal_in_group", "lucide/terminal.svg")
+                    }
+                    ChromeMenuAction::SwapSidebars => {
+                        ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg")
+                    }
+                    ChromeMenuAction::PrivacyControls => unreachable!(),
+                };
+                let label = self.i18n.t(key);
+                let width = oxideterm_gpui_ui::estimate_menu_width(
+                    &self.tokens,
+                    180.,
+                    380.,
+                    true,
+                    [label.as_str()],
+                );
+                let item = context_menu_action(
+                    context_menu_item_with_icon(&self.tokens, icon, label, false, false),
+                    false,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.run_chrome_action(window, cx);
+                    }),
+                );
+                context_menu_event_boundary(
+                    context_menu_content(&self.tokens).w(px(width)).child(item),
+                )
             }
-            ChromeMenuAction::SwapSidebars => {
-                ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg")
+            ChromeMenuAction::PrivacyControls => {
+                let capture_protected = self
+                    .settings_store
+                    .settings()
+                    .privacy
+                    .screen_capture_protection;
+                let show_capture =
+                    cfg!(any(target_os = "macos", target_os = "windows")) || capture_protected;
+                let privacy_label = self.i18n.t("privacy.badge.privacy");
+                let curtain_label = self.i18n.t("privacy.badge.curtain");
+                let capture_label = self.i18n.t("privacy.badge.capture_protected");
+                let turn_off_label = self.i18n.t("privacy.badge.turn_off_all");
+                let mut labels = vec![
+                    privacy_label.as_str(),
+                    curtain_label.as_str(),
+                    turn_off_label.as_str(),
+                ];
+                if show_capture {
+                    labels.push(capture_label.as_str());
+                }
+                let width =
+                    oxideterm_gpui_ui::estimate_menu_width(&self.tokens, 188., 320., true, labels);
+                let privacy_item = context_menu_action(
+                    context_menu_item(
+                        &self.tokens,
+                        privacy_label,
+                        ContextMenuItemKind::Checkbox(self.privacy_mode),
+                        true,
+                        false,
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.chrome_menu = None;
+                        this.toggle_privacy_mode(cx);
+                        cx.stop_propagation();
+                    }),
+                );
+                let curtain_item = context_menu_action(
+                    context_menu_item(
+                        &self.tokens,
+                        curtain_label,
+                        ContextMenuItemKind::Checkbox(self.privacy_curtain),
+                        true,
+                        false,
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.chrome_menu = None;
+                        this.toggle_privacy_curtain(cx);
+                        cx.stop_propagation();
+                    }),
+                );
+                let capture_item = show_capture.then(|| {
+                    context_menu_action(
+                        context_menu_item(
+                            &self.tokens,
+                            capture_label,
+                            ContextMenuItemKind::Checkbox(capture_protected),
+                            true,
+                            false,
+                        ),
+                        false,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            this.chrome_menu = None;
+                            this.toggle_screen_capture_protection(cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                });
+                let turn_off_item = context_menu_action(
+                    context_menu_item(
+                        &self.tokens,
+                        turn_off_label,
+                        ContextMenuItemKind::Plain,
+                        true,
+                        false,
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.chrome_menu = None;
+                        this.disable_all_privacy_protections(cx);
+                        cx.stop_propagation();
+                    }),
+                );
+                context_menu_event_boundary(
+                    context_menu_content(&self.tokens)
+                        .w(px(width))
+                        .child(privacy_item)
+                        .child(curtain_item)
+                        .children(capture_item)
+                        .child(context_menu_separator(&self.tokens))
+                        .child(turn_off_item),
+                )
             }
         };
-        let label = self.i18n.t(key);
-        let width = oxideterm_gpui_ui::estimate_menu_width(
-            &self.tokens,
-            180.,
-            380.,
-            true,
-            [label.as_str()],
-        );
-        let item = context_menu_action(
-            context_menu_item_with_icon(&self.tokens, icon, label, false, false),
-            false,
-            false,
-            cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                this.run_chrome_action(window, cx);
-            }),
-        );
-        let menu = context_menu_event_boundary(
-            context_menu_content(&self.tokens).w(px(width)).child(item),
-        );
         let mut backdrop = context_menu_backdrop();
         for button in [MouseButton::Left, MouseButton::Right] {
             backdrop = backdrop.on_mouse_down(
@@ -736,6 +840,7 @@ impl WorkspaceApp {
                 return;
             }
             if this.audit.read(cx).owns_keyboard(window)
+                || this.plugin_preview_owns_keyboard(window, cx)
                 || this.host_tools.read(cx).quick_monitor_owns_keyboard(window)
                 || this
                     .host_tools_panel

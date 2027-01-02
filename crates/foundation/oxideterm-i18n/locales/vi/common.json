@@ -1767,7 +1767,8 @@
       "privacy": "Riêng tư",
       "curtain": "Rèm mờ",
       "capture_protected": "Chống chụp",
-      "tooltip": "Bảo vệ riêng tư đang bật (nhấp để chuyển, nhấp phải để bật/tắt rèm)"
+      "tooltip": "Bảo vệ riêng tư đang bật",
+      "turn_off_all": "Tắt tất cả bảo vệ"
     }
   },
   "sqlite": {

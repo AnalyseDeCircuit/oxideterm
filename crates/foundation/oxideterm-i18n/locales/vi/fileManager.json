@@ -172,6 +172,9 @@
     "officeUnsupportedType": "Loại tài liệu Office không được hỗ trợ",
     "videoInitializing": "Đang khởi tạo trình phát video gốc.",
     "fontPreviewSample": "Tôi có thể ăn thủy tinh mà không hại gì. 0123456789",
-    "recentFolders": "Gần đây"
+    "recentFolders": "Gần đây",
+    "bookmarkIcon": "Biểu tượng",
+    "bookmarkColor": "Màu sắc",
+    "bookmarkColorReset": "Mặc định"
   }
 }

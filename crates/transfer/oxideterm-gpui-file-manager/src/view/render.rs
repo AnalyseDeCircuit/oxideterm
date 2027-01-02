@@ -1586,6 +1586,8 @@ mod tests {
                         name: id.into(),
                         path: dir.path().join(id).to_string_lossy().into_owned(),
                         created_at: 1,
+                        icon: None,
+                        color: None,
                     })
                     .collect();
                 cx.notify();

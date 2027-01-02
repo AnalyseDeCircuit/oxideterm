@@ -1786,7 +1786,8 @@
       "privacy": "Confidentialité",
       "curtain": "Rideau",
       "capture_protected": "Anti-capture",
-      "tooltip": "Protections de confidentialité actives (clic pour basculer, clic droit pour le rideau)"
+      "tooltip": "Protections de confidentialité actives",
+      "turn_off_all": "Désactiver toutes les protections"
     }
   },
   "sqlite": {

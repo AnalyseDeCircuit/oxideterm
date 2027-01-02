@@ -541,8 +541,33 @@ impl WorkspaceApp {
         let pill_bg = rgba((tone_color << 8) | if theme.is_light() { 0x1c } else { 0x26 });
         let pill_hover = rgba((tone_color << 8) | if theme.is_light() { 0x2a } else { 0x38 });
         let pill_border = rgba((tone_color << 8) | if theme.is_light() { 0x48 } else { 0x5c });
-        let estimated_width = (label.chars().count() as f32 * 6.8 + 34.0).clamp(64.0, 150.0);
+        let chevron_color = rgba((tone_color << 8) | 0xb8);
+        let menu_open = matches!(
+            self.chrome_menu,
+            Some((ChromeMenuAction::PrivacyControls, _))
+        );
+        let estimated_width = (label.chars().count() as f32 * 6.8 + 48.0).clamp(74.0, 168.0);
+        let menu_y = px(self.tokens.metrics.titlebar_height + 4.0);
         let workspace = cx.entity();
+        let toggle_menu = move |this: &mut Self, event: &MouseDownEvent, cx: &mut Context<Self>| {
+            if disclaimer_locked {
+                return;
+            }
+            this.clear_workspace_tooltip("titlebar-privacy-indicator", cx);
+            if matches!(
+                this.chrome_menu,
+                Some((ChromeMenuAction::PrivacyControls, _))
+            ) {
+                this.chrome_menu = None;
+            } else {
+                this.chrome_menu = Some((
+                    ChromeMenuAction::PrivacyControls,
+                    gpui::point(event.position.x, menu_y),
+                ));
+            }
+            cx.stop_propagation();
+            cx.notify();
+        };
         let element = div()
             .id("titlebar-privacy-indicator")
             .flex_none()
@@ -561,10 +586,10 @@ impl WorkspaceApp {
                     )
                     .border_1()
                     .border_color(pill_border)
-                    .bg(pill_bg)
+                    .bg(if menu_open { pill_hover } else { pill_bg })
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
+                    .gap(px(4.0))
                     .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(tone_color))
@@ -574,10 +599,15 @@ impl WorkspaceApp {
                     .when(disclaimer_locked, |pill| pill.opacity(0.42))
                     .role(gpui::Role::Button)
                     .aria_label(label)
+                    .aria_expanded(menu_open)
                     .on_hover(move |hovered, window, cx| {
                         let pos = window.mouse_position();
                         workspace.update(cx, |this, cx| {
-                            if *hovered {
+                            let privacy_menu_open = matches!(
+                                this.chrome_menu,
+                                Some((ChromeMenuAction::PrivacyControls, _))
+                            );
+                            if *hovered && !privacy_menu_open {
                                 this.queue_workspace_tooltip(
                                     "titlebar-privacy-indicator",
                                     tooltip,
@@ -592,27 +622,23 @@ impl WorkspaceApp {
                     })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _window, cx| {
-                            this.clear_workspace_tooltip("titlebar-privacy-indicator", cx);
-                            if this.privacy_mode {
-                                this.toggle_privacy_mode(cx);
-                            } else if this.privacy_curtain {
-                                this.toggle_privacy_curtain(cx);
-                            } else {
-                                this.toggle_screen_capture_protection(cx);
-                            }
-                            cx.stop_propagation();
+                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                            toggle_menu(this, event, cx);
                         }),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, _, _window, cx| {
-                            this.toggle_privacy_curtain(cx);
-                            cx.stop_propagation();
+                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                            toggle_menu(this, event, cx);
                         }),
                     )
                     .child(Self::render_lucide_icon(icon, 12.0, rgb(tone_color)))
-                    .child(label),
+                    .child(label)
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::ChevronDown,
+                        11.0,
+                        chevron_color,
+                    )),
             )
             .into_any_element();
         Some((estimated_width + style.button_padding * 2.0, element))

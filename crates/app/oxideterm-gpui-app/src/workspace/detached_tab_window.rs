@@ -252,7 +252,9 @@ impl Render for DetachedTabWindow {
                         }
                         return true;
                     }
-                    if session.audit.read(cx).owns_keyboard(window) {
+                    if session.audit.read(cx).owns_keyboard(window)
+                        || session.plugin_preview_owns_keyboard(window, cx)
+                    {
                         return false;
                     }
                     if session.search_editor_focused(window, cx) {
@@ -427,6 +429,15 @@ impl Render for DetachedTabWindow {
                                 )
                                 .is_some()))
                     {
+                        if event.keystroke.key != "escape"
+                            && session
+                                .file_manager
+                                .read(cx)
+                                .preview_editor()
+                                .is_some_and(|editor| editor.read(cx).contains_focus(window, cx))
+                        {
+                            return false;
+                        }
                         if let Some(handled) =
                             handle_detached_ime_text_keys(session, event, window, cx)
                         {

@@ -172,6 +172,9 @@
     "officeUnsupportedType": "不支持的 Office 文档类型",
     "videoInitializing": "正在初始化原生视频播放。",
     "fontPreviewSample": "敏捷的棕色狐狸跳过了懒惰的狗。天地玄黄，宇宙洪荒。",
-    "recentFolders": "最近访问"
+    "recentFolders": "最近访问",
+    "bookmarkIcon": "图标",
+    "bookmarkColor": "颜色",
+    "bookmarkColorReset": "默认"
   }
 }

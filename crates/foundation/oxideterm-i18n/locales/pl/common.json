@@ -1805,7 +1805,8 @@
       "privacy": "Prywatność",
       "curtain": "Kurtyna",
       "capture_protected": "Ochrona ekranu",
-      "tooltip": "Ochrona prywatności aktywna (kliknij, aby przełączyć; PPM dla kurtyny)"
+      "tooltip": "Ochrona prywatności aktywna",
+      "turn_off_all": "Wyłącz wszystkie zabezpieczenia"
     }
   },
   "sqlite": {

@@ -1246,6 +1246,40 @@ impl WorkspaceApp {
         })
     }
 
+    pub(in crate::workspace) fn plugin_preview_owns_keyboard(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        let check = |view: &gpui::AnyView| {
+            view.clone()
+                .downcast::<plugin_preview::PluginFilePreview>()
+                .is_ok_and(|preview| preview.read(cx).owns_keyboard(window, cx))
+        };
+        if self
+            .file_manager
+            .read(cx)
+            .preview_plugin()
+            .is_some_and(check)
+        {
+            return true;
+        }
+        if self.sftp_views().any(|sftp| {
+            sftp.read(cx)
+                .preview_plugin
+                .as_ref()
+                .is_some_and(|preview| check(&preview.view()))
+        }) {
+            return true;
+        }
+        self.ide_workspace.read(cx).surfaces().any(|surface| {
+            surface
+                .read(cx)
+                .active_plugin_preview_view()
+                .is_some_and(|view| check(&view))
+        })
+    }
+
     /// Routes the key only to the top rendered modal and always consumes it so
     /// background inputs, terminals, and shortcuts cannot observe it.
     pub(in crate::workspace) fn capture_active_window_modal_key(
@@ -1257,6 +1291,37 @@ impl WorkspaceApp {
         let Some(owner) = self.active_window_modal_owner(cx) else {
             return false;
         };
+        if matches!(
+            owner,
+            ActiveWindowModalOwner::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::FileManagerDialog
+                    | ActiveTabWindowModalKind::SftpDialog,
+                ..
+            }
+        ) && owner.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+            && self.plugin_preview_owns_keyboard(window, cx)
+        {
+            // Yield keys directly to the focused LineField / TextEditorView inside
+            // the plugin preview (for example, PDF zoom input or hex offset jump);
+            // the modal-owner guard still blocks background workspace routing.
+            return false;
+        }
+        if matches!(
+            owner,
+            ActiveWindowModalOwner::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::FileManagerDialog,
+                ..
+            }
+        ) && owner.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+            && event.keystroke.key != "escape"
+            && self
+                .file_manager
+                .read(cx)
+                .preview_editor()
+                .is_some_and(|editor| editor.read(cx).contains_focus(window, cx))
+        {
+            return false;
+        }
         if matches!(
             owner,
             ActiveWindowModalOwner::ActiveTabWindowModal {

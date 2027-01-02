@@ -176,6 +176,9 @@
     "officeUnsupportedType": "Tipo di documento Office non supportato",
     "videoInitializing": "Inizializzazione della riproduzione video nativa.",
     "fontPreviewSample": "Ma la volpe, col suo balzo, ha raggiunto il quieto Fido.",
-    "recentFolders": "Recenti"
+    "recentFolders": "Recenti",
+    "bookmarkIcon": "Icona",
+    "bookmarkColor": "Colore",
+    "bookmarkColorReset": "Predefinito"
   }
 }

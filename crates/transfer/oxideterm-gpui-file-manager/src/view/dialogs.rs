@@ -601,9 +601,9 @@ impl FileManagerView {
             | FileManagerDialog::Rename { .. } => {
                 self.render_file_manager_name_dialog(has_background, cx)
             }
-            FileManagerDialog::EditBookmark { path, .. } => {
-                self.render_file_manager_bookmark_dialog(path, has_background, cx)
-            }
+            FileManagerDialog::EditBookmark {
+                path, icon, color, ..
+            } => self.render_file_manager_bookmark_dialog(path, icon, color, has_background, cx),
             FileManagerDialog::Delete { files } => {
                 self.render_file_manager_delete_dialog(files.len(), has_background, cx)
             }
@@ -1034,6 +1034,8 @@ impl FileManagerView {
     fn render_file_manager_bookmark_dialog(
         &self,
         path: String,
+        icon: Option<String>,
+        color: Option<String>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1045,24 +1047,167 @@ impl FileManagerView {
                 file_manager.focused_input == Some(FileManagerInput::DialogValue),
             )
         };
+        let theme = self.tokens.ui;
+        let modern = self.tokens.is_modern_shell();
+        let chip_radius = if modern {
+            self.tokens.radii.md
+        } else {
+            self.tokens.radii.sm
+        };
+        let selected_icon = icon.as_deref().unwrap_or("folder");
+        let parsed_color = color.as_deref().and_then(parse_bookmark_color);
+        let resolved_color = parsed_color.unwrap_or(theme.accent);
+        let hover_bg = file_manager_hover_bg(theme.bg_hover, has_background);
+        let icon_grid =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(BOOKMARK_ICON_OPTIONS.iter().map(|&(icon_id, lucide)| {
+                    let active = selected_icon == icon_id;
+                    let border_color = if active {
+                        rgb(resolved_color)
+                    } else {
+                        file_manager_border(theme.border, has_background)
+                    };
+                    let fill = if active {
+                        rgba((resolved_color << 8) | if theme.is_light() { 0x1a } else { 0x24 })
+                    } else {
+                        file_manager_bg(theme.bg_sunken, has_background)
+                    };
+                    div()
+                        .id(SharedString::from(format!(
+                            "file-manager-bookmark-icon-{icon_id}"
+                        )))
+                        .size(px(32.0))
+                        .rounded(px(chip_radius))
+                        .border_1()
+                        .border_color(border_color)
+                        .bg(fill)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(!active, |chip| chip.hover(move |s| s.bg(hover_bg)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.file_manager.update(cx, |file_manager, cx| {
+                                    if let Some(FileManagerDialog::EditBookmark { icon, .. }) =
+                                        file_manager.dialog.as_mut()
+                                    {
+                                        *icon = (icon_id != "folder").then(|| icon_id.to_string());
+                                        cx.notify();
+                                    }
+                                });
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(Self::render_lucide_icon(
+                            lucide,
+                            15.0,
+                            rgb(if active {
+                                resolved_color
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                }));
+
+        let picker_view = cx.weak_entity();
+        let color_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(oxideterm_gpui_ui::color_picker_swatch(
+                "file-manager-bookmark-color-picker",
+                &self.tokens,
+                resolved_color,
+                26.0,
+                chip_radius,
+                move |hex, _window, cx| {
+                    let _ = picker_view.update(cx, |this, cx| {
+                        this.file_manager.update(cx, |file_manager, cx| {
+                            if let Some(FileManagerDialog::EditBookmark { color, .. }) =
+                                file_manager.dialog.as_mut()
+                            {
+                                *color = Some(hex);
+                                cx.notify();
+                            }
+                        });
+                    });
+                },
+            ))
+            .children(BOOKMARK_COLOR_PRESETS.iter().map(|&preset| {
+                let active = parsed_color == Some(preset);
+                let hex = oxideterm_gpui_ui::format_rgb24_hex(preset);
+                div()
+                    .id(SharedString::from(format!(
+                        "file-manager-bookmark-color-{preset:06x}"
+                    )))
+                    .size(px(20.0))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if active {
+                        rgb(theme.text)
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .bg(rgb(preset))
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(rgb(theme.text_muted)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let hex = hex.clone();
+                            this.file_manager.update(cx, |file_manager, cx| {
+                                if let Some(FileManagerDialog::EditBookmark { color, .. }) =
+                                    file_manager.dialog.as_mut()
+                                {
+                                    *color = Some(hex);
+                                    cx.notify();
+                                }
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+            }))
+            .when(parsed_color.is_some(), |row| {
+                row.child(self.workspace_toolbar_action_button(
+                    self.i18n.t("fileManager.bookmarkColorReset"),
+                    None,
+                    ToolbarButtonOptions {
+                        background: Some(file_manager_bg(theme.bg_sunken, has_background)),
+                        text_color: Some(rgb(theme.text_muted)),
+                        hover_background: Some(hover_bg),
+                        ..ToolbarButtonOptions::compact_text(
+                            ButtonVariant::Secondary,
+                            ButtonRadius::Sm,
+                            24.0,
+                            8.0,
+                            FILE_MANAGER_TEXT_XS,
+                        )
+                    },
+                    cx.listener(|this, _, _, cx| {
+                        this.file_manager.update(cx, |file_manager, cx| {
+                            if let Some(FileManagerDialog::EditBookmark { color, .. }) =
+                                file_manager.dialog.as_mut()
+                            {
+                                *color = None;
+                                cx.notify();
+                            }
+                        });
+                        cx.stop_propagation();
+                    }),
+                ))
+            });
+
         div()
             .p(px(16.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(
-                div()
-                    .text_size(px(FILE_MANAGER_TEXT_XS))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::PlainDocument,
-                        "file-manager-bookmark-dialog",
-                        "description",
-                        self.i18n.t("fileManager.editBookmarkDesc"),
-                        self.tokens.ui.text_muted,
-                        cx,
-                    )),
-            )
             .child(
                 self.text_input_with_workspace_ime(
                     target,
@@ -1080,8 +1225,8 @@ impl FileManagerView {
                         },
                         cx,
                     )
-                    .when(!self.tokens.is_modern_shell(), |el| {
-                        el.bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                    .when(!modern, |el| {
+                        el.bg(file_manager_bg(theme.bg_sunken, has_background))
                     }),
                     |this, cx| {
                         this.file_manager.update(cx, |file_manager, cx| {
@@ -1096,15 +1241,41 @@ impl FileManagerView {
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(FILE_MANAGER_TEXT_XS))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t("fileManager.bookmarkIcon")),
+                    )
+                    .child(icon_grid),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(FILE_MANAGER_TEXT_XS))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t("fileManager.bookmarkColor")),
+                    )
+                    .child(color_row),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
                     .gap(px(4.0))
                     .text_size(px(FILE_MANAGER_TEXT_XS))
-                    .child(div().text_color(rgb(self.tokens.ui.text_muted)).child(
+                    .child(div().text_color(rgb(theme.text_muted)).child(
                         self.render_display_text_with_role(
                             SelectableTextRole::PlainDocument,
                             "file-manager-bookmark-dialog",
                             "path-label",
                             self.i18n.t("fileManager.bookmarkPath"),
-                            self.tokens.ui.text_muted,
+                            theme.text_muted,
                             cx,
                         ),
                     ))
@@ -1113,14 +1284,14 @@ impl FileManagerView {
                             .px(px(8.0))
                             .py(px(6.0))
                             .rounded(px(self.tokens.radii.sm))
-                            .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                            .bg(file_manager_bg(theme.bg_sunken, has_background))
                             .font_family(self.mono_font_family.clone())
                             .truncate()
                             .child(self.render_selectable_display_text(
                                 "file-manager-bookmark-path",
                                 "edit-bookmark",
                                 path,
-                                self.tokens.ui.text,
+                                theme.text,
                                 cx,
                             )),
                     ),

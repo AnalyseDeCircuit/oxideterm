@@ -1163,9 +1163,9 @@ impl FileManagerView {
             Some(FileManagerDialog::Rename { old_name }) => {
                 self.rename_file_manager_entry(old_name, cx)
             }
-            Some(FileManagerDialog::EditBookmark { id, .. }) => {
-                self.update_file_manager_bookmark_name(id, cx)
-            }
+            Some(FileManagerDialog::EditBookmark {
+                id, icon, color, ..
+            }) => self.update_file_manager_bookmark(id, icon, color, cx),
             Some(FileManagerDialog::Delete { files }) => {
                 self.delete_file_manager_entries(files, cx)
             }

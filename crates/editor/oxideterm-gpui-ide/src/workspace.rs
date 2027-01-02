@@ -410,6 +410,10 @@ impl IdeWorkspaceEntity {
             .map(|entry| entry.surface.clone())
     }
 
+    pub fn surfaces(&self) -> impl Iterator<Item = &Entity<IdeSurface>> {
+        self.surfaces_by_tab.values().map(|entry| &entry.surface)
+    }
+
     pub fn automation_file_system(&self) -> &NodeAgentIdeFileSystem {
         &self.automation_fs
     }

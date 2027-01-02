@@ -617,11 +617,15 @@ impl FileManagerView {
                 }
             }))
             .when_some(selection_surface, |row, surface| row.child(surface))
-            .child(Self::render_lucide_icon(
-                LucideIcon::Folder,
-                FILE_MANAGER_ICON_MD,
-                rgb(theme.accent),
-            ))
+            .child({
+                let icon = bookmark_lucide_icon(bookmark.icon.as_deref());
+                let icon_color = bookmark
+                    .color
+                    .as_deref()
+                    .and_then(parse_bookmark_color)
+                    .unwrap_or(theme.accent);
+                Self::render_lucide_icon(icon, FILE_MANAGER_ICON_MD, rgb(icon_color))
+            })
             .child(
                 div()
                     .flex_1()

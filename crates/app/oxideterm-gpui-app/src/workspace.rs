@@ -382,10 +382,11 @@ pub(super) struct ThemeTransitionState {
     pub duration: Duration,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum ChromeMenuAction {
     NewTerminalInGroup,
     SwapSidebars,
+    PrivacyControls,
 }
 
 pub(crate) struct WorkspaceApp {

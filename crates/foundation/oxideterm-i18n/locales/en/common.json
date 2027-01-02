@@ -1786,7 +1786,8 @@
       "privacy": "Privacy",
       "curtain": "Curtain",
       "capture_protected": "Capture Protected",
-      "tooltip": "Privacy protections active (click to toggle, right-click for curtain)"
+      "tooltip": "Privacy protections active",
+      "turn_off_all": "Turn off all protections"
     }
   },
   "sqlite": {

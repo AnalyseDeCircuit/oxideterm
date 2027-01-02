@@ -176,6 +176,9 @@
     "officeUnsupportedType": "Tipo de documento Office no compatible",
     "videoInitializing": "Inicializando la reproducción de vídeo nativa.",
     "fontPreviewSample": "El veloz murciélago hindú comía feliz cardillo y kiwi.",
-    "recentFolders": "Recientes"
+    "recentFolders": "Recientes",
+    "bookmarkIcon": "Icono",
+    "bookmarkColor": "Color",
+    "bookmarkColorReset": "Predeterminado"
   }
 }

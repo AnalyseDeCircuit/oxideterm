@@ -180,6 +180,9 @@
     "officeUnsupportedType": "Nieobsługiwany typ dokumentu Office",
     "videoInitializing": "Inicjalizacja natywnego odtwarzania wideo.",
     "fontPreviewSample": "Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig. 0123456789",
-    "recentFolders": "Ostatnie"
+    "recentFolders": "Ostatnie",
+    "bookmarkIcon": "Ikona",
+    "bookmarkColor": "Kolor",
+    "bookmarkColorReset": "Domyślny"
   }
 }

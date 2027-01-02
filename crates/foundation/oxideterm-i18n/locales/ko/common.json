@@ -1767,7 +1767,8 @@
       "privacy": "프라이버시",
       "curtain": "커튼",
       "capture_protected": "캡처 보호",
-      "tooltip": "프라이버시 보호 활성 중(클릭하여 전환, 우클릭으로 커튼 전환)"
+      "tooltip": "프라이버시 보호 활성 중",
+      "turn_off_all": "모든 보호 끄기"
     }
   },
   "sqlite": {

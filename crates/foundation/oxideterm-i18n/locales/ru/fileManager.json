@@ -180,6 +180,9 @@
     "officeUnsupportedType": "Неподдерживаемый тип документа Office",
     "videoInitializing": "Инициализация воспроизведения видео.",
     "fontPreviewSample": "Съешь ещё этих мягких французских булок, да выпей чаю. 0123456789",
-    "recentFolders": "Недавние"
+    "recentFolders": "Недавние",
+    "bookmarkIcon": "Иконка",
+    "bookmarkColor": "Цвет",
+    "bookmarkColorReset": "По умолчанию"
   }
 }

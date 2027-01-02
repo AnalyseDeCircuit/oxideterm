@@ -172,6 +172,9 @@
     "officeUnsupportedType": "サポートされていない Office 文書タイプ",
     "videoInitializing": "ネイティブ動画再生を初期化しています。",
     "fontPreviewSample": "いろはにほへと ちりぬるを わかよたれそ つねならむ 0123456789",
-    "recentFolders": "最近アクセス"
+    "recentFolders": "最近アクセス",
+    "bookmarkIcon": "アイコン",
+    "bookmarkColor": "色",
+    "bookmarkColorReset": "デフォルト"
   }
 }

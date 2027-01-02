@@ -625,7 +625,7 @@ impl SftpDocumentPreview {
         }
     }
 
-    pub(crate) fn view(&self) -> gpui::AnyView {
+    pub fn view(&self) -> gpui::AnyView {
         self.view.clone()
     }
 

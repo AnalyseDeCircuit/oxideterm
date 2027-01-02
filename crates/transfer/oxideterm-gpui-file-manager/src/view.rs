@@ -45,7 +45,7 @@ use oxideterm_local_files::{
     LocalFileEntry, LocalFileType, LocalPreview, LocalPreviewMetadata, LocalSidebarLocation,
     LocalSidebarLocationKind, LocalSortDirection, LocalSortField,
 };
-use oxideterm_local_files::{PreviewPages, VisualRows, local_path_completion_request};
+use oxideterm_local_files::{PreviewPages, local_path_completion_request};
 use oxideterm_preview::{AudioPreviewBackend, AudioPreviewCommand, AudioPreviewState};
 use oxideterm_settings::{
     FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH, FILE_MANAGER_SIDEBAR_MAX_WIDTH,
@@ -83,7 +83,6 @@ const FILE_MANAGER_VIRTUAL_OVERSCAN: usize = 15; // Tauri useVirtualizer oversca
 const FILE_MANAGER_ARCHIVE_ROW_HEIGHT: f32 = 28.0; // Tauri archive preview row min-h-7.
 const FILE_MANAGER_ARCHIVE_LIST_OVERSCAN: usize = 12;
 const FILE_MANAGER_PREVIEW_CODE_OVERSCAN: usize = 20; // Tauri VirtualTextPreview OVERSCAN_LINES.
-const FILE_MANAGER_PREVIEW_CODE_WRAP_COLUMNS: usize = 96; // Virtual rows pre-wrap long `whitespace-pre` lines.
 const FILE_MANAGER_PREVIEW_STREAM_CHUNK_SIZE: u64 = 128 * 1024; // Tauri VirtualTextPreview CHUNK_SIZE.
 const FILE_MANAGER_PREVIEW_CODE_GUTTER_ALPHA: u32 = 0x4d; // Tauri CodeHighlight line-number opacity 30%.
 const FILE_MANAGER_SIDEBAR_ROW_HEIGHT: f32 = 30.0;
@@ -200,6 +199,8 @@ pub enum FileManagerDialog {
     EditBookmark {
         id: String,
         path: String,
+        icon: Option<String>,
+        color: Option<String>,
     },
     Properties {
         entry: LocalFileEntry,
@@ -208,6 +209,53 @@ pub enum FileManagerDialog {
     Preview {
         entry: LocalFileEntry,
     },
+}
+
+pub(super) const BOOKMARK_ICON_OPTIONS: &[(&str, LucideIcon)] = &[
+    ("folder", LucideIcon::Folder),
+    ("star", LucideIcon::Star),
+    ("bookmark", LucideIcon::Bookmark),
+    ("home", LucideIcon::Home),
+    ("code", LucideIcon::Code2),
+    ("terminal", LucideIcon::Terminal),
+    ("file-text", LucideIcon::FileText),
+    ("image", LucideIcon::Image),
+    ("archive", LucideIcon::Archive),
+    ("database", LucideIcon::Database),
+    ("server", LucideIcon::Server),
+    ("package", LucideIcon::Package),
+    ("download", LucideIcon::Download),
+    ("lock", LucideIcon::Lock),
+    ("book-open", LucideIcon::BookOpen),
+    ("sparkles", LucideIcon::Sparkles),
+];
+
+pub(super) const BOOKMARK_COLOR_PRESETS: &[u32] = &[
+    0x3b82f6, // blue
+    0x06b6d4, // cyan
+    0x10b981, // emerald
+    0xf59e0b, // amber
+    0xf97316, // orange
+    0xef4444, // red
+    0xec4899, // pink
+    0x8b5cf6, // violet
+];
+
+pub(super) fn bookmark_lucide_icon(name: Option<&str>) -> LucideIcon {
+    let Some(name) = name else {
+        return LucideIcon::Folder;
+    };
+    BOOKMARK_ICON_OPTIONS
+        .iter()
+        .find_map(|(id, icon)| (*id == name).then_some(*icon))
+        .unwrap_or(LucideIcon::Folder)
+}
+
+pub(super) fn parse_bookmark_color(raw: &str) -> Option<u32> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    (hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
 }
 
 #[derive(Clone, Debug)]
@@ -234,7 +282,6 @@ pub(super) struct FileManagerPreviewStreamState {
     pub(super) size: u64,
     pub(super) language: Option<String>,
     pub(super) pages: Rc<RefCell<PreviewPages>>,
-    pub(super) visual: Option<Arc<VisualRows>>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
 }
@@ -568,6 +615,14 @@ impl FileManagerState {
 }
 
 impl FileManagerState {
+    pub fn preview_plugin(&self) -> Option<&AnyView> {
+        self.preview_plugin.as_ref()
+    }
+
+    pub fn preview_editor(&self) -> Option<&Entity<TextEditorView>> {
+        self.preview_editor.as_ref()
+    }
+
     pub(super) fn track_audio(&mut self, cx: &mut Context<Self>) {
         if self.audio_tick.is_some() {
             return;

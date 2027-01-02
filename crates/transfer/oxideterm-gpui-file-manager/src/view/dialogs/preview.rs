@@ -181,8 +181,11 @@ impl FileManagerView {
                             ))
                             .child(
                                 div()
-                                    .w(px(48.0))
+                                    .min_w(px(48.0))
+                                    .flex_none()
+                                    .whitespace_nowrap()
                                     .text_center()
+                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                     .text_size(px(FILE_MANAGER_TEXT_XS))
                                     .text_color(rgb(theme.text_muted))
                                     .child(self.render_display_text_with_role(

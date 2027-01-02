@@ -1786,7 +1786,8 @@
       "privacy": "Privacy",
       "curtain": "Tendina",
       "capture_protected": "Anti-cattura",
-      "tooltip": "Protezioni privacy attive (clic per cambiare, clic destro per tendina)"
+      "tooltip": "Protezioni privacy attive",
+      "turn_off_all": "Disattiva tutte le protezioni"
     }
   },
   "sqlite": {

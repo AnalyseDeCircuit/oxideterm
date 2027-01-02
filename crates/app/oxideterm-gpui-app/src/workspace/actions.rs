@@ -1316,6 +1316,26 @@ impl WorkspaceApp {
         );
     }
 
+    pub(super) fn disable_all_privacy_protections(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        if self.privacy_mode {
+            self.toggle_privacy_mode(cx);
+        }
+        if self.privacy_curtain {
+            self.toggle_privacy_curtain(cx);
+        }
+        if self
+            .settings_store
+            .settings()
+            .privacy
+            .screen_capture_protection
+        {
+            self.toggle_screen_capture_protection(cx);
+        }
+    }
+
     pub(super) fn toggle_terminal_command_bar(&mut self, cx: &mut Context<Self>) {
         if self.onboarding_disclaimer_locked() {
             return;
@@ -1781,7 +1801,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_window_modal_owner(cx).is_some() || self.audit.read(cx).owns_keyboard(window)
+        if self.active_window_modal_owner(cx).is_some()
+            || self.audit.read(cx).owns_keyboard(window)
+            || self.plugin_preview_owns_keyboard(window, cx)
         {
             return;
         }

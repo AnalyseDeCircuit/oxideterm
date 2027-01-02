@@ -1786,7 +1786,8 @@
       "privacy": "Privacidade",
       "curtain": "Cortina",
       "capture_protected": "Anticaptura",
-      "tooltip": "Proteções de privacidade ativas (clique para alternar, botão direito para cortina)"
+      "tooltip": "Proteções de privacidade ativas",
+      "turn_off_all": "Desativar todas as proteções"
     }
   },
   "sqlite": {

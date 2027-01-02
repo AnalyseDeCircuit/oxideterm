@@ -177,6 +177,14 @@ impl IdeSurface {
         self.active_file_preview_tab().is_some()
     }
 
+    pub fn active_plugin_preview_view(&self) -> Option<gpui::AnyView> {
+        let tab_id = self.active_file_preview_tab()?;
+        match &self.desktop.file_previews.get(&tab_id)?.content {
+            IdeFilePreviewContent::Plugin { view, .. } => Some(view.clone()),
+            _ => None,
+        }
+    }
+
     fn is_preview_only_tab(&self, tab_id: EditorTabId) -> bool {
         self.desktop.file_previews.contains_key(&tab_id) && !self.editors.contains_key(&tab_id)
     }

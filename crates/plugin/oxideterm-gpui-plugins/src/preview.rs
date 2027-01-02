@@ -216,6 +216,14 @@ impl PluginFilePreview {
         }
     }
 
+    pub fn owns_keyboard(&self, window: &Window, cx: &App) -> bool {
+        (self.editing_zoom && self.zoom_field.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .offset_editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).contains_focus(window, cx))
+    }
+
     pub fn set_appearance(&mut self, tokens: ThemeTokens, i18n: I18n, cx: &mut Context<Self>) {
         self.tokens = tokens;
         self.i18n = i18n;
@@ -922,6 +930,7 @@ impl Render for PluginFilePreview {
                 .font_family(self.tokens.metrics.markdown_code_font_family)
                 .font_features(tabular_nums_features())
                 .text_size(px(self.tokens.metrics.ui_text_xs))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex_1()
@@ -1032,6 +1041,14 @@ impl Render for PluginFilePreview {
 
         let toolbar = self
             .preview_toolbar_shell()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.editing_zoom {
+                        this.commit_zoom_input(cx);
+                    }
+                }),
+            )
             .child(left_controls)
             .child(right_controls);
 

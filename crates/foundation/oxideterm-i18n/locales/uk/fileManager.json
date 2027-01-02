@@ -180,6 +180,9 @@
     "officeUnsupportedType": "Непідтримуваний тип документа Office",
     "videoInitializing": "Ініціалізація нативного відтворення відео.",
     "fontPreviewSample": "Чуєш їх, доцю, га? Кумедна ж ти, прощайся без ґольфів! 0123456789",
-    "recentFolders": "Нещодавні"
+    "recentFolders": "Нещодавні",
+    "bookmarkIcon": "Іконка",
+    "bookmarkColor": "Колір",
+    "bookmarkColorReset": "За замовчуванням"
   }
 }

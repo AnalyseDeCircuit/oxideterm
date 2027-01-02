@@ -280,7 +280,7 @@ impl RenderOnce for ColorPickerSwatch {
                         .snap_to_window_with_margin(px(8.0))
                         .child(popover),
                 )
-                .with_priority(1),
+                .with_priority(crate::modal::TAURI_SELECT_LAYER_PRIORITY + 1),
             );
         }
 

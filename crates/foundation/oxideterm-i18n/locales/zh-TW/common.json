@@ -1767,7 +1767,8 @@
       "privacy": "隱私模式",
       "curtain": "隱私遮罩",
       "capture_protected": "防截圖",
-      "tooltip": "隱私保護已開啟（左鍵切換，右鍵開關霧面遮罩）"
+      "tooltip": "隱私保護已開啟",
+      "turn_off_all": "關閉全部隱私保護"
     }
   },
   "sqlite": {

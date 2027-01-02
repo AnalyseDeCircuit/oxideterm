@@ -1767,7 +1767,8 @@
       "privacy": "隐私模式",
       "curtain": "隐私幕布",
       "capture_protected": "防截屏",
-      "tooltip": "隐私保护已开启（左键切换，右键开关磨砂幕布）"
+      "tooltip": "隐私保护已开启",
+      "turn_off_all": "关闭全部隐私保护"
     }
   },
   "sqlite": {

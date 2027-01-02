@@ -176,6 +176,9 @@
     "officeUnsupportedType": "Unsupported Office document type",
     "videoInitializing": "Native video playback is initializing.",
     "fontPreviewSample": "The quick brown fox jumps over the lazy dog. 0123456789",
-    "recentFolders": "Recent"
+    "recentFolders": "Recent",
+    "bookmarkIcon": "Icon",
+    "bookmarkColor": "Color",
+    "bookmarkColorReset": "Default"
   }
 }

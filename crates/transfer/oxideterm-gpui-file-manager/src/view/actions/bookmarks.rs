@@ -9,9 +9,11 @@ pub(in crate::view) struct BookmarkEdits {
 enum Edit {
     Toggle(String),
     Remove(String),
-    Rename {
+    Update {
         id: String,
         name: String,
+        icon: Option<String>,
+        color: Option<String>,
     },
     Reorder {
         source: String,
@@ -24,8 +26,24 @@ enum Edit {
 pub(in crate::view) enum BookmarkChange {
     Toggled(bool),
     Removed,
-    Renamed { id: String, name: String },
+    Updated { id: String, name: String },
     Reordered,
+}
+
+fn normalize_bookmark_icon(icon: Option<String>) -> Option<String> {
+    let trimmed = icon?.trim().to_string();
+    if trimmed.is_empty() || trimmed == "folder" {
+        return None;
+    }
+    BOOKMARK_ICON_OPTIONS
+        .iter()
+        .any(|(id, _)| *id == trimmed)
+        .then_some(trimmed)
+}
+
+fn normalize_bookmark_color(color: Option<String>) -> Option<String> {
+    let parsed = parse_bookmark_color(color?.trim())?;
+    Some(oxideterm_gpui_ui::format_rgb24_hex(parsed))
 }
 
 impl Edit {
@@ -42,6 +60,8 @@ impl Edit {
                         name: bookmark_name_for_path(&path),
                         path,
                         created_at: now_ms(),
+                        icon: None,
+                        color: None,
                     });
                     BookmarkChange::Toggled(true)
                 }
@@ -50,9 +70,17 @@ impl Edit {
                 next.remove(next.iter().position(|b| b.id == id)?);
                 BookmarkChange::Removed
             }
-            Self::Rename { id, name } => {
-                next.iter_mut().find(|b| b.id == id)?.name.clone_from(&name);
-                BookmarkChange::Renamed { id, name }
+            Self::Update {
+                id,
+                name,
+                icon,
+                color,
+            } => {
+                let target = next.iter_mut().find(|b| b.id == id)?;
+                target.name.clone_from(&name);
+                target.icon = normalize_bookmark_icon(icon);
+                target.color = normalize_bookmark_color(color);
+                BookmarkChange::Updated { id, name }
             }
             Self::Reorder {
                 source,
@@ -147,6 +175,8 @@ mod tests {
             name: "Projects".into(),
             path: path.into(),
             created_at,
+            icon: None,
+            color: None,
         })
         .collect()
     }
@@ -281,6 +311,8 @@ impl FileManagerView {
             file_manager.dialog = Some(FileManagerDialog::EditBookmark {
                 id: bookmark.id,
                 path: bookmark.path,
+                icon: bookmark.icon,
+                color: bookmark.color,
             });
             file_manager.dialog_value = bookmark.name;
             file_manager.focused_input = Some(FileManagerInput::DialogValue);
@@ -289,11 +321,25 @@ impl FileManagerView {
         self.request(FileManagerRequest::ClearIme, cx);
     }
 
-    pub(super) fn update_file_manager_bookmark_name(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn update_file_manager_bookmark(
+        &mut self,
+        id: String,
+        icon: Option<String>,
+        color: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.file_manager.update(cx, |s, cx| {
             let name = s.dialog_value.trim().to_string();
             if !name.is_empty() {
-                s.edit_bookmarks(Edit::Rename { id, name }, cx);
+                s.edit_bookmarks(
+                    Edit::Update {
+                        id,
+                        name,
+                        icon,
+                        color,
+                    },
+                    cx,
+                );
             }
         });
     }
@@ -331,7 +377,7 @@ impl FileManagerView {
                 };
                 self.push_file_manager_toast(self.i18n.t(key), None, kind, cx);
             }
-            BookmarkChange::Renamed { id, name } => {
+            BookmarkChange::Updated { id, name } => {
                 let s = self.file_manager.read(cx);
                 if matches!(&s.dialog,Some(FileManagerDialog::EditBookmark{id:open,..}) if open==id)
                     && s.dialog_value.trim() == name

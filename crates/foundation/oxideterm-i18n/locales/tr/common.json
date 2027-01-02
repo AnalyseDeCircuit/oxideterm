@@ -1767,7 +1767,8 @@
       "privacy": "Gizlilik",
       "curtain": "Perde",
       "capture_protected": "Yakalama Korumalı",
-      "tooltip": "Gizlilik koruması etkin (geçiş için tıklayın, perde için sağ tıklayın)"
+      "tooltip": "Gizlilik koruması etkin",
+      "turn_off_all": "Tüm korumaları kapat"
     }
   },
   "sqlite": {

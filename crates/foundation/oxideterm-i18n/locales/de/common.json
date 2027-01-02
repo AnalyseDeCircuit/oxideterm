@@ -1786,7 +1786,8 @@
       "privacy": "Privat",
       "curtain": "Vorhang",
       "capture_protected": "Aufnahmeschutz",
-      "tooltip": "Datenschutz aktiv (Klick zum Umschalten, Rechtsklick für Vorhang)"
+      "tooltip": "Datenschutz aktiv",
+      "turn_off_all": "Alle Schutzmaßnahmen deaktivieren"
     }
   },
   "sqlite": {

@@ -1767,7 +1767,8 @@
       "privacy": "Privasi",
       "curtain": "Tirai",
       "capture_protected": "Anti-Tangkap",
-      "tooltip": "Perlindungan privasi aktif (klik untuk beralih, klik kanan untuk tirai)"
+      "tooltip": "Perlindungan privasi aktif",
+      "turn_off_all": "Matikan semua perlindungan"
     }
   },
   "sqlite": {
