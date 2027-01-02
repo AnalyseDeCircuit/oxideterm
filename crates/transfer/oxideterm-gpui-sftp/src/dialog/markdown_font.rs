@@ -303,7 +303,14 @@ impl SftpDialogView {
     pub(super) fn sftp_preview_uses_virtual_text(&self, cx: &App) -> bool {
         matches!(
             self.sftp_view().read(cx).preview_content.as_deref(),
-            Some(PreviewContent::Text { .. } | PreviewContent::BinaryPage { .. })
+            Some(
+                PreviewContent::Text { .. }
+                    | PreviewContent::BinaryPage { .. }
+                    | PreviewContent::AssetFile {
+                        kind: AssetFileKind::Document,
+                        ..
+                    }
+            )
         )
     }
 

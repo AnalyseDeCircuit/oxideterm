@@ -4,8 +4,9 @@
 use crate::{plugin_entity, plugin_host, plugin_runtime};
 use base64::Engine;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, CursorStyle, Entity, FontWeight, ListAlignment,
-    MouseButton, Render, RenderImage, Rgba, Window, div, point, prelude::*, px, rgb, rgba, svg,
+    AnyElement, App, BoxShadow, Context, CursorStyle, DispatchPhase, Entity, FontWeight,
+    ListAlignment, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Rgba,
+    ScrollHandle, Window, div, point, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_gpui_editor::TextEditorView;
 use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill, status_pill_element};
@@ -15,6 +16,7 @@ use oxideterm_gpui_ui::button::{
     toolbar_action_button,
 };
 use oxideterm_gpui_ui::icons::LucideIcon;
+use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::slider::{SliderView, slider, slider_pointer_percent, slider_thumb_width};
 use oxideterm_gpui_ui::state::{empty_state, error_state, loading_state};
 use oxideterm_gpui_ui::surface::{
@@ -65,6 +67,10 @@ pub struct PluginFilePreview {
     page_count: u32,
     zoom: f32,
     width: f32,
+    stage_scroll: ScrollHandle,
+    page_slider_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
+    dragging_page_slider: Option<u32>,
+    page_scrub_job: Option<gpui::Task<()>>,
     image: Option<Arc<RenderImage>>,
     table: Option<Arc<TablePage>>,
     selected_table: Option<String>,
@@ -140,6 +146,10 @@ impl PluginFilePreview {
             page_count: 0,
             zoom: 1.0,
             width: 800.0,
+            stage_scroll: ScrollHandle::new(),
+            page_slider_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default())),
+            dragging_page_slider: None,
+            page_scrub_job: None,
             image: None,
             table: None,
             selected_table: None,
@@ -178,6 +188,9 @@ impl PluginFilePreview {
         self.page_count = 0;
         self.source = Some(source);
         self.page = 0;
+        self.dragging_page_slider = None;
+        self.page_scrub_job = None;
+        self.stage_scroll.set_offset(point(px(0.0), px(0.0)));
         self.selected_table = None;
         self.inspection = None;
         self.hex_editor = None;
@@ -199,7 +212,65 @@ impl PluginFilePreview {
             job.abort();
         }
         self.delivery = None;
+        self.page_scrub_job = None;
         self.loading = false;
+    }
+
+    fn page_from_slider_x(&self, x: Pixels) -> u32 {
+        if self.page_count <= 1 {
+            return 0;
+        }
+        let bounds = self.page_slider_bounds.get();
+        let width = f32::from(bounds.size.width).max(1.0);
+        let ratio = slider_pointer_percent(
+            f32::from(x - bounds.origin.x),
+            width,
+            slider_thumb_width(&self.tokens),
+        );
+        (ratio * (self.page_count - 1) as f32).round() as u32
+    }
+
+    fn update_page_slider_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if self.page_count <= 1 {
+            return;
+        }
+        let target = self.page_from_slider_x(x);
+        if self.dragging_page_slider == Some(target) {
+            return;
+        }
+        self.dragging_page_slider = Some(target);
+        // Debounce intermediate PDF rasterization while scrubbing so dragging
+        // stays fluid at full frame rate yet still previews when pausing.
+        self.page_scrub_job = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(140))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.page_scrub_job = None;
+                if let Some(pending) = this.dragging_page_slider
+                    && pending != this.page
+                {
+                    this.page = pending;
+                    this.stage_scroll.set_offset(point(px(0.0), px(0.0)));
+                    this.render_page(cx);
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn commit_page_slider_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.dragging_page_slider.take() else {
+            return;
+        };
+        self.page_scrub_job = None;
+        if target != self.page {
+            self.page = target;
+            self.stage_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.render_page(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn pixel_width(&self) -> u32 {
@@ -358,6 +429,7 @@ impl PluginFilePreview {
 
     pub(super) fn preview_toolbar_shell(&self) -> gpui::Div {
         div()
+            .flex_none()
             .w_full()
             .min_w_0()
             .px_4()
@@ -582,11 +654,15 @@ impl Render for PluginFilePreview {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
         let view = cx.entity();
+        let drag_view = view.downgrade();
+        let is_dragging_slider = self.dragging_page_slider.is_some();
         let width_probe = gpui::canvas(
             move |bounds, _, cx| {
                 view.update(cx, |this, cx| {
-                    // Reserve 4px so the framed paper border never triggers an idle scrollbar at 100%.
-                    let width = (f32::from(bounds.size.width) - 4.0).max(100.0);
+                    // Measure the non-scrolling viewport width and subtract horizontal stage
+                    // padding (2 * 20px) + 4px paper border so 100% zoom never triggers
+                    // horizontal overflow and zooming > 100% never feeds back into `width`.
+                    let width = (f32::from(bounds.size.width) - 44.0).max(100.0);
                     if (this.width - width).abs() > 1.0 {
                         this.width = width;
                         this.resize_pdf(cx);
@@ -594,15 +670,48 @@ impl Render for PluginFilePreview {
                     }
                 });
             },
-            |_, _, _, _| {},
+            move |_, _, window, _| {
+                if !is_dragging_slider {
+                    return;
+                }
+                let move_view = drag_view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && let Some(view) = move_view.upgrade()
+                        && view.read(cx).dragging_page_slider.is_some()
+                    {
+                        view.update(cx, |this, cx| {
+                            if event.pressed_button == Some(MouseButton::Left) {
+                                this.update_page_slider_drag(event.position.x, cx);
+                            } else {
+                                this.commit_page_slider_drag(cx);
+                            }
+                        });
+                    }
+                });
+                let up_view = drag_view.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                        && let Some(view) = up_view.upgrade()
+                        && view.read(cx).dragging_page_slider.is_some()
+                    {
+                        view.update(cx, |this, cx| {
+                            this.commit_page_slider_drag(cx);
+                        });
+                    }
+                });
+            },
         )
+        .flex_none()
         .w_full()
         .h(px(0.0));
 
+        let displayed_page = self.dragging_page_slider.unwrap_or(self.page);
         let current_page = if self.page_count == 0 {
             0
         } else {
-            self.page + 1
+            displayed_page + 1
         };
         let page_group = self
             .preview_control_group()
@@ -612,7 +721,9 @@ impl Render for PluginFilePreview {
                 self.i18n.t("file_preview.previous"),
                 self.loading || self.page == 0,
                 |this, cx| {
+                    this.dragging_page_slider = None;
                     this.page -= 1;
+                    this.stage_scroll.set_offset(point(px(0.0), px(0.0)));
                     this.render_page(cx);
                 },
                 cx,
@@ -635,7 +746,9 @@ impl Render for PluginFilePreview {
                 self.i18n.t("file_preview.next"),
                 self.loading || self.page + 1 >= self.page_count,
                 |this, cx| {
+                    this.dragging_page_slider = None;
                     this.page += 1;
+                    this.stage_scroll.set_offset(point(px(0.0), px(0.0)));
                     this.render_page(cx);
                 },
                 cx,
@@ -644,35 +757,21 @@ impl Render for PluginFilePreview {
         let mut left_controls = div().flex().items_center().gap(px(10.0)).child(page_group);
         if self.page_count > 1 {
             let view = cx.entity();
-            let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
-            let read_bounds = bounds.clone();
-            let thumb_width = slider_thumb_width(&self.tokens);
+            let bounds = self.page_slider_bounds.clone();
             let page_slider = slider(
                 &self.tokens,
                 SliderView {
                     min: 0.0,
                     max: (self.page_count - 1) as f32,
-                    value: self.page as f32,
-                    disabled: self.loading,
+                    value: displayed_page as f32,
+                    disabled: false,
                 },
             )
             .w(px(136.0))
             .h(px(26.0))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                let bounds = read_bounds.get();
                 view.update(cx, |this, cx| {
-                    if !this.loading {
-                        let ratio = slider_pointer_percent(
-                            f32::from(event.position.x - bounds.origin.x),
-                            f32::from(bounds.size.width),
-                            thumb_width,
-                        );
-                        let target = (ratio * (this.page_count - 1) as f32).round() as u32;
-                        if target != this.page {
-                            this.page = target;
-                            this.render_page(cx);
-                        }
-                    }
+                    this.update_page_slider_drag(event.position.x, cx);
                 });
                 cx.stop_propagation();
             });
@@ -789,15 +888,13 @@ impl Render for PluginFilePreview {
             .child(right_controls);
 
         let mut stage = div()
-            .w_full()
-            .min_w_0()
+            .min_w_full()
             .px_5()
             .py_5()
             .flex()
             .flex_col()
             .items_center()
-            .gap_3()
-            .child(width_probe);
+            .gap_3();
 
         if let Some(key) = self.error_key {
             stage = stage.child(self.render_error_panel(key, |this, cx| this.render_page(cx), cx));
@@ -850,27 +947,30 @@ impl Render for PluginFilePreview {
                 .bg(rgb(0xffffff))
                 .shadow(paper_shadow)
                 .child(gpui::img(image).w(px(width)).h(px(width * self.aspect)));
-            stage = stage.child(
-                div()
-                    .id("plugin-document-image")
-                    .w_full()
-                    .overflow_x_scroll()
-                    .pb_2()
-                    .flex()
-                    .when(self.zoom <= 1.01, |row| row.justify_center())
-                    .child(page_card),
-            );
+            stage = stage.child(page_card);
         }
 
+        let viewport = div()
+            .id("plugin-document-viewport")
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .restrict_scroll_to_axis()
+            .overflow_scrollbar()
+            .track_scroll(&self.stage_scroll)
+            .child(stage);
+
         div()
-            .w_full()
+            .size_full()
+            .min_h_0()
             .min_w_0()
             .flex()
             .flex_col()
             .text_color(rgb(theme.text))
             .text_size(px(self.tokens.metrics.ui_text_sm))
             .child(toolbar)
-            .child(stage)
+            .child(width_probe)
+            .child(viewport)
     }
 }
 

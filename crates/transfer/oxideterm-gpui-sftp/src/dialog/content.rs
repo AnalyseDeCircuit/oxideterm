@@ -15,7 +15,14 @@ impl SftpDialogView {
                 .read(cx)
                 .preview_plugin
                 .as_ref()
-                .map(|preview| preview.view().into_any_element())
+                .map(|preview| {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(preview.view())
+                        .into_any_element()
+                })
                 .unwrap_or_else(|| div().into_any_element()),
             PreviewContent::Text {
                 data,

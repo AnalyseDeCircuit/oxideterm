@@ -291,7 +291,8 @@ impl PluginFilePreview {
             .child(toolbar_right);
 
         let mut root = div()
-            .w_full()
+            .size_full()
+            .min_h_0()
             .min_w_0()
             .flex()
             .flex_col()
@@ -799,7 +800,16 @@ impl PluginFilePreview {
             );
         }
 
-        root = root.child(split.child(content));
+        root = root.child(
+            div()
+                .id("plugin-inspection-viewport")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_y_scrollbar()
+                .track_scroll(&self.stage_scroll)
+                .child(split.child(content)),
+        );
         root
     }
 

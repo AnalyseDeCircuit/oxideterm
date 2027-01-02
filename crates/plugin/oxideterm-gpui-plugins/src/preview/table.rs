@@ -116,7 +116,8 @@ impl PluginFilePreview {
             .child(toolbar_right);
 
         let root = div()
-            .w_full()
+            .size_full()
+            .min_h_0()
             .min_w_0()
             .flex()
             .flex_col()
@@ -467,14 +468,23 @@ impl PluginFilePreview {
 
         root.child(
             div()
-                .w_full()
+                .id("plugin-database-viewport")
+                .flex_1()
+                .min_h_0()
                 .min_w_0()
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(split_card)
-                .child(footer_hint),
+                .overflow_y_scrollbar()
+                .track_scroll(&self.stage_scroll)
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(split_card)
+                        .child(footer_hint),
+                ),
         )
     }
 }

@@ -323,22 +323,40 @@ impl FileManagerView {
                         cx,
                     )),
             )
-            .child(
-                div()
-                    .id("file-manager-preview-scroll")
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .selectable_overflow_y_scrollbar(
-                        &self.file_manager.read(cx).preview_document_scroll,
-                    )
-                    .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
-                    .child(self.render_file_manager_preview_content(
-                        entry.clone(),
-                        has_background,
-                        window,
-                        cx,
-                    )),
-            )
+            .child({
+                let manages_own_scroll = matches!(
+                    self.file_manager.read(cx).preview.as_deref(),
+                    Some(LocalPreview::Document { .. })
+                );
+                let scroll_handle = self.file_manager.read(cx).preview_document_scroll.clone();
+                let content = self.render_file_manager_preview_content(
+                    entry.clone(),
+                    has_background,
+                    window,
+                    cx,
+                );
+                if manages_own_scroll {
+                    div()
+                        .id("file-manager-preview-scroll")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                        .child(div().flex_1().min_h_0().w_full().child(content))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id("file-manager-preview-scroll")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .selectable_overflow_y_scrollbar(&scroll_handle)
+                        .bg(file_manager_bg(self.tokens.ui.bg_sunken, has_background))
+                        .child(content)
+                        .into_any_element()
+                }
+            })
             .when(preview_show_metadata, |dialog| {
                 dialog.child(self.render_file_manager_preview_metadata(has_background, cx))
             })
