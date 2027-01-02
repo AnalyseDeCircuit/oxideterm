@@ -533,6 +533,14 @@ impl NotificationState {
         };
     }
 
+    pub fn set_severity_filter(&mut self, severity: NotificationSeverityFilter) {
+        self.filter.severity = severity;
+    }
+
+    pub fn set_kind_filter(&mut self, kind: NotificationKindFilter) {
+        self.filter.kind = kind;
+    }
+
     pub fn cycle_severity_filter(&mut self) {
         self.filter.severity = match self.filter.severity {
             NotificationSeverityFilter::All => NotificationSeverityFilter::Critical,

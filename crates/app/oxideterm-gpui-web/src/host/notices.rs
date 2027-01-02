@@ -177,8 +177,8 @@ pub(super) fn frame(
                     MarkAllRead => h.notifications.mark_all_read(),
                     ToggleDnd => h.notifications.toggle_dnd(),
                     CycleStatus => h.notifications.cycle_status_filter(),
-                    CycleSeverity => h.notifications.cycle_severity_filter(),
-                    CycleKind => h.notifications.cycle_kind_filter(),
+                    SetSeverity(severity) => h.notifications.set_severity_filter(severity),
+                    SetKind(kind) => h.notifications.set_kind_filter(kind),
                     Clear => {
                         h.notifications.clear();
                         h.notice_targets = Rc::default();

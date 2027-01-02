@@ -1,11 +1,18 @@
 //! Notification presentation; the host owns delivery, storage and action targets.
 use gpui::{
-    AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb, rgba,
-    svg,
+    AnyElement, App, Context, Corner, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    ScrollHandle, Window, anchored, deferred, div, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_gpui_ui::{
-    SurfaceKind, SurfaceOptions, SurfacePadding, icons::LucideIcon, segmented_control,
-    segmented_control_item_content, semantic_surface, virtual_list::*,
+    SurfaceKind, SurfaceOptions, SurfacePadding,
+    icons::LucideIcon,
+    segmented_control, segmented_control_item_content,
+    select::{
+        OpenSelectKey, open_select_key, select_option_action, select_option_highlighted,
+        select_overlay_popup_with_max_height,
+    },
+    semantic_surface,
+    virtual_list::*,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_notification_center::*;
@@ -28,11 +35,44 @@ pub enum NotificationRequest {
     MarkAllRead,
     ToggleDnd,
     CycleStatus,
-    CycleSeverity,
-    CycleKind,
+    SetSeverity(NotificationSeverityFilter),
+    SetKind(NotificationKindFilter),
     Clear,
     Dismiss(u64),
     InvokeAction(u64),
+}
+
+const SEVERITY_FILTERS: [NotificationSeverityFilter; 5] = [
+    NotificationSeverityFilter::All,
+    NotificationSeverityFilter::Critical,
+    NotificationSeverityFilter::Error,
+    NotificationSeverityFilter::Warning,
+    NotificationSeverityFilter::Info,
+];
+
+const KIND_FILTERS: [NotificationKindFilter; 8] = [
+    NotificationKindFilter::All,
+    NotificationKindFilter::Connection,
+    NotificationKindFilter::Security,
+    NotificationKindFilter::Transfer,
+    NotificationKindFilter::Update,
+    NotificationKindFilter::Health,
+    NotificationKindFilter::Plugin,
+    NotificationKindFilter::Agent,
+];
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum NotificationFilterMenu {
+    Severity,
+    Kind,
+}
+
+struct OpenFilterMenu {
+    kind: NotificationFilterMenu,
+    focus: FocusHandle,
+    previous_focus: Option<FocusHandle>,
+    highlighted: usize,
+    scroll: ScrollHandle,
 }
 #[derive(Clone)]
 pub enum NotificationActions {
@@ -77,6 +117,7 @@ pub struct NotificationCenter {
     visible: Option<Arc<Vec<usize>>>,
     frame: Rc<NotificationFrame>,
     audit: Option<gpui::AnyView>,
+    open_menu: Option<OpenFilterMenu>,
 }
 impl NotificationCenter {
     pub fn new(frame: NotificationFrame, audit: Option<gpui::AnyView>) -> Self {
@@ -93,6 +134,7 @@ impl NotificationCenter {
             ),
             cache: Default::default(),
             visible: None,
+            open_menu: None,
         }
     }
     pub fn update_frame(&mut self, frame: NotificationFrame, cx: &mut Context<Self>) {
@@ -103,15 +145,329 @@ impl NotificationCenter {
         {
             self.visible = None;
         }
+        if frame.active_view != ActivityView::Notifications {
+            self.open_menu = None;
+        }
         self.frame = Rc::new(frame);
         cx.notify();
     }
+
+    fn filter_option_count(kind: NotificationFilterMenu) -> usize {
+        match kind {
+            NotificationFilterMenu::Severity => SEVERITY_FILTERS.len(),
+            NotificationFilterMenu::Kind => KIND_FILTERS.len(),
+        }
+    }
+
+    fn selected_filter_index(&self, kind: NotificationFilterMenu) -> usize {
+        match kind {
+            NotificationFilterMenu::Severity => SEVERITY_FILTERS
+                .iter()
+                .position(|&item| item == self.frame.notifications.filter.severity)
+                .unwrap_or(0),
+            NotificationFilterMenu::Kind => KIND_FILTERS
+                .iter()
+                .position(|&item| item == self.frame.notifications.filter.kind)
+                .unwrap_or(0),
+        }
+    }
+
+    fn open_filter_menu(
+        &mut self,
+        kind: NotificationFilterMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        let selected = self.selected_filter_index(kind);
+        self.open_menu = Some(OpenFilterMenu {
+            kind,
+            focus: focus.clone(),
+            previous_focus: window.focused(cx),
+            highlighted: selected,
+            scroll: ScrollHandle::new(),
+        });
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn close_filter_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = self.open_menu.take() {
+            if menu.focus.is_focused(window) {
+                if let Some(previous) = menu.previous_focus {
+                    window.focus(&previous, cx);
+                } else {
+                    window.blur(cx);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn apply_filter_option(
+        &mut self,
+        kind: NotificationFilterMenu,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_filter_menu(window, cx);
+        let request = match kind {
+            NotificationFilterMenu::Severity => SEVERITY_FILTERS
+                .get(index)
+                .copied()
+                .map(NotificationRequest::SetSeverity),
+            NotificationFilterMenu::Kind => KIND_FILTERS
+                .get(index)
+                .copied()
+                .map(NotificationRequest::SetKind),
+        };
+        if let Some(request) = request {
+            (self.frame.request)(request, window, cx);
+        }
+    }
+
+    fn on_filter_menu_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = &mut self.open_menu else {
+            return;
+        };
+        let kind = menu.kind;
+        match open_select_key(
+            &event.keystroke.key,
+            menu.highlighted,
+            Self::filter_option_count(kind),
+        ) {
+            Some(OpenSelectKey::Dismiss) => self.close_filter_menu(window, cx),
+            Some(OpenSelectKey::Highlight(index)) => {
+                menu.highlighted = index;
+                menu.scroll.scroll_to_item(index);
+                cx.notify();
+            }
+            Some(OpenSelectKey::Activate(index)) => {
+                self.apply_filter_option(kind, index, window, cx);
+            }
+            None => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    fn render_filter_dropdown(
+        &self,
+        id: &'static str,
+        kind: NotificationFilterMenu,
+        label: String,
+        tooltip: String,
+        active: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let tokens = self.frame.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let is_open = self
+            .open_menu
+            .as_ref()
+            .is_some_and(|menu| menu.kind == kind);
+        let highlighted_trigger = active || is_open;
+        let bg = if highlighted_trigger {
+            rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BACKGROUND_ALPHA)
+        } else if modern {
+            oxideterm_gpui_ui::control_soft_fill_color(&tokens)
+        } else {
+            rgba(0x00000000)
+        };
+        let border = if highlighted_trigger {
+            rgba((theme.accent << 8) | ACTIVITY_TOOLBAR_ACTIVE_BORDER_ALPHA)
+        } else if modern {
+            oxideterm_gpui_ui::control_border_color(&tokens)
+        } else {
+            rgb(theme.border)
+        };
+        let text_color = if highlighted_trigger {
+            rgb(theme.accent)
+        } else {
+            rgb(theme.text)
+        };
+        let chevron_color = if highlighted_trigger {
+            rgb(theme.accent)
+        } else {
+            rgb(theme.text_muted)
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let radius = if modern {
+            tokens.radii.modern_capsule(ACTIVITY_TOOLBAR_BUTTON_SIZE)
+        } else {
+            tokens.radii.sm
+        };
+        let trigger = div()
+            .id(id)
+            .aria_label(tooltip.clone())
+            .flex_none()
+            .h(px(ACTIVITY_TOOLBAR_BUTTON_SIZE))
+            .pl(px(10.0))
+            .pr(px(8.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .whitespace_nowrap()
+            .text_size(px(tokens.metrics.ui_text_xs))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(text_color)
+            .cursor_pointer()
+            .hover(move |button| button.bg(hover_bg))
+            .child(label)
+            .child(NotificationFrame::render_lucide_icon(
+                LucideIcon::ChevronDown,
+                13.0,
+                chevron_color,
+            ))
+            .when(!is_open, |button| {
+                button.tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    // When already open, the popup's `on_mouse_down_out` has already
+                    // dismissed it on this press; avoid immediately reopening it.
+                    if !is_open {
+                        this.open_filter_menu(kind, window, cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            );
+
+        let popup = self
+            .open_menu
+            .as_ref()
+            .filter(|menu| menu.kind == kind)
+            .map(|menu| {
+                let max_height = (f32::from(window.viewport_size().height) - 16.0)
+                    .min(tokens.metrics.ui_select_max_height);
+                let mut popup = select_overlay_popup_with_max_height(&tokens, 184.0, max_height)
+                    .id(("notification-filter-popup", kind as usize))
+                    .occlude()
+                    .track_focus(&menu.focus)
+                    .track_scroll(&menu.scroll)
+                    .on_key_down(cx.listener(Self::on_filter_menu_key_down))
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        this.close_filter_menu(window, cx);
+                    }));
+                let selected_index = self.selected_filter_index(kind);
+                for index in 0..Self::filter_option_count(kind) {
+                    let option_label = match kind {
+                        NotificationFilterMenu::Severity => {
+                            self.frame.severity_label(SEVERITY_FILTERS[index])
+                        }
+                        NotificationFilterMenu::Kind => self.frame.kind_label(KIND_FILTERS[index]),
+                    };
+                    popup = popup.child(select_option_action(
+                        select_option_highlighted(
+                            &tokens,
+                            option_label,
+                            index == selected_index,
+                            index == menu.highlighted,
+                        ),
+                        false,
+                        false,
+                        cx.listener(move |this, _, window, cx| {
+                            this.apply_filter_option(kind, index, window, cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(ACTIVITY_TOOLBAR_BUTTON_SIZE + 4.0))
+                    .child(deferred(
+                        anchored()
+                            .anchor(Corner::TopLeft)
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                                &tokens,
+                                ("notification-filter-menu", kind as usize),
+                                div().child(popup),
+                                -6.0,
+                                gpui::point(0.0, 0.0),
+                            )),
+                    ))
+            });
+
+        div()
+            .relative()
+            .flex_none()
+            .child(trigger)
+            .children(popup)
+            .into_any_element()
+    }
 }
 impl Render for NotificationCenter {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = if self.frame.active_view == ActivityView::Notifications {
-            self.frame
-                .content(&self.list, &mut self.cache, &mut self.visible)
+            let severity_active =
+                self.frame.notifications.filter.severity != NotificationSeverityFilter::All;
+            let severity_value = self
+                .frame
+                .severity_label(self.frame.notifications.filter.severity);
+            let severity_trigger = self.render_filter_dropdown(
+                "notification-toolbar-severity",
+                NotificationFilterMenu::Severity,
+                format!(
+                    "{} · {}",
+                    self.frame.i18n.t("event_log.audit.severity"),
+                    severity_value
+                ),
+                format!(
+                    "{}: {}",
+                    self.frame.i18n.t("event_log.filter_severity"),
+                    severity_value
+                ),
+                severity_active,
+                window,
+                cx,
+            );
+            let kind_active = self.frame.notifications.filter.kind != NotificationKindFilter::All;
+            let kind_value = self.frame.kind_label(self.frame.notifications.filter.kind);
+            let kind_trigger = self.render_filter_dropdown(
+                "notification-toolbar-kind",
+                NotificationFilterMenu::Kind,
+                format!(
+                    "{} · {}",
+                    self.frame.i18n.t("event_log.audit.category"),
+                    kind_value
+                ),
+                format!(
+                    "{}: {}",
+                    self.frame.i18n.t("event_log.filter_category"),
+                    kind_value
+                ),
+                kind_active,
+                window,
+                cx,
+            );
+            self.frame.content(
+                &self.list,
+                &mut self.cache,
+                &mut self.visible,
+                severity_trigger,
+                kind_trigger,
+            )
         } else {
             div().into_any_element()
         };
@@ -323,11 +679,36 @@ impl NotificationFrame {
             )
             .into_any_element()
     }
+    fn severity_label(&self, severity: NotificationSeverityFilter) -> String {
+        self.i18n.t(match severity {
+            NotificationSeverityFilter::All => "event_log.all",
+            NotificationSeverityFilter::Info => "event_log.severity.info",
+            NotificationSeverityFilter::Warning => "event_log.severity.warn",
+            NotificationSeverityFilter::Error => "event_log.severity.error",
+            NotificationSeverityFilter::Critical => "event_log.severity.critical",
+        })
+    }
+
+    fn kind_label(&self, kind: NotificationKindFilter) -> String {
+        self.i18n.t(match kind {
+            NotificationKindFilter::All => "event_log.all",
+            NotificationKindFilter::Connection => "event_log.category.connection",
+            NotificationKindFilter::Security => "event_log.category.security",
+            NotificationKindFilter::Transfer => "event_log.category.file",
+            NotificationKindFilter::Update => "event_log.notification_kind.update",
+            NotificationKindFilter::Health => "event_log.notification_kind.health",
+            NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
+            NotificationKindFilter::Agent => "event_log.notification_kind.agent",
+        })
+    }
+
     fn content(
         self: &Rc<Self>,
         state: &gpui::ListState,
         cache: &mut VirtualListSignatureCache,
         visible: &mut Option<Arc<Vec<usize>>>,
+        severity_trigger: AnyElement,
+        kind_trigger: AnyElement,
     ) -> AnyElement {
         let notification_spec = TauriVirtualListSpec::new(
             px(NOTIFICATION_SIDEBAR_ROW_HEIGHT_ESTIMATE),
@@ -363,7 +744,7 @@ impl NotificationFrame {
             .w_full()
             .flex()
             .flex_col()
-            .child(self.render_notifications_toolbar())
+            .child(self.render_notifications_toolbar(severity_trigger, kind_trigger))
             .child(
                 div()
                     .id("notifications-sidebar-scroll")
@@ -391,7 +772,11 @@ impl NotificationFrame {
             .into_any_element()
     }
 
-    fn render_notifications_toolbar(&self) -> AnyElement {
+    fn render_notifications_toolbar(
+        &self,
+        severity_trigger: AnyElement,
+        kind_trigger: AnyElement,
+    ) -> AnyElement {
         let theme = self.tokens.ui;
         let modern = self.tokens.is_modern_shell();
         let status = self.notifications.filter.status;
@@ -405,46 +790,6 @@ impl NotificationFrame {
         } else {
             "event_log.dnd.enable"
         });
-        let severity_active = self.notifications.filter.severity != NotificationSeverityFilter::All;
-        let severity_value = self.i18n.t(match self.notifications.filter.severity {
-            NotificationSeverityFilter::All => "event_log.all",
-            NotificationSeverityFilter::Info => "event_log.severity.info",
-            NotificationSeverityFilter::Warning => "event_log.severity.warn",
-            NotificationSeverityFilter::Error => "event_log.severity.error",
-            NotificationSeverityFilter::Critical => "event_log.severity.critical",
-        });
-        let severity_chip = format!(
-            "{} · {}",
-            self.i18n.t("event_log.audit.severity"),
-            severity_value
-        );
-        let severity_tooltip = format!(
-            "{}: {}",
-            self.i18n.t("event_log.filter_severity"),
-            severity_value
-        );
-
-        let kind_active = self.notifications.filter.kind != NotificationKindFilter::All;
-        let kind_value = self.i18n.t(match self.notifications.filter.kind {
-            NotificationKindFilter::All => "event_log.all",
-            NotificationKindFilter::Connection => "event_log.category.connection",
-            NotificationKindFilter::Security => "event_log.category.security",
-            NotificationKindFilter::Transfer => "event_log.category.file",
-            NotificationKindFilter::Update => "event_log.notification_kind.update",
-            NotificationKindFilter::Health => "event_log.notification_kind.health",
-            NotificationKindFilter::Plugin => "event_log.notification_kind.plugin",
-            NotificationKindFilter::Agent => "event_log.notification_kind.agent",
-        });
-        let kind_chip = format!(
-            "{} · {}",
-            self.i18n.t("event_log.audit.category"),
-            kind_value
-        );
-        let kind_tooltip = format!(
-            "{}: {}",
-            self.i18n.t("event_log.filter_category"),
-            kind_value
-        );
 
         let mark_all_read_label = self.i18n.t("event_log.mark_all_read");
         let clear_label = self.i18n.t("event_log.clear");
@@ -546,24 +891,8 @@ impl NotificationFrame {
             .items_center()
             .gap(px(self.tokens.spacing.two))
             .child(status_switcher)
-            .child(self.render_activity_chip_button(
-                "notification-toolbar-severity",
-                None,
-                severity_chip,
-                severity_tooltip,
-                severity_active,
-                false,
-                NotificationRequest::CycleSeverity,
-            ))
-            .child(self.render_activity_chip_button(
-                "notification-toolbar-kind",
-                None,
-                kind_chip,
-                kind_tooltip,
-                kind_active,
-                false,
-                NotificationRequest::CycleKind,
-            ))
+            .child(severity_trigger)
+            .child(kind_trigger)
             .child(div().flex_1())
             .child(self.render_activity_chip_button(
                 "notification-toolbar-dnd",

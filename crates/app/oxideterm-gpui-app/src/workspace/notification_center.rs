@@ -89,8 +89,8 @@ impl WorkspaceApp {
         match request {
             NotificationRequest::ToggleDnd => state.toggle_dnd(),
             NotificationRequest::CycleStatus => state.cycle_status_filter(),
-            NotificationRequest::CycleSeverity => state.cycle_severity_filter(),
-            NotificationRequest::CycleKind => state.cycle_kind_filter(),
+            NotificationRequest::SetSeverity(severity) => state.set_severity_filter(severity),
+            NotificationRequest::SetKind(kind) => state.set_kind_filter(kind),
             NotificationRequest::MarkAllRead => state.mark_all_read(),
             NotificationRequest::Clear => state.clear(),
             NotificationRequest::MarkRead(id) => state.mark_read(id),
