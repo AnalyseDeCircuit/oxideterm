@@ -804,9 +804,21 @@ impl CoreAppearancePage<'_> {
             for variant in group_variants {
                 let is_selected = variant == selected;
                 let border_color = if is_selected {
-                    self.tokens.ui.accent
+                    rgb(self.tokens.ui.accent)
+                } else if self.tokens.is_modern_shell() || self.has_background {
+                    oxideterm_gpui_ui::hairline_divider_color(self.tokens, self.has_background)
                 } else {
-                    self.tokens.ui.border
+                    rgb(self.tokens.ui.border)
+                };
+                let tile_bg = if self.has_background {
+                    oxideterm_gpui_ui::control_soft_fill_color(self.tokens)
+                } else {
+                    rgb(self.tokens.ui.bg_sunken)
+                };
+                let tile_hover_bg = if self.has_background {
+                    oxideterm_gpui_ui::control_soft_hover_color(self.tokens)
+                } else {
+                    rgb(self.tokens.ui.bg_hover)
                 };
                 let image = gpui::img(icon_source(variant))
                     .size(px(icon_size))
@@ -819,13 +831,13 @@ impl CoreAppearancePage<'_> {
                         .flex_none()
                         .rounded(px(self.tokens.radii.lg))
                         .border_1()
-                        .border_color(rgb(border_color))
-                        .bg(rgb(self.tokens.ui.bg_sunken))
+                        .border_color(border_color)
+                        .bg(tile_bg)
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .hover(|button| button.bg(rgb(self.tokens.ui.bg_hover)))
+                        .hover(move |button| button.bg(tile_hover_bg))
                         .child(image)
                         .when(is_selected, |button| {
                             button.child(

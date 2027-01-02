@@ -9,8 +9,9 @@
 
 use gpui::{
     AnyElement, Div, IntoElement, ObjectFit, ParentElement, SharedString, Styled, div, img,
-    prelude::*, px, relative, rgb, rgba,
+    prelude::*, px, rgb, rgba, svg,
 };
+use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
 use oxideterm_theme::{AppUiColors, TerminalTheme, ThemeTokens};
@@ -231,6 +232,14 @@ pub fn settings_appearance_radius_control(
         .into_any_element()
 }
 
+fn theme_preview_icon(icon: LucideIcon, size: f32, color: gpui::Rgba) -> AnyElement {
+    svg()
+        .path(icon.path())
+        .size(px(size))
+        .text_color(color)
+        .into_any_element()
+}
+
 pub fn settings_appearance_theme_preview(
     tokens: &ThemeTokens,
     settings: &PersistedSettings,
@@ -243,8 +252,10 @@ pub fn settings_appearance_theme_preview(
     on_select: impl Fn(ThemePreviewPage, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
 ) -> AnyElement {
     // The caller resolves the candidate application and terminal palettes independently.
-    // Sharing one frame makes their contrast visible without changing the live workspace.
+    // Sharing one miniature workspace frame makes shell, chrome, and terminal contrast
+    // visible without mutating the live window.
     let ui = tokens.ui;
+    let modern = tokens.is_modern_shell();
     let window_background =
         background.is_some() && background_scope == oxideterm_settings::BackgroundScope::Window;
     let (window_layer, content_layer) = if window_background {
@@ -252,58 +263,506 @@ pub fn settings_appearance_theme_preview(
     } else {
         (None, background)
     };
-    let sidebar_item = |id: &'static str, key: &str, target: ThemePreviewPage| {
-        let on_select = on_select.clone();
-        oxideterm_gpui_ui::select::select_inline_option_row(tokens, page == target, false)
-            .id(id)
-            .debug_selector(move || id.into())
-            .on_click(move |_, window, cx| {
-                on_select(target, window, cx);
-                cx.stop_propagation();
-            })
-            .child(div().min_w_0().truncate().child(i18n.t(key)))
+    let sidebar_alpha =
+        (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let chrome_bg = if window_background {
+        rgba((ui.shell_bg() << 8) | sidebar_alpha)
+    } else {
+        rgb(ui.shell_bg())
     };
-    let tab = |id: &'static str, label: String, target: ThemePreviewPage| {
-        let on_select = on_select.clone();
-        oxideterm_gpui_ui::tabs::tabs_trigger(tokens, label, page == target)
-            .when(window_background, |tab| {
-                tab.bg(if page == target {
-                    rgba((ui.bg << 8) | SETTINGS_BG_ACTIVE_SURFACE_ALPHA)
-                } else {
-                    rgba(0x00000000)
+    let seam_color = if modern {
+        rgba((ui.border_strong << 8) | if ui.is_light() { 0x66 } else { 0x55 })
+    } else {
+        rgb(ui.border)
+    };
+    let outer_border = if modern {
+        rgba((ui.border_strong << 8) | if ui.is_light() { 0x78 } else { 0x66 })
+    } else {
+        rgb(ui.border)
+    };
+    let active_tab_bg = if window_background {
+        rgba((ui.bg << 8) | SETTINGS_BG_ACTIVE_SURFACE_ALPHA)
+    } else if page == ThemePreviewPage::Terminal {
+        rgb(tokens.terminal.background)
+    } else {
+        rgb(ui.bg)
+    };
+
+    let rail_button =
+        |id: &'static str, icon: LucideIcon, active: bool, target: ThemePreviewPage| {
+            let on_select = on_select.clone();
+            let hover_bg = if modern {
+                rgba((ui.text << 8) | 0x10)
+            } else {
+                rgb(ui.bg_hover)
+            };
+            div()
+                .id(id)
+                .size(px(22.0))
+                .rounded(px(if modern { 6.0 } else { tokens.radii.xs }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(active, |el| el.bg(rgba((ui.accent << 8) | 0x1f)))
+                .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
+                .on_click(move |_, window, cx| {
+                    on_select(target, window, cx);
+                    cx.stop_propagation();
                 })
-            })
+                .child(theme_preview_icon(
+                    icon,
+                    12.0,
+                    rgb(if active { ui.accent } else { ui.text_muted }),
+                ))
+        };
+
+    let sidebar_item = |id: &'static str,
+                        icon: LucideIcon,
+                        key: &str,
+                        status_dot: Option<u32>,
+                        target: ThemePreviewPage| {
+        let on_select = on_select.clone();
+        let active = page == target;
+        let active_bg = if window_background {
+            rgba((ui.bg_active << 8) | 0xa8)
+        } else if modern {
+            rgba((ui.accent << 8) | if ui.is_light() { 0x18 } else { 0x22 })
+        } else {
+            rgb(ui.bg_active)
+        };
+        let hover_bg = if modern {
+            rgba((ui.text << 8) | 0x0e)
+        } else {
+            rgb(ui.bg_hover)
+        };
+        div()
             .id(id)
             .debug_selector(move || id.into())
-            .min_w_0()
-            .truncate()
-            .text_size(px(tokens.metrics.ui_text_xs))
+            .h(px(26.0))
+            .px(px(8.0))
+            .rounded(px(if modern { 6.0 } else { tokens.radii.xs }))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .when(active, |el| el.bg(active_bg))
+            .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
             .on_click(move |_, window, cx| {
                 on_select(target, window, cx);
                 cx.stop_propagation();
             })
+            .child(theme_preview_icon(
+                icon,
+                12.0,
+                rgb(if active { ui.accent } else { ui.text_muted }),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .font_weight(if active {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    })
+                    .text_color(rgb(if active { ui.text_heading } else { ui.text }))
+                    .child(i18n.t(key)),
+            )
+            .when_some(status_dot, |el, dot| {
+                el.child(div().flex_none().size(px(5.0)).rounded_full().bg(rgb(dot)))
+            })
     };
+
+    let compact_tab =
+        |id: &'static str, icon: LucideIcon, label: String, target: ThemePreviewPage| {
+            let on_select = on_select.clone();
+            let active = page == target;
+            let active_fg = if active && target == ThemePreviewPage::Terminal && !window_background
+            {
+                tokens.terminal.foreground
+            } else if active {
+                ui.text_heading
+            } else {
+                ui.text_muted
+            };
+            let hover_bg = rgba((ui.text << 8) | 0x0d);
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .h(px(if modern { 26.0 } else { 24.0 }))
+                .max_w(px(164.0))
+                .px(px(9.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .cursor_pointer()
+                .when(modern && active, |el| {
+                    el.rounded_t(px(7.0))
+                        .bg(active_tab_bg)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .border_color(seam_color)
+                })
+                .when(modern && !active, |el| {
+                    el.rounded(px(6.0)).hover(move |s| s.bg(hover_bg))
+                })
+                .when(!modern, |el| {
+                    el.border_r_1()
+                        .border_color(seam_color)
+                        .when(active, |el| {
+                            el.bg(active_tab_bg)
+                                .border_t_2()
+                                .border_color(rgb(ui.accent))
+                        })
+                        .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
+                })
+                .on_click(move |_, window, cx| {
+                    on_select(target, window, cx);
+                    cx.stop_propagation();
+                })
+                .child(theme_preview_icon(
+                    icon,
+                    11.0,
+                    rgb(if active { ui.accent } else { ui.text_muted }),
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .font_weight(if active {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(rgb(active_fg))
+                        .child(label),
+                )
+        };
+
+    let traffic_lights = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .children([0xff5f57u32, 0xfebc2e, 0x28c840].map(|dot| {
+            div()
+                .size(px(8.0))
+                .rounded_full()
+                .bg(rgba((dot << 8) | 0xd9))
+        }));
+
+    let theme_badge = div()
+        .flex_none()
+        .max_w(px(140.0))
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded_full()
+        .border_1()
+        .border_color(seam_color)
+        .bg(if window_background {
+            rgba((ui.bg_elevated << 8) | 0x99)
+        } else {
+            rgb(ui.bg_elevated)
+        })
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(ui.text_secondary))
+        .truncate()
+        .child(application_name);
+
+    let terminal_tab_label = terminal_name.clone();
+    let sftp_tab_label = i18n.t("settings_view.tabs.sftp");
+
+    let titlebar_base = div()
+        .relative()
+        .h(px(32.0))
+        .flex_none()
+        .w_full()
+        .bg(chrome_bg)
+        .flex()
+        .items_center();
+    let titlebar = if modern {
+        // Align the merged tab strip flush with the workbench left seam (32px rail + 148px sidebar).
+        titlebar_base
+            .child(
+                div()
+                    .w(px(180.0))
+                    .flex_none()
+                    .h_full()
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .child(traffic_lights),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_end()
+                    .gap(px(3.0))
+                    .overflow_hidden()
+                    .child(compact_tab(
+                        "theme-preview-terminal-tab",
+                        LucideIcon::Terminal,
+                        terminal_tab_label.clone(),
+                        ThemePreviewPage::Terminal,
+                    ))
+                    .child(compact_tab(
+                        "theme-preview-sftp-tab",
+                        LucideIcon::FolderOpen,
+                        sftp_tab_label.clone(),
+                        ThemePreviewPage::Sftp,
+                    )),
+            )
+            .child(div().pr(px(10.0)).child(theme_badge))
+    } else {
+        titlebar_base
+            .border_b_1()
+            .border_color(seam_color)
+            .px(px(10.0))
+            .gap(px(8.0))
+            .child(traffic_lights)
+            .child(div().flex_1())
+            .child(theme_badge)
+            .child(div().flex_1())
+    };
+
+    let new_conn_active = page == ThemePreviewPage::NewConnection;
+    let new_conn_hover = if modern {
+        rgba((ui.text << 8) | 0x10)
+    } else {
+        rgb(ui.bg_hover)
+    };
+    let sidebar_add_button = div()
+        .id("theme-preview-new-connection")
+        .debug_selector(|| "theme-preview-new-connection".into())
+        .size(px(20.0))
+        .rounded(px(if modern { 5.0 } else { tokens.radii.xs }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(new_conn_active, |el| el.bg(rgb(ui.accent)))
+        .when(!new_conn_active, |el| {
+            el.hover(move |s| s.bg(new_conn_hover))
+        })
+        .on_click({
+            let on_select = on_select.clone();
+            move |_, window, cx| {
+                on_select(ThemePreviewPage::NewConnection, window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .child(theme_preview_icon(
+            LucideIcon::Plus,
+            12.0,
+            rgb(if new_conn_active {
+                ui.accent_text
+            } else {
+                ui.text_muted
+            }),
+        ));
+
+    let activity_rail = div()
+        .w(px(32.0))
+        .flex_none()
+        .h_full()
+        .bg(chrome_bg)
+        .border_r_1()
+        .border_color(seam_color)
+        .py(px(6.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .child(rail_button(
+            "theme-preview-rail-sessions",
+            LucideIcon::Link2,
+            page == ThemePreviewPage::Terminal,
+            ThemePreviewPage::Terminal,
+        ))
+        .child(rail_button(
+            "theme-preview-rail-connections",
+            LucideIcon::LayoutList,
+            page == ThemePreviewPage::Connections,
+            ThemePreviewPage::Connections,
+        ))
+        .child(rail_button(
+            "theme-preview-rail-sftp",
+            LucideIcon::FolderOpen,
+            page == ThemePreviewPage::Sftp,
+            ThemePreviewPage::Sftp,
+        ))
+        .child(div().flex_1())
+        .child(
+            div()
+                .size(px(22.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(theme_preview_icon(
+                    LucideIcon::Settings,
+                    12.0,
+                    rgb(ui.text_muted),
+                )),
+        );
+
+    let mini_sidebar = div()
+        .w(px(148.0))
+        .flex_none()
+        .min_w_0()
+        .h_full()
+        .bg(chrome_bg)
+        .px(px(6.0))
+        .py(px(6.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .h(px(22.0))
+                .px(px(4.0))
+                .mb(px(2.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(10.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(ui.text_secondary))
+                        .child(i18n.t("sidebar.panels.sessions_header")),
+                )
+                .child(sidebar_add_button),
+        )
+        .child(sidebar_item(
+            "theme-preview-connections",
+            LucideIcon::Server,
+            "settings_view.tabs.connections",
+            None,
+            ThemePreviewPage::Connections,
+        ))
+        .child(sidebar_item(
+            "theme-preview-terminal",
+            LucideIcon::Terminal,
+            "settings_view.tabs.terminal",
+            Some(ui.success),
+            ThemePreviewPage::Terminal,
+        ))
+        .child(sidebar_item(
+            "theme-preview-sftp",
+            LucideIcon::FolderOpen,
+            "settings_view.tabs.sftp",
+            None,
+            ThemePreviewPage::Sftp,
+        ))
+        .child(div().flex_1())
+        .child(
+            div()
+                .px(px(6.0))
+                .pt(px(6.0))
+                .border_t_1()
+                .border_color(seam_color)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .child(div().size(px(5.0)).rounded_full().bg(rgb(ui.success)))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(10.0))
+                        .text_color(rgb(ui.text_muted))
+                        .child("SSH · 22"),
+                ),
+        );
+
     let content = match page {
-        ThemePreviewPage::Terminal => {
-            settings_terminal_theme_sample(tokens, settings, i18n, content_layer, window_background)
-        }
+        ThemePreviewPage::Terminal => settings_terminal_theme_sample(
+            tokens,
+            settings,
+            terminal_name,
+            i18n,
+            content_layer,
+            window_background,
+        ),
         _ => {
             settings_application_theme_sample(tokens, page, i18n, content_layer, window_background)
         }
     };
-    let sidebar_alpha =
-        (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+
+    let flush_leading_tab = modern && page == ThemePreviewPage::Terminal;
+    let workbench = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .when(modern && !flush_leading_tab, |sheet| {
+            sheet
+                .rounded_tl(px(10.0))
+                .clip_rounded()
+                .border_l_1()
+                .border_color(seam_color)
+        })
+        .when(flush_leading_tab, |sheet| {
+            sheet.border_l_1().border_color(seam_color)
+        })
+        .when(!modern, |pane| {
+            pane.border_l_1().border_color(seam_color).child(
+                div()
+                    .h(px(26.0))
+                    .flex_none()
+                    .w_full()
+                    .bg(chrome_bg)
+                    .border_b_1()
+                    .border_color(seam_color)
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(compact_tab(
+                        "theme-preview-terminal-tab",
+                        LucideIcon::Terminal,
+                        terminal_tab_label,
+                        ThemePreviewPage::Terminal,
+                    ))
+                    .child(compact_tab(
+                        "theme-preview-sftp-tab",
+                        LucideIcon::FolderOpen,
+                        sftp_tab_label,
+                        ThemePreviewPage::Sftp,
+                    )),
+            )
+        })
+        .child(content);
+
     let preview_card = div()
         .relative()
         .w_full()
         .min_w_0()
         .flex_none()
-        .rounded(px(tokens.radii.md))
+        .rounded(px(if modern {
+            tokens.radii.lg
+        } else {
+            tokens.radii.md
+        }))
         .border_1()
-        .border_color(rgb(ui.border))
+        .border_color(outer_border)
         // Background media and effects share one rounded clip with the preview chrome.
         .clip_rounded()
-        .bg(rgb(ui.bg_panel))
+        .bg(chrome_bg)
         .text_size(px(tokens.metrics.ui_text_xs))
         .text_color(rgb(ui.text))
         .overflow_hidden()
@@ -312,122 +771,17 @@ pub fn settings_appearance_theme_preview(
         .when_some(window_layer, |preview, background| {
             preview.child(background)
         })
+        .child(titlebar)
         .child(
             div()
                 .relative()
-                .when(window_background, |header| {
-                    header.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
-                })
-                .px(px(tokens.metrics.settings_theme_preview_padding))
-                .py(px(tokens.spacing.two))
-                .border_b_1()
-                .border_color(rgb(ui.border))
-                .child(div().min_w_0().truncate().child(application_name)),
-        )
-        .child(
-            div()
-                .relative()
+                .h(px(184.0))
+                .w_full()
                 .flex()
-                .child(
-                    div()
-                        .w(relative(0.28))
-                        .flex_none()
-                        .min_w_0()
-                        .when(window_background, |sidebar| {
-                            sidebar.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
-                        })
-                        .p(px(tokens.spacing.two))
-                        .border_r_1()
-                        .border_color(rgb(ui.border))
-                        .flex()
-                        .flex_col()
-                        .gap(px(tokens.spacing.one))
-                        .child(sidebar_item(
-                            "theme-preview-connections",
-                            "settings_view.tabs.connections",
-                            ThemePreviewPage::Connections,
-                        ))
-                        .child(sidebar_item(
-                            "theme-preview-terminal",
-                            "settings_view.tabs.terminal",
-                            ThemePreviewPage::Terminal,
-                        ))
-                        .child(sidebar_item(
-                            "theme-preview-sftp",
-                            "settings_view.tabs.sftp",
-                            ThemePreviewPage::Sftp,
-                        ))
-                        .child(div().flex_1())
-                        .child(
-                            oxideterm_gpui_ui::button::toolbar_button(
-                                tokens,
-                                String::new(),
-                                None,
-                                oxideterm_gpui_ui::button::ToolbarButtonOptions {
-                                    button: oxideterm_gpui_ui::button::ButtonOptions {
-                                        variant: oxideterm_gpui_ui::button::ButtonVariant::Default,
-                                        size: oxideterm_gpui_ui::button::ButtonSize::Sm,
-                                        ..Default::default()
-                                    },
-                                    show_label: false,
-                                    background: Some(rgb(tokens.ui.accent)),
-                                    text_color: Some(rgb(tokens.ui.accent_text)),
-                                    hover_background: Some(rgb(tokens.ui.accent_hover)),
-                                    ..Default::default()
-                                },
-                            )
-                            .id("theme-preview-new-connection")
-                            .debug_selector(|| "theme-preview-new-connection".into())
-                            .max_w_full()
-                            .min_w_0()
-                            .on_click({
-                                let on_select = on_select.clone();
-                                move |_, window, cx| {
-                                    on_select(ThemePreviewPage::NewConnection, window, cx);
-                                    cx.stop_propagation();
-                                }
-                            })
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(i18n.t("layout.empty.new_connection")),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .when(
-                            matches!(page, ThemePreviewPage::Terminal | ThemePreviewPage::Sftp),
-                            |body| {
-                                body.child(
-                                    oxideterm_gpui_ui::tabs::tabs_list(tokens)
-                                        .when(window_background, |tabs| {
-                                            tabs.bg(rgba((ui.bg_panel << 8) | sidebar_alpha))
-                                        })
-                                        .rounded_none()
-                                        .border_b_1()
-                                        .border_color(rgb(ui.border))
-                                        .child(tab(
-                                            "theme-preview-terminal-tab",
-                                            terminal_name,
-                                            ThemePreviewPage::Terminal,
-                                        ))
-                                        .child(tab(
-                                            "theme-preview-sftp-tab",
-                                            i18n.t("settings_view.tabs.sftp"),
-                                            ThemePreviewPage::Sftp,
-                                        )),
-                                )
-                            },
-                        )
-                        .child(content),
-                ),
+                .flex_row()
+                .child(activity_rail)
+                .child(mini_sidebar)
+                .child(workbench),
         );
     // Isolate the preview card from the enclosing Settings TabSurface tint budget
     // so its own candidate theme colors render at true opacity over its preview wallpaper.
@@ -441,28 +795,292 @@ fn settings_application_theme_sample(
     background: Option<AnyElement>,
     window_background: bool,
 ) -> AnyElement {
-    let (title, header, rows) = match page {
-        ThemePreviewPage::Connections => (
-            "settings_view.tabs.connections",
-            Some(("sessionManager.table.host", "sessionManager.table.username")),
-            vec![("example.com", "demo"), ("build.example.com", "builder")],
-        ),
-        ThemePreviewPage::NewConnection => (
-            "layout.empty.new_connection",
-            None,
-            vec![
-                ("ssh.form.host", "example.com"),
-                ("ssh.form.username", "demo"),
-                ("ssh.form.port", "22"),
-            ],
-        ),
-        ThemePreviewPage::Sftp => (
-            "settings_view.tabs.sftp",
-            Some(("sftp.file_list.col_name", "sftp.file_list.col_size")),
-            vec![("src/", "—"), ("theme.toml", "2.4 KB")],
-        ),
+    let ui = tokens.ui;
+    let card_bg = if window_background {
+        rgba((ui.bg_card << 8) | 0xb3)
+    } else {
+        rgb(ui.bg_card)
+    };
+    let field_bg = if window_background {
+        rgba((ui.bg_sunken << 8) | 0x99)
+    } else {
+        rgb(ui.bg_sunken)
+    };
+    let card_border = rgba((ui.border_strong << 8) | if ui.is_light() { 0x66 } else { 0x55 });
+
+    let body: AnyElement = match page {
+        ThemePreviewPage::Connections => div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(ui.text_heading))
+                            .child(i18n.t("settings_view.tabs.connections")),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded_full()
+                            .bg(rgba((ui.accent << 8) | 0x1a))
+                            .text_size(px(10.0))
+                            .text_color(rgb(ui.accent))
+                            .child("SSH"),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(card_border)
+                    .bg(card_bg)
+                    .overflow_hidden()
+                    .clip_rounded()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .border_b_1()
+                            .border_color(card_border)
+                            .flex()
+                            .justify_between()
+                            .text_size(px(10.0))
+                            .text_color(rgb(ui.text_muted))
+                            .child(i18n.t("sessionManager.table.host"))
+                            .child(i18n.t("sessionManager.table.username")),
+                    )
+                    .children(
+                        [
+                            ("prod.example.com", "ops", ui.success),
+                            ("build.example.com", "builder", ui.warning),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (host, user, dot))| {
+                            div()
+                                .px(px(10.0))
+                                .py(px(7.0))
+                                .when(idx > 0, |row| row.border_t_1().border_color(card_border))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(div().size(px(6.0)).rounded_full().bg(rgb(dot)))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(rgb(ui.text))
+                                                .child(host),
+                                        ),
+                                )
+                                .child(div().flex_none().text_color(rgb(ui.text_muted)).child(user))
+                        }),
+                    ),
+            )
+            .into_any_element(),
+        ThemePreviewPage::Sftp => div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(ui.text_heading))
+                            .child(i18n.t("settings_view.tabs.sftp")),
+                    )
+                    .child(
+                        div()
+                            .px(px(7.0))
+                            .py(px(2.0))
+                            .rounded(px(tokens.radii.xs))
+                            .border_1()
+                            .border_color(card_border)
+                            .bg(field_bg)
+                            .text_size(px(10.0))
+                            .text_color(rgb(ui.text_secondary))
+                            .child("/srv/app"),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(card_border)
+                    .bg(card_bg)
+                    .overflow_hidden()
+                    .clip_rounded()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .border_b_1()
+                            .border_color(card_border)
+                            .flex()
+                            .justify_between()
+                            .text_size(px(10.0))
+                            .text_color(rgb(ui.text_muted))
+                            .child(i18n.t("sftp.file_list.col_name"))
+                            .child(i18n.t("sftp.file_list.col_size")),
+                    )
+                    .children(
+                        [
+                            (LucideIcon::FolderOpen, "src/", "—", ui.accent),
+                            (LucideIcon::FileCode, "theme.toml", "2.4 KB", ui.text_muted),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (icon, name, size, icon_color))| {
+                            div()
+                                .px(px(10.0))
+                                .py(px(7.0))
+                                .when(idx > 0, |row| row.border_t_1().border_color(card_border))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(theme_preview_icon(icon, 12.0, rgb(icon_color)))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_color(rgb(ui.text))
+                                                .child(name),
+                                        ),
+                                )
+                                .child(div().flex_none().text_color(rgb(ui.text_muted)).child(size))
+                        }),
+                    ),
+            )
+            .into_any_element(),
+        ThemePreviewPage::NewConnection => {
+            let mini_field = |label_key: &str, value: &str| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(ui.text_muted))
+                            .child(i18n.t(label_key)),
+                    )
+                    .child(
+                        div()
+                            .h(px(24.0))
+                            .px(px(7.0))
+                            .rounded(px(tokens.radii.xs))
+                            .border_1()
+                            .border_color(card_border)
+                            .bg(field_bg)
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(ui.text))
+                                    .child(value.to_owned()),
+                            ),
+                    )
+            };
+            div()
+                .relative()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(ui.text_heading))
+                        .child(i18n.t("layout.empty.new_connection")),
+                )
+                .child(
+                    div()
+                        .rounded(px(tokens.radii.sm))
+                        .border_1()
+                        .border_color(card_border)
+                        .bg(card_bg)
+                        .p(px(10.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(mini_field("ssh.form.host", "prod.example.com"))
+                                .child(div().w(px(64.0)).child(mini_field("ssh.form.port", "22"))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap(px(8.0))
+                                .child(mini_field("ssh.form.username", "ops"))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .h(px(24.0))
+                                        .px(px(10.0))
+                                        .rounded(px(if tokens.is_modern_shell() {
+                                            12.0
+                                        } else {
+                                            tokens.radii.xs
+                                        }))
+                                        .bg(rgb(ui.accent))
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(ui.accent_text))
+                                        .child(i18n.t("sessionManager.actions.connect")),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        }
         ThemePreviewPage::Terminal => unreachable!(),
     };
+
     div()
         .relative()
         .id("theme-preview-application-sample")
@@ -474,52 +1092,17 @@ fn settings_application_theme_sample(
         })
         .flex_1()
         .min_w_0()
-        .p(px(tokens.metrics.settings_theme_preview_padding))
+        .h_full()
+        .p(px(12.0))
         .bg(if window_background {
             oxideterm_gpui_ui::surface::tab_base_background(tokens)
         } else {
-            rgb(tokens.ui.bg)
+            rgb(ui.bg)
         })
         .flex()
         .flex_col()
-        .gap(px(tokens.spacing.two))
         .when_some(background, |sample, background| sample.child(background))
-        .child(
-            div()
-                .relative()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(i18n.t(title)),
-        )
-        .when_some(header, |sample, (left, right)| {
-            sample.child(
-                div()
-                    .relative()
-                    .flex()
-                    .justify_between()
-                    .gap(px(tokens.spacing.two))
-                    .pb(px(tokens.spacing.one))
-                    .border_b_1()
-                    .border_color(rgb(tokens.ui.border))
-                    .text_color(rgb(tokens.ui.text_muted))
-                    .child(i18n.t(left))
-                    .child(i18n.t(right)),
-            )
-        })
-        .children(rows.into_iter().map(|(key, value)| {
-            div()
-                .relative()
-                .flex()
-                .justify_between()
-                .gap(px(tokens.spacing.two))
-                .child(div().text_color(rgb(tokens.ui.text_muted)).child(
-                    if page == ThemePreviewPage::NewConnection {
-                        i18n.t(key)
-                    } else {
-                        key.to_owned()
-                    },
-                ))
-                .child(div().min_w_0().truncate().child(value))
-        }))
+        .child(body)
         .into_any_element()
 }
 
@@ -561,6 +1144,7 @@ pub fn settings_application_palette_swatch(tokens: &ThemeTokens, ui: AppUiColors
 fn settings_terminal_theme_sample(
     tokens: &ThemeTokens,
     settings: &PersistedSettings,
+    terminal_name: String,
     i18n: &I18n,
     background: Option<AnyElement>,
     window_background: bool,
@@ -568,12 +1152,27 @@ fn settings_terminal_theme_sample(
     // This is a static terminal sample, so it can live outside WorkspaceApp
     // without knowing anything about panes, sessions, or live terminal state.
     let terminal = tokens.terminal;
+    let mono_font = settings
+        .terminal
+        .font_family
+        .terminal_family_name(&settings.terminal.custom_font_family);
+    let ansi_dots = [
+        terminal.black,
+        terminal.red,
+        terminal.green,
+        terminal.yellow,
+        terminal.blue,
+        terminal.magenta,
+        terminal.cyan,
+        terminal.white,
+    ];
     div()
         .relative()
         .id("theme-preview-terminal-sample")
         .debug_selector(|| "theme-preview-terminal-sample".into())
         .flex_1()
         .min_w_0()
+        .h_full()
         .bg(if window_background {
             let alpha =
                 (tokens.metrics.terminal_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -581,19 +1180,17 @@ fn settings_terminal_theme_sample(
         } else {
             rgb(terminal.background)
         })
-        .p(px(tokens.metrics.settings_theme_preview_padding))
+        .px(px(14.0))
+        .pt(px(12.0))
+        .pb(px(9.0))
         .flex()
         .flex_col()
+        .justify_between()
         .when_some(background, |sample, background| sample.child(background))
         .child(
             div()
                 .relative()
-                .font_family(
-                    settings
-                        .terminal
-                        .font_family
-                        .terminal_family_name(&settings.terminal.custom_font_family),
-                )
+                .font_family(mono_font.clone())
                 .text_size(px(tokens.metrics.ui_text_xs))
                 .line_height(px(tokens.metrics.settings_theme_preview_line_height))
                 .text_color(rgb(terminal.foreground))
@@ -605,10 +1202,21 @@ fn settings_terminal_theme_sample(
                     div()
                         .flex()
                         .flex_row()
+                        .items_center()
                         .gap(px(6.0))
                         .child(div().text_color(rgb(terminal.cyan)).child("~/project"))
-                        .child(div().text_color(rgb(terminal.magenta)).child("git"))
-                        .child(div().text_color(rgb(terminal.blue)).child("status")),
+                        .child(
+                            div()
+                                .px(px(5.0))
+                                .rounded(px(4.0))
+                                .bg(rgba((terminal.magenta << 8) | 0x22))
+                                .text_size(px(10.0))
+                                .line_height(px(15.0))
+                                .text_color(rgb(terminal.magenta))
+                                .child("main"),
+                        )
+                        .child(div().text_color(rgb(terminal.blue)).child("git"))
+                        .child(div().text_color(rgb(terminal.foreground)).child("status")),
                 )
                 .child(
                     div()
@@ -627,12 +1235,54 @@ fn settings_terminal_theme_sample(
                 )
                 .child(
                     div()
+                        .mt(px(2.0))
                         .flex()
                         .flex_row()
                         .items_center()
+                        .gap(px(6.0))
+                        .child(div().text_color(rgb(terminal.green)).child("❯"))
+                        .child(
+                            div()
+                                .w(px(7.0))
+                                .h(px(14.0))
+                                .rounded(px(1.5))
+                                .bg(rgb(terminal.cursor)),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .pt(px(7.0))
+                .border_t_1()
+                .border_color(rgba((terminal.foreground << 8) | 0x18))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(mono_font)
+                        .text_size(px(10.0))
+                        .text_color(rgba((terminal.foreground << 8) | 0x8c))
+                        .child(terminal_name),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
                         .gap(px(4.0))
-                        .child(">")
-                        .child(div().w(px(9.0)).h(px(18.0)).bg(rgb(terminal.cursor))),
+                        .children(ansi_dots.into_iter().map(|color| {
+                            div()
+                                .size(px(7.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgba((terminal.foreground << 8) | 0x24))
+                                .bg(rgb(color))
+                        })),
                 ),
         )
         .into_any_element()

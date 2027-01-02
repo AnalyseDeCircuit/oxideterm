@@ -193,8 +193,11 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 rgb(theme.shell_bg())
             })
             .border_r_1()
-            .border_color(if frame.tokens.is_modern_shell() {
-                oxideterm_gpui_ui::hairline_divider_color(&frame.tokens, frame.has_background)
+            .border_color(if frame.tokens.is_modern_shell() || frame.has_background {
+                // Use `border_strong` rather than 11% `hairline_divider_color`: on light
+                // palettes under frosted glass, transparent nav + 11% `theme.border`
+                // collapses to ~4 RGB contrast and disappears completely.
+                rgba((theme.border_strong << 8) | if frame.has_background { 0x66 } else { 0x80 })
             } else {
                 rgba((theme.border << 8) | 0x45)
             });
@@ -296,12 +299,14 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
 
         for (group_index, group) in navigation_groups.iter().enumerate() {
             if group_index > 0 {
-                list = list.child(
-                    div()
-                        .flex_none()
-                        .py_2()
-                        .child(separator(&frame.tokens, SeparatorOrientation::Horizontal)),
-                );
+                let divider = if frame.tokens.is_modern_shell() || frame.has_background {
+                    div().h(px(1.0)).w_full().bg(rgba(
+                        (theme.border_strong << 8) | if frame.has_background { 0x45 } else { 0x55 },
+                    ))
+                } else {
+                    separator(&frame.tokens, SeparatorOrientation::Horizontal)
+                };
+                list = list.child(div().flex_none().py_2().child(divider));
             }
             for tab in group {
                 list = list.child(self.render_settings_nav_item(
@@ -346,12 +351,24 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
         let owner = self.owner.clone();
         let modern = frame.tokens.is_modern_shell();
         let selection_surface = active.then(|| {
-            let pill_bg = if modern && !theme.is_light() {
+            let pill_bg = if frame.has_background {
+                if modern {
+                    if theme.is_light() {
+                        rgba(0xffffffb8)
+                    } else {
+                        rgba(0xffffff1a)
+                    }
+                } else {
+                    panel_background(frame, theme.bg_card)
+                }
+            } else if modern && !theme.is_light() {
                 rgb(theme.bg_elevated)
             } else {
                 rgb(theme.bg_card)
             };
-            let pill_border = if modern {
+            let pill_border = if frame.has_background {
+                rgba((theme.border_strong << 8) | if theme.is_light() { 0x70 } else { 0x58 })
+            } else if modern {
                 rgba((theme.border_strong << 8) | if theme.is_light() { 0x88 } else { 0x78 })
             } else {
                 rgba((theme.border << 8) | 0xb3)
@@ -359,15 +376,13 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
             let surface = div()
                 .absolute()
                 .inset_0()
-                .rounded(px(if modern {
-                    frame.tokens.radii.md
-                } else {
-                    frame.tokens.radii.md
-                }))
+                .rounded(px(frame.tokens.radii.md))
                 .border_1()
                 .border_color(pill_border)
                 .bg(pill_bg);
-            let surface = if modern {
+            let surface = if frame.has_background {
+                surface
+            } else if modern {
                 surface.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
                     &frame.tokens,
                 ))
@@ -375,7 +390,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                 oxideterm_gpui_ui::theme_card_surface_shadow(surface, &frame.tokens)
             };
 
-            let rendered = match nav_item_index {
+            match nav_item_index {
                 Some(index) => self.state.motion.render_vertical(
                     SETTINGS_NAVIGATION_ID,
                     index,
@@ -383,10 +398,7 @@ impl<T: SettingsRouteOwner> Sidebar<'_, T> {
                     surface,
                 ),
                 None => surface.into_any_element(),
-            };
-            // Exempt the active navigation pill from TabSurface's wallpaper tint
-            // budget so the selected category remains cleanly anchored over images.
-            oxideterm_gpui_ui::surface::opaque_control_surface(rendered)
+            }
         });
         let a11y_owner = owner.clone();
         nav_row(&frame.tokens, &frame.i18n, tab, active, selection_surface)
