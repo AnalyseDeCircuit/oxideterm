@@ -15,7 +15,7 @@ use oxideterm_gpui_ui::{
     checkbox,
     form_field::form_field,
     icons::LucideIcon,
-    motion, status_pill, surface,
+    status_pill, surface,
     typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;
@@ -2378,10 +2378,11 @@ impl SqliteWorkbenchView {
             }
         }
 
+        let anchor = active_query_inner.and_then(|_| self.snippets_anchor.get());
         let card = popover_surface(tokens)
-            .absolute()
-            .top(px(78.0))
-            .right(px(16.0))
+            .when(anchor.is_none(), |card| {
+                card.absolute().top(px(44.0)).right(px(12.0))
+            })
             .w(px(420.0))
             .max_w(px(420.0))
             .p(px(12.0))
@@ -2471,12 +2472,33 @@ impl SqliteWorkbenchView {
             })
             .child(list);
 
-        motion::popover_zoom_enter(
-            tokens,
-            ("sqlite-snippets-popover", tab_id.0),
-            self.popover(card, crate::state::Popover::Snippets),
-            -6.0,
-            point(0.9, 0.0),
-        )
+        if let Some(anchor) = anchor {
+            deferred(
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(point(anchor.left(), anchor.bottom() + px(6.0)))
+                    .position_mode(AnchoredPositionMode::Window)
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(self.animated_popover(
+                        tokens,
+                        ("sqlite-snippets-popover", tab_id.0),
+                        card,
+                        crate::state::Popover::Snippets,
+                        -4.0,
+                        point(0.0, 0.0),
+                    )),
+            )
+            .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY)
+            .into_any_element()
+        } else {
+            self.animated_popover(
+                tokens,
+                ("sqlite-snippets-popover", tab_id.0),
+                card,
+                crate::state::Popover::Snippets,
+                -6.0,
+                point(0.9, 0.0),
+            )
+        }
     }
 }

@@ -9,7 +9,7 @@ use oxideterm_gpui_ui::{
     StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    motion, status_pill, surface,
+    status_pill, surface,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_sqlite::SqliteOpenMode;
@@ -1025,10 +1025,11 @@ impl SqliteWorkbenchView {
             );
         }
 
-        motion::popover_zoom_enter(
+        self.animated_popover(
             tokens,
             ("sqlite-pragma-popover", tab_id.0),
-            self.popover(card, crate::state::Popover::Pragma),
+            card,
+            crate::state::Popover::Pragma,
             -6.0,
             point(0.92, 0.0),
         )

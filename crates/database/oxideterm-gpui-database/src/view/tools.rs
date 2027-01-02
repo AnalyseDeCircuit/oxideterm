@@ -16,7 +16,7 @@ use oxideterm_gpui_ui::{
     checkbox,
     form_field::form_field,
     icons::LucideIcon,
-    motion, segmented_control, status_pill, surface,
+    segmented_control, status_pill, surface,
 };
 
 const SQLITE_SEARCH_MODE_SELECTOR_ID: &str = "sqlite-search-mode";
@@ -306,10 +306,11 @@ impl SqliteWorkbenchView {
                 menu.child(list)
             });
 
-        motion::popover_zoom_enter(
+        self.animated_popover(
             tokens,
             ("sqlite-tools-popover", tab_id.0),
-            self.popover(menu, crate::state::Popover::Tools),
+            menu,
+            crate::state::Popover::Tools,
             -6.0,
             point(0.92, 0.0),
         )

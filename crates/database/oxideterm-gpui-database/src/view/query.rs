@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    SqliteWorkbenchView, WorkbenchDrag, popover_surface, toolbar_action, toolbar_sep, toolbar_strip,
+    SqliteWorkbenchView, WorkbenchDrag, anchor_bounds_probe, popover_surface, toolbar_action,
+    toolbar_sep, toolbar_strip,
 };
 use crate::session::{QueryResultViewMode, QueryTabState, SqliteTabSession};
 use gpui::{prelude::*, *};
@@ -10,7 +11,8 @@ use oxideterm_gpui_ui::{
     ScrollableElement, StatusPillOptions, StatusTone,
     button::{ButtonTone, button},
     icons::LucideIcon,
-    motion, status_pill, surface,
+    modal::TAURI_POPOVER_LAYER_PRIORITY,
+    status_pill, surface,
     typography::tabular_nums_features,
 };
 use oxideterm_i18n::I18n;
@@ -217,7 +219,7 @@ impl SqliteWorkbenchView {
                             ),
                         )
                         .child(toolbar_sep(tokens))
-                        .child(
+                        .child(anchor_bounds_probe(
                             toolbar_action(
                                 tokens,
                                 if snippet_count > 0 {
@@ -237,9 +239,10 @@ impl SqliteWorkbenchView {
                                     cx.stop_propagation();
                                 }),
                             ),
-                        )
+                            self.snippets_anchor.clone(),
+                        ))
                         .when(!session.query_history.is_empty(), |row| {
-                            row.child(toolbar_sep(tokens)).child(
+                            row.child(toolbar_sep(tokens)).child(anchor_bounds_probe(
                                 toolbar_action(
                                     tokens,
                                     format!(
@@ -260,7 +263,8 @@ impl SqliteWorkbenchView {
                                         cx.stop_propagation();
                                     }),
                                 ),
-                            )
+                                self.history_anchor.clone(),
+                            ))
                         }),
                 )
                 .child(
@@ -994,10 +998,11 @@ impl SqliteWorkbenchView {
                 .left(px(popup_left))
                 .w(px(POPUP_WIDTH_PX))
                 .child(popup_list);
-            root = root.child(motion::popover_zoom_enter(
+            root = root.child(self.animated_popover(
                 tokens,
                 ("sqlite-comp-pop-anim", inner_id),
-                self.popover(popup, crate::state::Popover::Completion(inner_id)),
+                popup,
+                crate::state::Popover::Completion(inner_id),
                 -4.0,
                 point(0.0, 0.0),
             ));
@@ -1041,20 +1046,46 @@ impl SqliteWorkbenchView {
                         .child(preview),
                 );
             }
-            let list = popover_surface(tokens)
-                .absolute()
-                .top(px(38.0))
-                .left(px(12.0))
-                .w(px(420.0))
-                .max_w_full()
-                .child(history_list);
-            root = root.child(motion::popover_zoom_enter(
-                tokens,
-                ("sqlite-history-pop-anim", inner_id),
-                self.popover(list, crate::state::Popover::History(inner_id)),
-                -4.0,
-                point(0.0, 0.0),
-            ));
+            let history_popover: AnyElement = if let Some(anchor) = self.history_anchor.get() {
+                let list = popover_surface(tokens)
+                    .w(px(420.0))
+                    .max_w(px(420.0))
+                    .child(history_list);
+                deferred(
+                    anchored()
+                        .anchor(Corner::TopLeft)
+                        .position(point(anchor.left(), anchor.bottom() + px(6.0)))
+                        .position_mode(AnchoredPositionMode::Window)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(self.animated_popover(
+                            tokens,
+                            ("sqlite-history-pop-anim", inner_id),
+                            list,
+                            crate::state::Popover::History(inner_id),
+                            -4.0,
+                            point(0.0, 0.0),
+                        )),
+                )
+                .with_priority(TAURI_POPOVER_LAYER_PRIORITY)
+                .into_any_element()
+            } else {
+                let list = popover_surface(tokens)
+                    .absolute()
+                    .top(px(38.0))
+                    .right(px(12.0))
+                    .w(px(420.0))
+                    .max_w_full()
+                    .child(history_list);
+                self.animated_popover(
+                    tokens,
+                    ("sqlite-history-pop-anim", inner_id),
+                    list,
+                    crate::state::Popover::History(inner_id),
+                    -4.0,
+                    point(1.0, 0.0),
+                )
+            };
+            root = root.child(history_popover);
         }
 
         root.into_any_element()

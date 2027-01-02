@@ -163,8 +163,25 @@ pub struct SqliteWorkbenchView {
     pub(crate) query_editor_height: f32,
     pub(crate) structure_detail_height: f32,
     pub(crate) active_drag: Option<WorkbenchDrag>,
+    pub(crate) snippets_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    pub(crate) history_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     tree_cache: std::cell::RefCell<tree::TreeCache>,
     _observer: Subscription,
+}
+
+pub(super) fn anchor_bounds_probe(
+    element: impl IntoElement,
+    slot: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            gpui::canvas(move |bounds, _, _| slot.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .child(element)
 }
 
 pub(super) fn popover_surface(tokens: &ThemeTokens) -> Div {
@@ -211,7 +228,9 @@ pub(super) fn dialog_overlay(
             on_dismiss(window, cx);
             cx.stop_propagation();
         });
-    oxideterm_gpui_ui::modal::staged_dialog_overlay(
+    // Exempt floating dialogs from any enclosing `tab_canvas_surface` tint limit
+    // so modal cards keep full legibility over wallpapers.
+    surface::opaque_control_surface(oxideterm_gpui_ui::modal::staged_dialog_overlay(
         tokens,
         id,
         oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
@@ -220,7 +239,7 @@ pub(super) fn dialog_overlay(
         8.0,
         MotionDuration::Control,
         true,
-    )
+    ))
 }
 
 pub(super) fn toolbar_sep(tokens: &ThemeTokens) -> Div {
@@ -500,12 +519,14 @@ impl SqliteWorkbenchView {
                                 .absolute()
                                 .left(px(placement.x))
                                 .top(px(placement.y))
-                                .child(motion::popover_zoom_enter(
-                                    tokens,
-                                    ("sqlite-dropdown-anim", tab_id.0),
-                                    popup,
-                                    -4.0,
-                                    point(0.5, 0.0),
+                                .child(surface::opaque_control_surface(
+                                    motion::popover_zoom_enter(
+                                        tokens,
+                                        ("sqlite-dropdown-anim", tab_id.0),
+                                        popup,
+                                        -4.0,
+                                        point(0.5, 0.0),
+                                    ),
                                 )),
                         ),
                 ),
@@ -846,12 +867,14 @@ impl SqliteWorkbenchView {
                                 .absolute()
                                 .left(px(placement.x))
                                 .top(px(placement.y))
-                                .child(motion::popover_zoom_enter(
-                                    tokens,
-                                    ("sqlite-pagination-pop-anim", tab_id.0),
-                                    popup,
-                                    4.0,
-                                    point(0.5, 1.0),
+                                .child(surface::opaque_control_surface(
+                                    motion::popover_zoom_enter(
+                                        tokens,
+                                        ("sqlite-pagination-pop-anim", tab_id.0),
+                                        popup,
+                                        4.0,
+                                        point(0.5, 1.0),
+                                    ),
                                 )),
                         ),
                 ),
@@ -859,6 +882,26 @@ impl SqliteWorkbenchView {
         .with_priority(TAURI_POPOVER_LAYER_PRIORITY + 1)
         .into_any_element()
     }
+    pub(super) fn animated_popover(
+        &self,
+        tokens: &ThemeTokens,
+        id: impl Into<ElementId>,
+        panel: Div,
+        kind: crate::state::Popover,
+        y_offset: f32,
+        origin: Point<f32>,
+    ) -> AnyElement {
+        // Exempt popovers from enclosing `tab_canvas_surface` alpha clamping so
+        // floating SQL menus do not turn washed-out transparent over wallpapers.
+        surface::opaque_control_surface(motion::popover_zoom_enter(
+            tokens,
+            id,
+            self.popover(panel, kind),
+            y_offset,
+            origin,
+        ))
+    }
+
     fn popover(&self, panel: Div, kind: crate::state::Popover) -> Div {
         let entity = self.entity.downgrade();
         let id = self.tab_id;
@@ -912,6 +955,8 @@ impl SqliteWorkbenchView {
             query_editor_height: SQLITE_QUERY_EDITOR_DEFAULT_HEIGHT,
             structure_detail_height: SQLITE_STRUCTURE_DETAIL_DEFAULT_HEIGHT,
             active_drag: None,
+            snippets_anchor: std::rc::Rc::new(std::cell::Cell::new(None)),
+            history_anchor: std::rc::Rc::new(std::cell::Cell::new(None)),
             tree_cache: Default::default(),
             _observer: observer,
         }

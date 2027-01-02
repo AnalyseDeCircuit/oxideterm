@@ -200,15 +200,17 @@ impl SqliteWorkbenchView {
                 .anchor(Corner::TopLeft)
                 .position(point(px(placement.x), px(placement.y)))
                 .position_mode(AnchoredPositionMode::Window)
-                .child(zoom_fade_y(
-                    tokens,
-                    ("sqlite-ctx-motion", tab_id.0),
-                    div().child(popup),
-                    -4.0,
-                    0.95,
-                    point(0.0, 0.0),
-                    MotionDuration::Micro,
-                    true,
+                .child(oxideterm_gpui_ui::surface::opaque_control_surface(
+                    zoom_fade_y(
+                        tokens,
+                        ("sqlite-ctx-motion", tab_id.0),
+                        div().child(popup),
+                        -4.0,
+                        0.95,
+                        point(0.0, 0.0),
+                        MotionDuration::Micro,
+                        true,
+                    ),
                 )),
         )
         .with_priority(TAURI_POPOVER_LAYER_PRIORITY);

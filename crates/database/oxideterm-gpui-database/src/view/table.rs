@@ -1533,10 +1533,11 @@ impl SqliteWorkbenchView {
                                     .child(i18n.t("sqlite.grid.reset_columns")),
                             ),
                     );
-                body = body.child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                body = body.child(self.animated_popover(
                     tokens,
                     ("sqlite-col-picker-anim", inner_id),
-                    self.popover(picker, crate::state::Popover::Columns(inner_id)),
+                    picker,
+                    crate::state::Popover::Columns(inner_id),
                     -6.0,
                     point(0.92, 0.0),
                 ));
