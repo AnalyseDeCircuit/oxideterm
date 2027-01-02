@@ -430,7 +430,7 @@ impl McpSettingsPage<'_> {
         let width = oxideterm_gpui_ui::estimate_segmented_control_width(
             &self.tokens,
             176.0,
-            280.0,
+            480.0,
             false,
             entries.iter().map(|(_, label)| (label.as_str(), None)),
         );
