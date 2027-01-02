@@ -35,6 +35,13 @@ pub trait SelectHost: SettingsSurfaceHost {
         edit: Box<dyn FnOnce(&mut PersistedSettings)>,
         cx: &mut Context<Self>,
     );
+    fn apply_theme_select(
+        &mut self,
+        edit: Box<dyn FnOnce(&mut PersistedSettings)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_select(edit, cx);
+    }
     fn select_effect(&mut self, action: SelectEffect, window: &mut Window, cx: &mut Context<Self>);
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
@@ -87,7 +94,7 @@ pub fn theme_picker_bindings<H: SelectHost>(
                 && let Some(target) = select.theme_target()
             {
                 app.close_select();
-                app.apply_select(
+                app.apply_theme_select(
                     Box::new(move |settings| {
                         target.apply_for_scheme(settings, select.theme_system_dark(), id)
                     }),
@@ -267,7 +274,7 @@ pub fn theme_key<H: SelectHost>(host: &mut H, event: &KeyDownEvent, cx: &mut Con
         "enter" | "space" | " " => {
             if let Some(id) = host.picker().read(cx).preview().map(str::to_owned) {
                 host.close_select();
-                host.apply_select(
+                host.apply_theme_select(
                     Box::new(move |settings| target.apply_for_scheme(settings, system_dark, id)),
                     cx,
                 );

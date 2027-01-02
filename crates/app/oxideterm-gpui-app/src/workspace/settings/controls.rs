@@ -197,6 +197,13 @@ impl SelectHost for WorkspaceApp {
     ) {
         self.edit_settings(edit, cx);
     }
+    fn apply_theme_select(
+        &mut self,
+        edit: Box<dyn FnOnce(&mut PersistedSettings)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_settings_with_theme_transition(edit, cx);
+    }
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
     }

@@ -52,6 +52,44 @@ pub(in crate::workspace) fn is_bundled_workspace_background(
 }
 
 impl WorkspaceApp {
+    fn begin_theme_transition_from(&mut self, previous: ThemeTokens, cx: &mut Context<Self>) {
+        if !self.tokens.motion.enabled || cx.reduce_motion() || previous.ui == self.tokens.ui {
+            return;
+        }
+
+        let duration = oxideterm_gpui_ui::motion::duration(
+            &self.tokens,
+            oxideterm_gpui_ui::motion::MotionDuration::Overlay,
+        );
+        if duration.is_zero() {
+            return;
+        }
+        let target = self.tokens;
+        self.interpolate_theme_colors(previous, target, 0.0);
+        let started = cx.background_executor().now();
+        // Only repaint UI colors via VSync in `advance_theme_transition`. Persistence,
+        // plugin events and terminal target palettes are applied once beforehand, while
+        // terminal panes interpolate their own view themes independently.
+        self.theme_transition = Some(ThemeTransitionState {
+            from: previous,
+            to: target,
+            started,
+            duration,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn edit_settings_with_theme_transition(
+        &mut self,
+        edit: impl FnOnce(&mut PersistedSettings),
+        cx: &mut Context<Self>,
+    ) {
+        self.settle_expired_theme_transition(cx);
+        let previous = self.tokens;
+        self.edit_settings(edit, cx);
+        self.begin_theme_transition_from(previous, cx);
+    }
+
     fn settle_expired_theme_transition(&mut self, cx: &App) -> bool {
         let Some(transition) = self.theme_transition else {
             return false;
@@ -200,30 +238,7 @@ impl WorkspaceApp {
         }
         let previous = self.tokens;
         self.apply_appearance_mode(scheme, cx);
-        if !self.tokens.motion.enabled || cx.reduce_motion() || previous.ui == self.tokens.ui {
-            return;
-        }
-
-        let duration = oxideterm_gpui_ui::motion::duration(
-            &self.tokens,
-            oxideterm_gpui_ui::motion::MotionDuration::Overlay,
-        );
-        if duration.is_zero() {
-            return;
-        }
-        let target = self.tokens;
-        self.interpolate_theme_colors(previous, target, 0.0);
-        let started = cx.background_executor().now();
-        // Only repaint UI colors via VSync in `advance_theme_transition`. Persistence,
-        // plugin events and terminal target palettes are applied once above, while
-        // terminal panes interpolate their own view themes independently.
-        self.theme_transition = Some(ThemeTransitionState {
-            from: previous,
-            to: target,
-            started,
-            duration,
-        });
-        cx.notify();
+        self.begin_theme_transition_from(previous, cx);
     }
 
     fn interpolate_theme_colors(&mut self, from: ThemeTokens, to: ThemeTokens, progress: f32) {
@@ -273,6 +288,8 @@ impl WorkspaceApp {
         if self.system_dark == dark {
             return;
         }
+        self.settle_expired_theme_transition(cx);
+        let previous = self.tokens;
         let previous_theme = oxideterm_settings_model::ThemeTarget::Application
             .resolved_id(self.settings_store.settings(), self.system_dark)
             .to_string();
@@ -323,6 +340,7 @@ impl WorkspaceApp {
             self.emit_native_plugin_event_to_subscribers(plugin_host::NATIVE_PLUGIN_APP_THEME_CHANGED_EVENT,
                 serde_json::json!({ "theme": crate::workspace::plugin_lifecycle::native_plugin_theme_snapshot(&theme) }), cx);
         }
+        self.begin_theme_transition_from(previous, cx);
         cx.notify();
     }
 

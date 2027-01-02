@@ -32,6 +32,7 @@ impl WorkspaceApp {
             self.blur_text_inputs(cx);
             self.finish_settings_slider_drag(cx);
         }
+        let animate_theme = matches!(action, AppearanceAction::SelectTheme(..));
         let effect = self.settings_workspace.update(cx, |state, cx| {
             state.appearance_change(
                 action,
@@ -44,6 +45,9 @@ impl WorkspaceApp {
         });
         match effect {
             AppearanceEffect::Mode(scheme) => self.change_appearance_mode(scheme, cx),
+            AppearanceEffect::Edit(edit) if animate_theme => {
+                self.edit_settings_with_theme_transition(edit, cx);
+            }
             AppearanceEffect::Edit(edit) => self.edit_settings(edit, cx),
             AppearanceEffect::RefreshChrome(edit) => {
                 self.edit_settings(edit, cx);
