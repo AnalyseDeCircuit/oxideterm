@@ -1,10 +1,18 @@
 use crate::{
-    SettingsSelect,
+    SettingsSelect, SettingsSlider,
     components::{SettingsCalloutTone, SettingsControls, SettingsWindowRequest},
     options::set_ai_enabled,
+    slider::control::render_appearance_slider,
 };
 use gpui::{AnyElement, App, MouseButton, div, prelude::*, px, rgb};
-use oxideterm_gpui_ui::switch::switch;
+use oxideterm_gpui_ui::{
+    button::{IconButtonOptions, icon_button_with_tooltip},
+    icons::LucideIcon,
+    select::SelectAnchorId,
+    switch::switch,
+    typography::tabular_nums_features,
+};
+use oxideterm_settings::{MAX_AI_FONT_SIZE, MIN_AI_FONT_SIZE};
 use oxideterm_settings_model::{SettingsSectionId, ai_provider_views};
 
 fn web_search(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
@@ -88,6 +96,62 @@ pub(crate) fn basic_section(
                         |settings, enabled| settings.ai.show_conversation_outline = enabled,
                         cx,
                     ),
+                    {
+                        let customized = controls.settings.ai.font_size.is_some();
+                        let effective_size = controls
+                            .settings
+                            .ai
+                            .effective_font_size(controls.settings.appearance.ui_font_size);
+                        let reset_dispatch = controls.dispatch.clone();
+                        let reset_tooltip = controls.i18n.t("settings_view.ai.font_size_reset");
+                        let slider_control = div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .when(customized, |row| {
+                                row.child(icon_button_with_tooltip(
+                                    controls.tokens,
+                                    LucideIcon::RotateCcw.path(),
+                                    13.0,
+                                    rgb(controls.tokens.ui.text_muted),
+                                    IconButtonOptions::compact(24.0),
+                                    reset_tooltip,
+                                    "ai-font-size-reset",
+                                    true,
+                                    move |_, window, cx| {
+                                        reset_dispatch(
+                                            SettingsWindowRequest::Edit(Box::new(|settings| {
+                                                settings.ai.font_size = None;
+                                            })),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                            })
+                            .child(render_appearance_slider(
+                                controls.tokens,
+                                SettingsSlider::AiFontSize,
+                                SelectAnchorId::SettingsAiFontSizeSlider,
+                                MIN_AI_FONT_SIZE as f32,
+                                MAX_AI_FONT_SIZE as f32,
+                                effective_size as f32,
+                                controls.dispatch.clone(),
+                            ))
+                            .child(
+                                div()
+                                    .w(px(48.0))
+                                    .text_align(gpui::TextAlign::Right)
+                                    .font_features(tabular_nums_features())
+                                    .text_size(px(controls.tokens.metrics.ui_text_xs))
+                                    .text_color(rgb(controls.tokens.ui.text_muted))
+                                    .child(format!("{effective_size}px")),
+                            )
+                            .into_any_element();
+                        controls.setting_row("settings_view.ai.font_size", "", slider_control, cx)
+                    },
                 ]),
             )
         }

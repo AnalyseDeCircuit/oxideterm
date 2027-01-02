@@ -680,6 +680,7 @@ pub fn settings_slider_anchor_id(slider: SettingsSlider) -> SelectAnchorId {
     match slider {
         SettingsSlider::TerminalFontSize => SelectAnchorId::SettingsTerminalFontSizeSlider,
         SettingsSlider::AppearanceUiFontSize => SelectAnchorId::SettingsAppearanceUiFontSizeSlider,
+        SettingsSlider::AiFontSize => SelectAnchorId::SettingsAiFontSizeSlider,
         SettingsSlider::AppearanceBorderRadius => {
             SelectAnchorId::SettingsAppearanceBorderRadiusSlider
         }

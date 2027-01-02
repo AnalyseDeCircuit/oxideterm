@@ -507,6 +507,7 @@ pub struct SettingsWorkspaceEntity {
     trigger_input_draft: Zeroizing<String>,
     pub terminal_cjk_font_custom: bool,
     pub ide_cjk_font_custom: bool,
+    pub ui_font_custom: bool,
     pub(crate) font_search: crate::select_menu::FontSearchState,
     pub portable_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub portable_dialog_exit_task: Option<Task<()>>,
@@ -764,6 +765,7 @@ impl SettingsWorkspaceEntity {
             provider_header_value_drafts: HashMap::new(),
             terminal_cjk_font_custom: false,
             ide_cjk_font_custom: false,
+            ui_font_custom: false,
             font_search: crate::select_menu::FontSearchState::new(
                 oxideterm_theme::default_tokens(),
                 String::new(),

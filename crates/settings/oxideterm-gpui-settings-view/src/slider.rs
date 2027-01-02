@@ -94,6 +94,17 @@ impl SettingsWorkspaceEntity {
                     }))
                 })
             }
+            AiFontSize => {
+                let value = scale(
+                    oxideterm_settings::MIN_AI_FONT_SIZE as f32,
+                    oxideterm_settings::MAX_AI_FONT_SIZE as f32,
+                ) as i64;
+                (settings.ai.font_size != Some(value)).then(|| {
+                    SliderEdit::Settings(Box::new(move |settings| {
+                        settings.ai.font_size = Some(value)
+                    }))
+                })
+            }
             AppearanceBorderRadius | OnboardingBorderRadius => {
                 let value =
                     scale(APPEARANCE_BORDER_RADIUS_MIN, APPEARANCE_BORDER_RADIUS_MAX) as i64;

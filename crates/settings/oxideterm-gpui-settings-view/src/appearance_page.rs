@@ -58,6 +58,7 @@ pub struct CoreAppearancePage<'a> {
     pub edit_scheme: Option<bool>,
     pub theme_gallery_target: ThemeTarget,
     pub theme_gallery_filter: ThemeGalleryFilter,
+    pub ui_font_custom: bool,
     pub onboarding: bool,
     pub desktop: bool,
     pub dispatch: Rc<dyn Fn(AppearanceAction, &mut App)>,
@@ -489,7 +490,17 @@ impl CoreAppearancePage<'_> {
     pub fn appearance_layout_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let keep_tabbar = settings.appearance.zen_mode_keep_tabbar;
         let dim_inactive_panes = settings.appearance.dim_inactive_panes;
-        let rows = vec![
+        let ui_font_trimmed = settings.appearance.ui_font_family.trim();
+        let ui_font_custom =
+            self.ui_font_custom || crate::select_menu::ui_font_is_custom(ui_font_trimmed, cx);
+        let ui_font_label = if ui_font_custom {
+            self.i18n.t("settings_view.terminal.font_custom")
+        } else if ui_font_trimmed.is_empty() {
+            self.i18n.t("settings_view.appearance.ui_font_placeholder")
+        } else {
+            ui_font_trimmed.to_owned()
+        };
+        let mut rows = vec![
             self.appearance_row(
                 "settings_view.appearance.ui_style",
                 "",
@@ -518,6 +529,18 @@ impl CoreAppearancePage<'_> {
             self.appearance_row(
                 "settings_view.appearance.ui_font",
                 "",
+                self.appearance_select_control(
+                    SettingsSelect::AppearanceUiFont,
+                    ui_font_label,
+                    self.tokens.metrics.settings_appearance_select_width,
+                    cx,
+                ),
+            ),
+        ];
+        if ui_font_custom {
+            rows.push(self.appearance_row(
+                "settings_view.terminal.custom_font_family",
+                "",
                 self.appearance_text_input_control(
                     SettingsInput::AppearanceUiFont,
                     settings.appearance.ui_font_family.clone(),
@@ -525,7 +548,9 @@ impl CoreAppearancePage<'_> {
                     self.tokens.metrics.settings_appearance_select_width,
                     cx,
                 ),
-            ),
+            ));
+        }
+        rows.extend([
             self.appearance_row(
                 "settings_view.appearance.ui_font_size",
                 "",
@@ -559,21 +584,24 @@ impl CoreAppearancePage<'_> {
                     )
                     .into_any_element(),
             ),
-        ]
-        .into_iter()
-        .chain((self.desktop && cfg!(target_os = "linux")).then(|| {
-            self.appearance_system_titlebar_row(settings.appearance.use_system_titlebar, cx)
-        }))
-        .chain(
-            (self.desktop && cfg!(target_os = "linux") && !settings.appearance.use_system_titlebar)
-                .then(|| {
-                    self.appearance_window_titlebar_row(
-                        settings.appearance.show_window_titlebar,
-                        cx,
-                    )
-                }),
-        )
-        .collect();
+        ]);
+        let rows = rows
+            .into_iter()
+            .chain((self.desktop && cfg!(target_os = "linux")).then(|| {
+                self.appearance_system_titlebar_row(settings.appearance.use_system_titlebar, cx)
+            }))
+            .chain(
+                (self.desktop
+                    && cfg!(target_os = "linux")
+                    && !settings.appearance.use_system_titlebar)
+                    .then(|| {
+                        self.appearance_window_titlebar_row(
+                            settings.appearance.show_window_titlebar,
+                            cx,
+                        )
+                    }),
+            )
+            .collect();
         self.appearance_card(
             self.i18n.t("settings_view.appearance.layout"),
             None,

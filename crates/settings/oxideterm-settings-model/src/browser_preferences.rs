@@ -100,6 +100,8 @@ pub struct BrowserPreferences {
     ai_confirmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ai_show_conversation_outline: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ai_font_size: Option<i64>,
     appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wallpaper: Option<WallpaperSettings>,
@@ -298,6 +300,7 @@ impl BrowserPreferences {
             ai_enabled: settings.ai.enabled,
             ai_confirmed: settings.ai.enabled_confirmed,
             ai_show_conversation_outline: Some(settings.ai.show_conversation_outline),
+            ai_font_size: settings.ai.font_size,
             appearance: Appearance {
                 theme: settings.appearance.theme.clone(),
                 manual_scheme: settings.appearance.manual_scheme,
@@ -384,6 +387,12 @@ impl BrowserPreferences {
         if let Some(show_outline) = self.ai_show_conversation_outline {
             settings.ai.show_conversation_outline = show_outline;
         }
+        settings.ai.font_size = self.ai_font_size.map(|size| {
+            size.clamp(
+                oxideterm_settings::MIN_AI_FONT_SIZE,
+                oxideterm_settings::MAX_AI_FONT_SIZE,
+            )
+        });
         settings.appearance.theme = self.appearance.theme;
         settings.appearance.manual_scheme = self.appearance.manual_scheme;
         settings.appearance.follow_system_appearance = self.appearance.follow_system_appearance;

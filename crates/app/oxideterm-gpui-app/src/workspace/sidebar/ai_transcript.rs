@@ -102,7 +102,14 @@ impl WorkspaceApp {
                     composer,
                     overlay,
                     agent_models,
-                    tokens: app.tokens,
+                    tokens: if settings.ai.font_size.is_some() {
+                        crate::workspace::root::helpers::ai_tokens_from_settings(
+                            settings,
+                            app.system_dark,
+                        )
+                    } else {
+                        app.tokens
+                    },
                     i18n: app.i18n.clone(),
                     font: tauri_ui_font_family(&settings.appearance.ui_font_family),
                     mono_font: settings_mono_font_family(settings),

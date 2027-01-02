@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "다른 대화 목록 조회 및 읽기",
       "tool_policy_send_conversation_message": "다른 대화로 메시지 보내기",
       "page_mcp": "MCP",
-      "conversation_outline": "대화 개요 표시"
+      "conversation_outline": "대화 개요 표시",
+      "font_size": "채팅 글꼴 크기",
+      "font_size_reset": "UI 글꼴 크기 따르기"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 연결 시 SFTP 자동 열기",

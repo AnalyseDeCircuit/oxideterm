@@ -1982,7 +1982,9 @@
       "tool_policy_read_other_conversation": "List and read other conversations",
       "tool_policy_send_conversation_message": "Send messages to other conversations",
       "page_mcp": "MCP",
-      "conversation_outline": "Show conversation outline"
+      "conversation_outline": "Show conversation outline",
+      "font_size": "Chat Font Size",
+      "font_size_reset": "Follow UI font size"
     },
     "sftp": {
       "auto_open_on_connect": "Auto-open SFTP on SSH connect",

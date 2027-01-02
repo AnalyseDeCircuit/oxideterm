@@ -121,7 +121,8 @@ pub fn overlay<H: SelectHost>(
     } else {
         if matches!(
             open_select,
-            SettingsSelect::TerminalFontFamily
+            SettingsSelect::AppearanceUiFont
+                | SettingsSelect::TerminalFontFamily
                 | SettingsSelect::TerminalCjkFontFamily
                 | SettingsSelect::IdeFontFamily
                 | SettingsSelect::IdeCjkFontFamily

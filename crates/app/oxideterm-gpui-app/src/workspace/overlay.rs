@@ -150,6 +150,7 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
         SelectAnchorId::ActiveSessionSort
             | SelectAnchorId::TitlebarTabScope
             | SelectAnchorId::SettingsAppearanceUiFontSizeSlider
+            | SelectAnchorId::SettingsAiFontSizeSlider
             | SelectAnchorId::SettingsAppearanceBorderRadiusSlider
             | SelectAnchorId::OnboardingBorderRadiusSlider
             | SelectAnchorId::SettingsAppearanceWindowOpacitySlider

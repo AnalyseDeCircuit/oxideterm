@@ -42,6 +42,7 @@ impl SettingsWorkspaceEntity {
             edit_scheme: self.editing_scheme(),
             theme_gallery_target: self.theme_gallery_target,
             theme_gallery_filter: self.theme_gallery_filter,
+            ui_font_custom: self.ui_font_custom,
             onboarding,
             render_policy,
             vibrancy_mode: if render_policy.allow_vibrancy {

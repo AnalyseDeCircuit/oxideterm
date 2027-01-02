@@ -102,6 +102,7 @@ pub enum SettingsSelect {
     AppearanceTerminalThemeLight,
     AppearanceTerminalThemeDark,
     AppearanceDensity,
+    AppearanceUiFont,
     AppearanceAnimation,
     AppearanceRenderProfile,
     AppearanceGpuBackend,
@@ -430,6 +431,7 @@ pub enum SettingsInput {
 pub enum SettingsSlider {
     TerminalFontSize,
     AppearanceUiFontSize,
+    AiFontSize,
     AppearanceBorderRadius,
     OnboardingBorderRadius,
     AppearanceWindowOpacity,

@@ -292,6 +292,7 @@ struct PageState {
     slider: Option<SettingsSlider>,
     terminal_custom: bool,
     ide_custom: bool,
+    ui_font_custom: bool,
     font_search: crate::select_menu::FontSearchState,
     scheme: Option<bool>,
     theme_gallery_target: oxideterm_settings_model::ThemeTarget,
@@ -420,6 +421,7 @@ impl PortableSettingsSurface {
             slider: None,
             terminal_custom: false,
             ide_custom: false,
+            ui_font_custom: false,
             font_search: crate::select_menu::FontSearchState::new(
                 initial_tokens,
                 String::new(),
@@ -866,6 +868,9 @@ impl PageState {
                     Some(SettingsSectionId::SftpPerformance) => {
                         self.settings.sftp.speed_limit_enabled.hash(&mut h)
                     }
+                    Some(SettingsSectionId::AppearanceLayout) => {
+                        self.ui_font_custom.hash(&mut h);
+                    }
                     Some(SettingsSectionId::TerminalDisplayFont) => {
                         self.terminal_custom.hash(&mut h);
                         (self.settings.terminal.font_family as u8).hash(&mut h);
@@ -930,6 +935,8 @@ impl PageState {
                     }
                     Some(SettingsSectionId::AiGeneralSettings) => {
                         self.settings.ai.enabled.hash(&mut h);
+                        self.settings.ai.show_conversation_outline.hash(&mut h);
+                        self.settings.ai.font_size.hash(&mut h);
                     }
                     Some(SettingsSectionId::AiContextModelWindows) => {
                         self.ai_context_windows.hash_layout(&mut h);

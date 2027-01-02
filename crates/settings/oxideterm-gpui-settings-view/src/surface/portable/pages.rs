@@ -280,6 +280,7 @@ pub(super) fn render_section(
                 edit_scheme: state.edit_scheme(dark),
                 theme_gallery_target: state.theme_gallery_target,
                 theme_gallery_filter: state.theme_gallery_filter,
+                ui_font_custom: state.ui_font_custom,
                 onboarding: false,
                 desktop: false,
                 dispatch: Rc::new(move |action, cx| {
@@ -580,7 +581,8 @@ impl PortableSettingsSurface {
             } else {
                 if matches!(
                     select,
-                    SettingsSelect::TerminalFontFamily
+                    SettingsSelect::AppearanceUiFont
+                        | SettingsSelect::TerminalFontFamily
                         | SettingsSelect::TerminalCjkFontFamily
                         | SettingsSelect::IdeFontFamily
                         | SettingsSelect::IdeCjkFontFamily

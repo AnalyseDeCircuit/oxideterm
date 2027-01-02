@@ -2005,7 +2005,9 @@
       "tool_policy_read_other_conversation": "Wyświetlaj i odczytuj inne rozmowy",
       "tool_policy_send_conversation_message": "Wysyłaj wiadomości do innych rozmów",
       "page_mcp": "MCP",
-      "conversation_outline": "Pokaż konspekt rozmowy"
+      "conversation_outline": "Pokaż konspekt rozmowy",
+      "font_size": "Rozmiar czcionki czatu",
+      "font_size_reset": "Dostosuj do rozmiaru czcionki interfejsu"
     },
     "sftp": {
       "auto_open_on_connect": "Automatycznie otwieraj SFTP po połączeniu SSH",

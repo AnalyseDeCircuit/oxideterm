@@ -1510,6 +1510,14 @@ impl CoreSelectOwner for SettingsWorkspaceEntity {
         }
     }
 
+    fn custom_ui_font(&self) -> bool {
+        self.ui_font_custom
+    }
+
+    fn set_custom_ui_font(&mut self, custom: bool) {
+        self.ui_font_custom = custom;
+    }
+
     fn duplicate_id(&self) -> Option<&str> {
         self.theme_editor()
             .map(|editor| editor.duplicate_theme.as_str())

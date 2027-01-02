@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "他の会話を検索・閲覧する",
       "tool_policy_send_conversation_message": "他の会話にメッセージを送信する",
       "page_mcp": "MCP",
-      "conversation_outline": "会話アウトラインを表示"
+      "conversation_outline": "会話アウトラインを表示",
+      "font_size": "チャット文字サイズ",
+      "font_size_reset": "UI フォントサイズに合わせる"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 接続時に SFTP を自動で開く",

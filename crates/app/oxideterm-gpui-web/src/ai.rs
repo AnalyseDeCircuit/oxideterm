@@ -317,7 +317,17 @@ impl Assistant {
                     frame: Rc::new(move |cx| {
                         let (t, i, ui_font) = &*style.borrow();
                         let wallpaper_active = sidebar_wallpaper.get();
-                        let ai = &composer_settings.read(cx).settings(cx).ai;
+                        let web_settings = composer_settings.read(cx).settings(cx);
+                        let ai = &web_settings.ai;
+                        let mut ai_tokens = *t;
+                        if ai.font_size.is_some() {
+                            let effective =
+                                ai.effective_font_size(web_settings.appearance.ui_font_size);
+                            let base = web_settings.appearance.ui_font_size.max(1) as f32;
+                            if effective != web_settings.appearance.ui_font_size {
+                                ai_tokens.apply_ui_font_scale(effective as f32 / base);
+                            }
+                        }
                         let providers: Vec<AiProviderView> =
                             ai.providers.iter().filter_map(provider_view).collect();
                         let active_provider =
@@ -337,7 +347,7 @@ impl Assistant {
                         Some(AiTranscriptFrame {
                             can_insert_command: can_insert_command.get(),
                             current_session_scope: None,
-                            tokens: *t,
+                            tokens: ai_tokens,
                             i18n: i.clone(),
                             font: ui_font.clone(),
                             mono_font: t.metrics.markdown_code_font_family.into(),

@@ -95,6 +95,27 @@ pub(in crate::workspace) fn settings_language_from_locale(locale: Locale) -> Lan
 }
 
 pub(crate) fn tokens_from_settings(settings: &PersistedSettings, system_dark: bool) -> ThemeTokens {
+    tokens_from_settings_with_ui_font_size(settings, system_dark, settings.appearance.ui_font_size)
+}
+
+pub(crate) fn ai_tokens_from_settings(
+    settings: &PersistedSettings,
+    system_dark: bool,
+) -> ThemeTokens {
+    tokens_from_settings_with_ui_font_size(
+        settings,
+        system_dark,
+        settings
+            .ai
+            .effective_font_size(settings.appearance.ui_font_size),
+    )
+}
+
+fn tokens_from_settings_with_ui_font_size(
+    settings: &PersistedSettings,
+    system_dark: bool,
+    ui_font_size: i64,
+) -> ThemeTokens {
     let mut tokens = oxideterm_settings_model::theme_tokens_for_system(settings, system_dark);
     let radius = settings.appearance.border_radius as f32;
     tokens.radii = UiRadii {
@@ -113,9 +134,8 @@ pub(crate) fn tokens_from_settings(settings: &PersistedSettings, system_dark: bo
         oxideterm_settings::UiStyle::Classic => oxideterm_theme::UiShellStyle::Classic,
         oxideterm_settings::UiStyle::Modern => oxideterm_theme::UiShellStyle::Modern,
     });
-    tokens.apply_ui_font_scale(
-        settings.appearance.ui_font_size as f32 / oxideterm_settings::DEFAULT_UI_FONT_SIZE as f32,
-    );
+    tokens
+        .apply_ui_font_scale(ui_font_size as f32 / oxideterm_settings::DEFAULT_UI_FONT_SIZE as f32);
     tokens.apply_motion(match settings.appearance.animation_speed {
         oxideterm_settings::AnimationSpeed::Off => UiMotionProfile::Off,
         oxideterm_settings::AnimationSpeed::Reduced => UiMotionProfile::Reduced,

@@ -463,6 +463,10 @@ impl AiAssistantSidebarView {
             .frame
             .as_ref()
             .is_some_and(|prev| prev.show_conversation_outline != frame.show_conversation_outline);
+        let tokens_changed = self
+            .frame
+            .as_ref()
+            .is_some_and(|prev| prev.tokens != frame.tokens);
         self.tokens = frame.tokens;
         self.i18n = frame.i18n.clone();
         if !self.tokens.motion.enabled {
@@ -475,7 +479,7 @@ impl AiAssistantSidebarView {
             self.outline_hover_generation = self.outline_hover_generation.wrapping_add(1);
         }
         self.frame = Some(frame);
-        if outline_changed {
+        if outline_changed || tokens_changed {
             self.body.update(cx, |_, cx| cx.notify());
         }
         true

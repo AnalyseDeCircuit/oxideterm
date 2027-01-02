@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 mod fonts;
 pub use fonts::FontSearchState;
+pub(crate) use fonts::ui_font_is_custom;
 mod network;
 
 #[cfg(not(target_family = "wasm"))]
@@ -86,6 +87,8 @@ pub type SelectMenuDispatch = Rc<dyn Fn(SelectMenuRequest, &mut Window, &mut App
 pub trait CoreSelectOwner: Sized + 'static {
     fn custom_cjk(&self, ide: bool) -> bool;
     fn set_custom_cjk(&mut self, ide: bool, custom: bool);
+    fn custom_ui_font(&self) -> bool;
+    fn set_custom_ui_font(&mut self, custom: bool);
     fn duplicate_id(&self) -> Option<&str>;
     fn duplicate(&mut self, id: &str, cx: &mut gpui::Context<Self>);
     fn font_search_field(&self) -> gpui::Entity<oxideterm_gpui_editor::line_edit::LineField>;
@@ -236,6 +239,9 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                     ));
                 }
                 Some(popup)
+            }
+            (SettingsTab::Appearance, SettingsSelect::AppearanceUiFont) => {
+                Some(self.render_ui_font_menu(width, cx))
             }
             (SettingsTab::Appearance, SettingsSelect::AppearanceDensity) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);

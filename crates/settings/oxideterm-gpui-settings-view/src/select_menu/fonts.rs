@@ -98,6 +98,62 @@ const KNOWN_CJK_FONT_KEYWORDS: &[&str] = &[
     " cn",
 ];
 
+const KNOWN_UI_FONT_KEYWORDS: &[&str] = &[
+    "sf pro",
+    "pingfang",
+    "hiragino",
+    "helvetica",
+    "inter",
+    "segoe ui",
+    "yahei",
+    "misans",
+    "harmonyos",
+    "noto sans",
+    "source han sans",
+    "ibm plex sans",
+    "roboto",
+    "ubuntu",
+    "cantarell",
+    "dejavu sans",
+    "liberation sans",
+    "sarasa",
+    "lxgw",
+    "geist",
+    "plus jakarta",
+    "dm sans",
+    "lato",
+    "open sans",
+    "arial",
+    "verdana",
+    "tahoma",
+    "apple sd gothic",
+    "malgun",
+    "meiryo",
+    "yu gothic",
+    "yugothic",
+    "biz ud",
+    "pretendard",
+    "spoqa",
+];
+
+fn is_recommended_ui_font(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    KNOWN_UI_FONT_KEYWORDS.iter().any(|kw| lower.contains(kw))
+}
+
+pub(crate) fn ui_font_is_custom(family: &str, cx: &App) -> bool {
+    let trimmed = family.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains(',') {
+        return true;
+    }
+    !cached_system_fonts(cx)
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(trimmed))
+}
+
 static CACHED_SYSTEM_FONTS: OnceLock<Arc<Vec<String>>> = OnceLock::new();
 
 pub(crate) fn cached_system_fonts(cx: &App) -> Arc<Vec<String>> {
@@ -220,6 +276,7 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
             popup_width,
             FONT_POPUP_MAX_HEIGHT,
         )
+        .occlude()
         .child(search_header)
         .child(select_separator(self.tokens));
 
@@ -440,6 +497,7 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
             popup_width,
             FONT_POPUP_MAX_HEIGHT,
         )
+        .occlude()
         .child(search_header)
         .child(select_separator(self.tokens));
 
@@ -636,6 +694,144 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                         } else {
                             SettingsInput::TerminalCjkFontFamily
                         }),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            ));
+
+        popup
+    }
+
+    pub(super) fn render_ui_font_menu(&self, width: f32, cx: &App) -> Scrollable<gpui::Div> {
+        let popup_width = width.max(FONT_POPUP_MIN_WIDTH);
+        let (search_header, query) = self.font_search_header(cx);
+        let system_fonts = cached_system_fonts(cx);
+        let mut popup = select_panel_overlay_popup_with_max_height(
+            self.tokens,
+            popup_width,
+            FONT_POPUP_MAX_HEIGHT,
+        )
+        .occlude()
+        .child(search_header)
+        .child(select_separator(self.tokens));
+
+        let current_family = self.settings.appearance.ui_font_family.trim();
+        let custom_flag =
+            self.owner.read(cx).custom_ui_font() || ui_font_is_custom(current_family, cx);
+
+        if query.is_empty() {
+            let clear_owner = self.owner.clone();
+            popup = popup.child(select_option_action(
+                select_option(
+                    self.tokens,
+                    self.i18n.t("settings_view.appearance.ui_font_placeholder"),
+                    !custom_flag && current_family.is_empty(),
+                ),
+                false,
+                false,
+                self.action(move |this, _event, window, cx| {
+                    clear_owner.update(cx, |owner, cx| {
+                        owner.clear_font_search(cx);
+                        owner.set_custom_ui_font(false);
+                    });
+                    this.send(SelectMenuRequest::Close, window, cx);
+                    this.send(
+                        SelectMenuRequest::Edit(Box::new(|settings| {
+                            settings.appearance.ui_font_family.clear();
+                        })),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            ));
+        }
+
+        let matching_system: Vec<&String> = if query.is_empty() {
+            let recommended: Vec<&String> = system_fonts
+                .iter()
+                .filter(|name| {
+                    is_recommended_ui_font(name)
+                        || (!current_family.is_empty() && name.eq_ignore_ascii_case(current_family))
+                })
+                .collect();
+            if recommended.is_empty() {
+                system_fonts.iter().take(FONT_SEARCH_MAX_RESULTS).collect()
+            } else {
+                recommended
+            }
+        } else {
+            system_fonts
+                .iter()
+                .filter(|name| name.to_ascii_lowercase().contains(&query))
+                .take(FONT_SEARCH_MAX_RESULTS)
+                .collect()
+        };
+
+        if !matching_system.is_empty() {
+            popup = popup.child(select_label(
+                self.tokens,
+                self.i18n.t("settings_view.terminal.font_group_system"),
+            ));
+            for name in matching_system {
+                let selected = !custom_flag && current_family.eq_ignore_ascii_case(name);
+                let picked_name = name.clone();
+                let preview_family = SharedString::from(name.clone());
+                let clear_owner = self.owner.clone();
+                popup = popup.child(select_option_action(
+                    select_option(self.tokens, name.clone(), selected).font_family(preview_family),
+                    false,
+                    false,
+                    self.action(move |this, _event, window, cx| {
+                        let picked = picked_name.clone();
+                        clear_owner.update(cx, |owner, cx| {
+                            owner.clear_font_search(cx);
+                            owner.set_custom_ui_font(false);
+                        });
+                        this.send(SelectMenuRequest::Close, window, cx);
+                        this.send(
+                            SelectMenuRequest::Edit(Box::new(move |settings| {
+                                settings.appearance.ui_font_family = picked;
+                            })),
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                ));
+            }
+        } else if !query.is_empty() {
+            popup = popup.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(self.i18n.t("settings_view.terminal.font_no_matches")),
+            );
+        }
+
+        let clear_owner = self.owner.clone();
+        popup = popup
+            .child(select_separator(self.tokens))
+            .child(select_option_action(
+                select_option(
+                    self.tokens,
+                    self.i18n.t("settings_view.terminal.font_custom"),
+                    custom_flag,
+                ),
+                false,
+                false,
+                self.action(move |this, _, window, cx| {
+                    clear_owner.update(cx, |owner, cx| {
+                        owner.clear_font_search(cx);
+                        owner.set_custom_ui_font(true);
+                    });
+                    this.send(
+                        SelectMenuRequest::Focus(SettingsInput::AppearanceUiFont),
                         window,
                         cx,
                     );

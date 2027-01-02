@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "檢索並讀取其他歷史對話",
       "tool_policy_send_conversation_message": "向其他對話傳送訊息",
       "page_mcp": "MCP",
-      "conversation_outline": "顯示對話大綱"
+      "conversation_outline": "顯示對話大綱",
+      "font_size": "AI 視窗字體大小",
+      "font_size_reset": "跟隨介面字體大小"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 連線時自動開啟 SFTP",

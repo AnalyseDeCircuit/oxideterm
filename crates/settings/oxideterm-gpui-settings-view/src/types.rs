@@ -76,6 +76,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
                 SelectAnchorId::SettingsAppearanceTerminalThemeDark
             }
             Self::AppearanceDensity => SelectAnchorId::SettingsAppearanceDensity,
+            Self::AppearanceUiFont => SelectAnchorId::SettingsAppearanceUiFont,
             Self::AppearanceAnimation => SelectAnchorId::SettingsAppearanceAnimation,
             Self::AppearanceRenderProfile => SelectAnchorId::SettingsAppearanceRenderProfile,
             Self::AppearanceGpuBackend => SelectAnchorId::SettingsAppearanceGpuBackend,

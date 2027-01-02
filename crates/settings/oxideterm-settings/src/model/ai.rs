@@ -359,6 +359,9 @@ pub enum AiActiveBackend {
     Acp,
 }
 
+pub const MIN_AI_FONT_SIZE: i64 = 11;
+pub const MAX_AI_FONT_SIZE: i64 = 22;
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSettings {
@@ -380,6 +383,8 @@ pub struct AiSettings {
     pub thinking_default_expanded: bool,
     #[serde(default = "default_ai_conversation_outline")]
     pub show_conversation_outline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<i64>,
     #[serde(default)]
     pub model_context_windows: Map<String, Value>,
     #[serde(default)]
@@ -426,6 +431,7 @@ impl Default for AiSettings {
             reasoning_model_overrides: Map::new(),
             thinking_default_expanded: false,
             show_conversation_outline: true,
+            font_size: None,
             model_context_windows: Map::new(),
             user_context_windows: Map::new(),
             model_catalog_sync_enabled: false,
@@ -442,6 +448,16 @@ impl Default for AiSettings {
             agent_roles: None,
             extra: ExtraFields::new(),
         }
+    }
+}
+
+impl AiSettings {
+    /// Returns the explicit AI chat font size when customized, clamped to supported bounds,
+    /// or falls back to the workspace UI font size when unset.
+    pub fn effective_font_size(&self, ui_font_size: i64) -> i64 {
+        self.font_size
+            .map(|size| size.clamp(MIN_AI_FONT_SIZE, MAX_AI_FONT_SIZE))
+            .unwrap_or(ui_font_size)
     }
 }
 

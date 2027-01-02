@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "Daftar dan baca percakapan lain",
       "tool_policy_send_conversation_message": "Kirim pesan ke percakapan lain",
       "page_mcp": "MCP",
-      "conversation_outline": "Tampilkan kerangka percakapan"
+      "conversation_outline": "Tampilkan kerangka percakapan",
+      "font_size": "Ukuran Font Obrolan",
+      "font_size_reset": "Ikuti ukuran font antarmuka"
     },
     "sftp": {
       "auto_open_on_connect": "Buka SFTP otomatis saat SSH terhubung",

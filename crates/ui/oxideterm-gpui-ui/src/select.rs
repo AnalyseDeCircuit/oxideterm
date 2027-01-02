@@ -157,7 +157,9 @@ pub enum SelectAnchorId {
     SettingsAppearanceTerminalThemeLight,
     SettingsAppearanceTerminalThemeDark,
     SettingsAppearanceDensity,
+    SettingsAppearanceUiFont,
     SettingsAppearanceUiFontSizeSlider,
+    SettingsAiFontSizeSlider,
     SettingsAppearanceBorderRadiusSlider,
     OnboardingBorderRadiusSlider,
     SettingsAppearanceWindowOpacitySlider,
@@ -375,6 +377,7 @@ impl SelectAnchorId {
                 | Self::SettingsAppearanceTerminalThemeLight
                 | Self::SettingsAppearanceTerminalThemeDark
                 | Self::SettingsAppearanceDensity
+                | Self::SettingsAppearanceUiFont
                 | Self::SettingsAppearanceAnimation
                 | Self::SettingsAppearanceRenderProfile
                 | Self::SettingsAppearanceGpuBackend

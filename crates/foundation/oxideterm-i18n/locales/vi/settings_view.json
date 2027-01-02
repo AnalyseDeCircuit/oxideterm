@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "Liệt kê và đọc các hội thoại khác",
       "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác",
       "page_mcp": "MCP",
-      "conversation_outline": "Hiển thị dàn ý hội thoại"
+      "conversation_outline": "Hiển thị dàn ý hội thoại",
+      "font_size": "Cỡ chữ trò chuyện",
+      "font_size_reset": "Theo cỡ chữ giao diện"
     },
     "sftp": {
       "auto_open_on_connect": "Tự động mở SFTP khi kết nối SSH",

@@ -939,7 +939,12 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             AiSettingsPage::General,
             SettingsSectionId::AiGeneralSettings,
             "settings_view.ai.general",
-            &["settings_view.ai.enable", "settings_view.ai.enable_hint"],
+            &[
+                "settings_view.ai.enable",
+                "settings_view.ai.enable_hint",
+                "settings_view.ai.conversation_outline",
+                "settings_view.ai.font_size",
+            ],
         ),
         ai_search_entry(
             AiSettingsPage::General,

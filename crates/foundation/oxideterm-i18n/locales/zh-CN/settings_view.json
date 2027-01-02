@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "检索并读取其他历史对话",
       "tool_policy_send_conversation_message": "向其他对话发送消息",
       "page_mcp": "MCP",
-      "conversation_outline": "显示对话大纲"
+      "conversation_outline": "显示对话大纲",
+      "font_size": "AI 窗口字号",
+      "font_size_reset": "跟随界面字号"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 连接时自动打开 SFTP",

@@ -1959,7 +1959,9 @@
       "tool_policy_read_other_conversation": "Diğer sohbetleri listele ve oku",
       "tool_policy_send_conversation_message": "Diğer sohbetlere ileti gönder",
       "page_mcp": "MCP",
-      "conversation_outline": "Sohbet taslağını göster"
+      "conversation_outline": "Sohbet taslağını göster",
+      "font_size": "Sohbet Yazı Tipi Boyutu",
+      "font_size_reset": "Arayüz yazı tipi boyutunu takip et"
     },
     "sftp": {
       "auto_open_on_connect": "SSH bağlantısında SFTP'yi otomatik aç",

@@ -2005,7 +2005,9 @@
       "tool_policy_read_other_conversation": "Переглядати та читати інші розмови",
       "tool_policy_send_conversation_message": "Надсилати повідомлення до інших розмов",
       "page_mcp": "MCP",
-      "conversation_outline": "Показувати структуру діалогу"
+      "conversation_outline": "Показувати структуру діалогу",
+      "font_size": "Розмір шрифту чату",
+      "font_size_reset": "Як в інтерфейсі"
     },
     "sftp": {
       "auto_open_on_connect": "Автоматично відкривати SFTP під час SSH-підключення",

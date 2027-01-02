@@ -377,6 +377,25 @@ impl PageState {
                 APPEARANCE_UI_FONT_SIZE_MAX,
                 &mut self.settings.appearance.ui_font_size,
             ),
+            SettingsSlider::AiFontSize => {
+                let Some(anchor) = self.anchors.get(&SelectAnchorId::SettingsAiFontSizeSlider)
+                else {
+                    return;
+                };
+                let position = slider_pointer_percent(
+                    x - f32::from(anchor.bounds.left()),
+                    f32::from(anchor.bounds.size.width).max(1.0),
+                    thumb,
+                );
+                let min = oxideterm_settings::MIN_AI_FONT_SIZE as f32;
+                let max = oxideterm_settings::MAX_AI_FONT_SIZE as f32;
+                let value = (min + (max - min) * position).round() as i64;
+                if self.settings.ai.font_size != Some(value) {
+                    self.settings.ai.font_size = Some(value);
+                    self.changed(cx);
+                }
+                return;
+            }
             _ => return,
         };
         let Some(anchor) = self.anchors.get(&anchor) else {
@@ -763,6 +782,12 @@ impl CoreSelectOwner for PageState {
         } else {
             self.terminal_custom = custom
         }
+    }
+    fn custom_ui_font(&self) -> bool {
+        self.ui_font_custom
+    }
+    fn set_custom_ui_font(&mut self, custom: bool) {
+        self.ui_font_custom = custom;
     }
     fn duplicate_id(&self) -> Option<&str> {
         self.editor.as_ref().map(|e| e.duplicate_theme.as_str())
