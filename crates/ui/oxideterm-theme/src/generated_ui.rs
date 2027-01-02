@@ -533,8 +533,8 @@ pub(crate) fn apply_builtin_ui_overrides(theme_id: &str, mut ui: AppUiColors) ->
             ui.error = 0xdc2626;
         }
         "spring-rice" => {
-            // Inspired by Shu (Arknights): warm spring-paddy rice paper,
-            // tender jade-sprout accent, golden rice panicles, and deep ink-indigo text.
+            // Warm spring-paddy rice paper, tender jade-sprout accent,
+            // golden rice panicles, and deep ink-indigo text.
             ui.bg = 0xf4f6eb;
             ui.bg_panel = 0xe9edd9;
             ui.bg_card = 0xfbfcf6;

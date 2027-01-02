@@ -729,7 +729,7 @@ pub const BUILT_IN_THEMES: &[BuiltInTheme] = &[
             bright_white: 0x401020,
         },
     },
-    // Spring Rice (Shu / Arknights): sunlit rice-paper canvas, jade paddy shoots,
+    // Spring Rice: sunlit rice-paper canvas, jade paddy shoots,
     // harvest gold, cinnabar seal red, and ink-indigo foreground.
     BuiltInTheme {
         id: "spring-rice",
