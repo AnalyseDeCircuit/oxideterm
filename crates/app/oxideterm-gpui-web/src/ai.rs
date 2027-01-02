@@ -447,6 +447,12 @@ impl Assistant {
                             AiTranscriptRequest::SaveRename => {
                                 a.state.update(cx, |s, cx| s.save_conversation_rename(cx));
                             }
+                            AiTranscriptRequest::CancelRename => {
+                                a.state.update(cx, |s, cx| {
+                                    s.clear_conversation_rename();
+                                    cx.notify();
+                                });
+                            }
                             AiTranscriptRequest::BatchDeleteConversations(ids) => {
                                 a.state.update(cx, |s, cx| {
                                     s.delete_conversations(&ids);

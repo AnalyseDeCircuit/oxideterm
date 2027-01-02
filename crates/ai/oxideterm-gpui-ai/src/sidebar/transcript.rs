@@ -240,6 +240,7 @@ pub enum AiTranscriptRequest {
     RenamePointer(MouseDownEvent),
     RenameDrag(gpui::MouseMoveEvent),
     SaveRename,
+    CancelRename,
     FocusConversationSearch,
     ConversationSearchPointer(MouseDownEvent),
     ConversationSearchDrag(gpui::MouseMoveEvent),

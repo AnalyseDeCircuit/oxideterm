@@ -1083,11 +1083,16 @@ impl AiAssistantSidebarView {
             rgba(0x00000000)
         };
 
+        let rename_input_radius = if modern {
+            tokens.radii.modern_scaled(6.0, 8.0)
+        } else {
+            tokens.radii.sm
+        };
         let title_control = if is_renaming && let Some(field) = &rename.field {
             div()
                 .min_w_0()
                 .flex_1()
-                .h(px(20.0))
+                .h(px(26.0))
                 .child(field.clone())
                 .into_any_element()
         } else if is_renaming {
@@ -1108,11 +1113,18 @@ impl AiAssistantSidebarView {
                 &rename.viewport,
                 rename.active_offset,
             )
-            .h(px(20.0))
-            .px(px(4.0))
-            .rounded(px(tokens.radii.sm))
-            .border_color(rgba((tokens.ui.accent << 8) | 0x66))
-            .bg(rgba((tokens.ui.bg << 8) | 0x99))
+            .w_full()
+            .min_w_0()
+            .h(px(26.0))
+            .px(px(8.0))
+            .rounded(px(rename_input_radius))
+            .clip_rounded()
+            .border_color(if rename_focused {
+                rgb(tokens.ui.accent)
+            } else {
+                rgba((tokens.ui.accent << 8) | 0x66)
+            })
+            .bg(oxideterm_gpui_ui::control_field_fill_color(&tokens))
             .text_size(px(tokens.metrics.ui_text_xs))
             .font_weight(gpui::FontWeight::MEDIUM)
             .on_mouse_down(
@@ -1139,10 +1151,15 @@ impl AiAssistantSidebarView {
                     );
                 },
             ));
-            text_input_anchor_probe(rename.anchor, input, move |anchor, window, cx| {
-                set_anchor(anchor, window, cx)
-            })
-            .into_any_element()
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(text_input_anchor_probe(
+                    rename.anchor,
+                    input,
+                    move |anchor, window, cx| set_anchor(anchor, window, cx),
+                ))
+                .into_any_element()
         } else {
             div()
                 .min_w_0()
@@ -1306,16 +1323,97 @@ impl AiAssistantSidebarView {
         let delete_id = id.clone();
         let click_id = id.clone();
 
-        let hover_actions = (!multi_select).then(|| {
+        let rename_actions = is_renaming.then(|| {
+            let save_tooltip = self.i18n.t("ai.chat.save_conversation_title");
+            let cancel_tooltip = self.i18n.t("ai.message.cancel");
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("ai-wb-rename-save-{rename_id}")))
+                        .flex_none()
+                        .size(px(24.0))
+                        .rounded(px(rename_input_radius))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .bg(rgba((tokens.ui.accent << 8) | 0x18))
+                        .hover(move |style| style.bg(rgba((tokens.ui.accent << 8) | 0x2a)))
+                        .tooltip(move |_, cx| {
+                            oxideterm_gpui_ui::tooltip::tooltip_view(
+                                tokens,
+                                save_tooltip.clone(),
+                                None,
+                                cx,
+                            )
+                        })
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Check,
+                            13.0,
+                            rgb(tokens.ui.accent),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                (this.bindings.request)(AiTranscriptRequest::SaveRename, None, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "ai-wb-rename-cancel-{rename_id}"
+                        )))
+                        .flex_none()
+                        .size(px(24.0))
+                        .rounded(px(rename_input_radius))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
+                        .tooltip(move |_, cx| {
+                            oxideterm_gpui_ui::tooltip::tooltip_view(
+                                tokens,
+                                cancel_tooltip.clone(),
+                                None,
+                                cx,
+                            )
+                        })
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::X,
+                            13.0,
+                            rgb(tokens.ui.text_muted),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                (this.bindings.request)(
+                                    AiTranscriptRequest::CancelRename,
+                                    None,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                )
+        });
+
+        let hover_actions = (!multi_select && !is_renaming).then(|| {
             div()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(1.0))
-                .when(!is_renaming, |bar| {
-                    bar.opacity(0.0)
-                        .group_hover(row_group.clone(), |style| style.opacity(1.0))
-                })
+                .opacity(0.0)
+                .group_hover(row_group.clone(), |style| style.opacity(1.0))
                 .child(action_btn(
                     format!("ai-wb-pin-{pin_id}"),
                     if pinned {
@@ -1342,35 +1440,19 @@ impl AiAssistantSidebarView {
                 ))
                 .child(action_btn(
                     format!("ai-wb-rename-{rename_id}"),
-                    if is_renaming {
-                        LucideIcon::Check
-                    } else {
-                        LucideIcon::Pencil
-                    },
-                    if is_renaming {
-                        tokens.ui.accent
-                    } else {
-                        tokens.ui.text_muted
-                    },
+                    LucideIcon::Pencil,
+                    tokens.ui.text_muted,
                     tokens.ui.accent,
-                    self.i18n.t(if is_renaming {
-                        "ai.chat.save_conversation_title"
-                    } else {
-                        "ai.chat.rename_conversation"
-                    }),
+                    self.i18n.t("ai.chat.rename_conversation"),
                     Box::new(move |this, _, window, cx| {
-                        if is_renaming {
-                            (this.bindings.request)(AiTranscriptRequest::SaveRename, None, cx);
-                        } else {
-                            (this.bindings.request)(
-                                AiTranscriptRequest::BeginRename(
-                                    rename_id.to_string(),
-                                    rename_title.clone(),
-                                ),
-                                Some(window),
-                                cx,
-                            );
-                        }
+                        (this.bindings.request)(
+                            AiTranscriptRequest::BeginRename(
+                                rename_id.to_string(),
+                                rename_title.clone(),
+                            ),
+                            Some(window),
+                            cx,
+                        );
                     }),
                     cx,
                 ))
@@ -1450,8 +1532,8 @@ impl AiAssistantSidebarView {
                 rgba(0x00000000)
             })
             .bg(row_bg)
-            .cursor_pointer()
-            .when(!is_active && !selected, |el| {
+            .when(!is_renaming, |el| el.cursor_pointer())
+            .when(!is_active && !selected && !is_renaming, |el| {
                 el.hover(move |style| style.bg(hover_bg))
             })
             .flex()
@@ -1472,8 +1554,9 @@ impl AiAssistantSidebarView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(4.0))
                             .child(title_control)
+                            .children(rename_actions)
                             .when(!is_renaming, |line| {
                                 line.child(
                                     div()
@@ -1554,6 +1637,15 @@ impl AiAssistantSidebarView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
+                    if is_renaming {
+                        this.state.update(cx, |ai, _| {
+                            ai.focus_conversation_rename();
+                            ai.set_model_selector_search_focused(false);
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
                     if multi_select {
                         this.state
                             .update(cx, |ai, _| ai.toggle_conversation_selection(&click_id));

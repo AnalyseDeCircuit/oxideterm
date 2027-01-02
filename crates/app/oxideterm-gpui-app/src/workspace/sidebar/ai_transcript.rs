@@ -174,6 +174,7 @@ impl WorkspaceApp {
                             }
                         }
                         AiTranscriptRequest::SaveRename => app.save_ai_conversation_rename(cx),
+                        AiTranscriptRequest::CancelRename => app.cancel_ai_conversation_rename(cx),
                         AiTranscriptRequest::FocusConversationSearch => {
                             if let Some(window) = window {
                                 app.ime_marked_text = None;
