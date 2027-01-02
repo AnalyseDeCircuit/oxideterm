@@ -83,6 +83,8 @@ impl IdeSurface {
 
     pub fn set_labels(&mut self, labels: IdeLabels, cx: &mut Context<Self>) {
         self.labels = labels;
+        #[cfg(not(target_family = "wasm"))]
+        self.update_open_preview_appearances(cx);
         cx.notify();
     }
 
@@ -147,6 +149,8 @@ impl IdeSurface {
         for editor in self.editors.values() {
             apply_editor_runtime_settings(editor, self.tokens, &self.runtime_settings, cx);
         }
+        #[cfg(not(target_family = "wasm"))]
+        self.update_open_preview_appearances(cx);
         cx.notify();
     }
 
@@ -263,6 +267,7 @@ impl IdeSurface {
         #[cfg(not(target_family = "wasm"))]
         {
             self.desktop.agent_action = None;
+            self.clear_all_file_previews();
         }
         self.editors.clear();
         self.markdown_previews.clear();
@@ -329,6 +334,7 @@ impl IdeSurface {
     pub fn release_remote_session(&mut self, cx: &mut Context<Self>) {
         self.reset_quick_open();
         self.cancel_tree_transfer();
+        self.clear_all_file_previews();
         self.cancel_backend_binding();
         self.cancel_agent_sampling();
         self.stop_agent_watch(cx);
@@ -370,6 +376,7 @@ impl IdeSurface {
         }
         self.reset_quick_open();
         self.cancel_tree_transfer();
+        self.clear_all_file_previews();
         self.cancel_agent_sampling();
         self.stop_agent_watch(cx);
         self.clear_search_cache();

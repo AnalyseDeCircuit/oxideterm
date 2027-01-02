@@ -334,6 +334,55 @@ impl WorkspaceApp {
         .detach();
     }
 
+    pub(in crate::workspace) fn open_ide_sqlite_snapshot_active_window(
+        &mut self,
+        node_id: &NodeId,
+        snapshot_dir: oxideterm_ide_fs::IdeSqliteSnapshotDir,
+        local_path: PathBuf,
+        file_name: String,
+        is_shell_ide: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(temp_dir) = snapshot_dir.take() else {
+            return;
+        };
+        let snapshot_dir = SnapshotDir::new(temp_dir);
+        let source_badge = if is_shell_ide {
+            "Shell IDE".to_string()
+        } else {
+            let host = self
+                .ssh_nodes
+                .get(node_id)
+                .map(|node| node.title.clone())
+                .unwrap_or_else(|| "SSH".to_string());
+            format!("IDE · {host}")
+        };
+        let Some(window_handle) = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next())
+        else {
+            return;
+        };
+        cx.spawn(async move |workspace, cx| {
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.open_sqlite_tab_with_origin(
+                        local_path,
+                        Some(file_name),
+                        SqliteOpenMode::ReadOnly,
+                        Some(source_badge),
+                        Some(snapshot_dir),
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                });
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::workspace) fn open_sftp_file_in_sqlite_active_window(
         &mut self,
         pane: SftpPane,

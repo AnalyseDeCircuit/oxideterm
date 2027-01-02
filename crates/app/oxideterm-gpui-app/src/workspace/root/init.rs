@@ -1114,10 +1114,59 @@ impl WorkspaceApp {
         });
         let sender_views =
             terminal_command_sender::compact::SenderViews::new(&terminal_command_sender, cx);
+        let ide_preview_bridge = oxideterm_gpui_ide::IdePreviewBridge {
+            plugin_mime_for_path: std::rc::Rc::new({
+                let plugins = plugin_entity.clone();
+                move |path, cx| {
+                    let mime = oxideterm_preview::guess_mime_type(path);
+                    plugins
+                        .read(cx)
+                        .registry()
+                        .file_preview_provider(&mime)
+                        .map(|_| mime)
+                }
+            }),
+            has_plugin_provider: std::rc::Rc::new({
+                let plugins = plugin_entity.clone();
+                move |mime, cx| {
+                    plugins
+                        .read(cx)
+                        .registry()
+                        .file_preview_provider(mime)
+                        .is_some()
+                }
+            }),
+            create_plugin_preview: std::rc::Rc::new({
+                let plugins = plugin_entity.clone();
+                let runtime = forwarding_runtime.clone();
+                move |owner, tokens, i18n, cx| {
+                    let view = cx.new(|cx| {
+                        plugin_preview::PluginFilePreview::new(
+                            plugins.clone(),
+                            runtime.clone(),
+                            tokens,
+                            i18n,
+                            cx,
+                        )
+                    });
+                    view.update(cx, |view, cx| view.set_source(owner, cx));
+                    let weak = view.downgrade();
+                    let update_appearance: std::rc::Rc<
+                        dyn Fn(ThemeTokens, oxideterm_i18n::I18n, &mut App),
+                    > = std::rc::Rc::new(move |tokens, i18n, cx| {
+                        let _ = weak.update(cx, |view, cx| view.set_appearance(tokens, i18n, cx));
+                    });
+                    (view.into(), update_appearance)
+                }
+            }),
+        };
         let ide_workspace = cx.new({
             let fs = ai_agent_fs;
             let backend_runtime = forwarding_runtime.clone();
-            move |_| ide::IdeWorkspaceEntity::new(fs, backend_runtime)
+            move |_| {
+                ide::IdeWorkspaceEntity::new(fs, backend_runtime)
+                    .with_preview_bridge(ide_preview_bridge)
+            }
         });
         let ide_workspace_subscription = cx.subscribe(
             &ide_workspace,

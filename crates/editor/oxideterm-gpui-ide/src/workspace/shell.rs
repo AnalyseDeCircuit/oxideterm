@@ -98,7 +98,12 @@ impl IdeWorkspaceEntity {
         // The registry key identifies this surface without creating another tab or pane.
         // The original terminal entity and layout remain owned by the tab host.
         let runtime = self.backend_runtime.clone();
-        let surface = cx.new(|cx| IdeSurface::new(fs, tokens, labels, settings, runtime, cx));
+        let preview_bridge = self.preview_bridge.clone();
+        let surface = cx.new(|cx| {
+            let mut surface = IdeSurface::new(fs, tokens, labels, settings, runtime, cx);
+            surface.set_preview_bridge(preview_bridge);
+            surface
+        });
         surface.update(cx, |surface, cx| surface.open_remote_project(id, cwd, cx));
         self.register_surface(tab_id, node_id, surface, cx);
         self.shell_sources.insert(tab_id, pane_id);

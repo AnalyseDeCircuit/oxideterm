@@ -169,6 +169,9 @@ impl IdeSurface {
         let Some(tab_id) = self.workspace.active_tab() else {
             return false;
         };
+        if !self.editors.contains_key(&tab_id) {
+            return false;
+        }
         self.save_tab_with_source(tab_id, FileOrigin::Plugin, cx);
         true
     }
@@ -195,6 +198,10 @@ impl IdeSurface {
                 .update(cx, |input, cx| input.copy_selection_to_clipboard(cx));
             return true;
         }
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
+            return true;
+        }
         if self.is_markdown_preview() {
             self.copy_markdown_selection(cx);
             return true;
@@ -214,6 +221,10 @@ impl IdeSurface {
                 .update(cx, |input, cx| input.cut_selection_to_clipboard(cx));
             return true;
         }
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
+            return true;
+        }
         if self.is_markdown_preview() {
             return true;
         }
@@ -228,6 +239,10 @@ impl IdeSurface {
             picker
                 .input
                 .update(cx, |input, cx| input.paste_from_clipboard(cx));
+            return true;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
             return true;
         }
         if self.is_markdown_preview() {
@@ -245,6 +260,10 @@ impl IdeSurface {
     pub fn select_all_in_active_editor(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(picker) = &self.quick_open {
             picker.input.update(cx, |input, cx| input.select_all(cx));
+            return true;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
             return true;
         }
         if self.is_markdown_preview() {
@@ -320,6 +339,8 @@ impl IdeSurface {
         self.load_state = IdeLoadState::Ready;
         self.editors.clear();
         self.markdown_previews.clear();
+        #[cfg(not(target_family = "wasm"))]
+        self.clear_all_file_previews();
         self.loading_file_tabs.clear();
         self.file_open_errors.clear();
         self.pending_saves.clear();
@@ -878,16 +899,45 @@ impl IdeSurface {
                 return None;
             }
         };
-        self.loading_file_tabs.insert(tab_id);
         self.sync_tab_render_caches(cx);
+        let restore = source.is_none()
+            && self.pending_reconnect_restore_node_id.is_some()
+            && self.pending_reconnect_restore_files_remaining > 0;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(path) = remote_path(&location) {
+            let extra_plugin_mime = self.extra_plugin_preview_mime(path, cx);
+            if path_prefers_auto_preview(path, extra_plugin_mime.as_deref()) {
+                self.start_remote_file_preview(
+                    tab_id,
+                    location,
+                    false,
+                    None,
+                    source,
+                    restore,
+                    cx,
+                );
+                return Some(tab_id);
+            }
+        }
+        self.start_remote_text_open(tab_id, location, source, restore, cx);
+        Some(tab_id)
+    }
+
+    fn start_remote_text_open(
+        &mut self,
+        tab_id: EditorTabId,
+        location: IdeLocation,
+        source: Option<FileOrigin>,
+        restore: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = location.stable_key();
+        self.loading_file_tabs.insert(tab_id);
         self.loading_paths.insert(key.clone());
         let fs = self.fs.clone();
         let generation = self.generation;
         let jobs = self.file_jobs();
         let audit_request = FileRequest::capture(source);
-        let restore = source.is_none()
-            && self.pending_reconnect_restore_node_id.is_some()
-            && self.pending_reconnect_restore_files_remaining > 0;
         cx.notify();
 
         let encoding = remote_path(&location)
@@ -909,6 +959,29 @@ impl IdeSurface {
                 }
                 this.loading_paths.remove(&key);
                 this.loading_file_tabs.remove(&tab_id);
+                #[cfg(not(target_family = "wasm"))]
+                if let Err(ref error) = result
+                    && (error.kind == IdeFileErrorKind::Binary
+                        || (error.kind == IdeFileErrorKind::TooLarge
+                            && this.runtime_settings.preview_max_size_bytes
+                                > oxideterm_ide_core::MAX_EDITABLE_FILE_SIZE))
+                    && this
+                        .workspace
+                        .buffer(tab_id)
+                        .is_some_and(|current| current.location == location)
+                {
+                    // Sniff magic headers for extensionless binaries, images, PDFs, or SQLite files.
+                    this.start_remote_file_preview(
+                        tab_id,
+                        location,
+                        false,
+                        Some(error.clone()),
+                        source,
+                        restore,
+                        cx,
+                    );
+                    return;
+                }
                 this.complete_file_open(tab_id, location, result, cx);
                 if restore {
                     this.pending_reconnect_restore_files_remaining = this
@@ -920,7 +993,6 @@ impl IdeSurface {
             });
         })
         .detach();
-        Some(tab_id)
     }
 
     fn complete_file_open(
@@ -1958,7 +2030,12 @@ impl IdeSurface {
         if !self.ensure_remote_actions_ready(cx)
             || self.loading_file_tabs.contains(&tab_id)
             || self.file_open_errors.contains_key(&tab_id)
+            || !self.editors.contains_key(&tab_id)
         {
+            return None;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_preview_only_tab(tab_id) {
             return None;
         }
         let buffer = self.workspace.buffer(tab_id)?.clone();

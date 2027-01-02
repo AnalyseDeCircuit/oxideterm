@@ -112,6 +112,13 @@ impl PreviewContent {
     }
 }
 
+pub fn guess_mime_type(path: impl AsRef<Path>) -> String {
+    mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string()
+}
+
 pub fn classify_preview_path(path: impl AsRef<Path>) -> PreviewKind {
     let path = path.as_ref();
     let mime = mime_guess::from_path(path).first_or_octet_stream();

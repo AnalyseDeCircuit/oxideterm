@@ -422,7 +422,15 @@ mod binding;
 mod channel;
 use channel::IdeChannel;
 mod commands;
+mod preview;
 mod shell;
 mod transfer;
+
+pub(crate) use preview::OptionalPathStat;
+pub use preview::{
+    IdePreviewClassification, IdePreviewPrepare, IdePreviewTarget, IdeSqliteSnapshotDir,
+    SQLITE_SNAPSHOT_REQUIRED_KEY, classify_ide_preview, extract_pem_certificates_only,
+    path_prefers_auto_preview, path_supports_toggle_preview, write_ide_preview_temp_asset,
+};
 use binding::{BoundNodeOwner, RemoteBinding};
 pub use binding::{IdeBindError, IdeBindStage};

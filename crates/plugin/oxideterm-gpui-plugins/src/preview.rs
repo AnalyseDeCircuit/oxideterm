@@ -165,6 +165,12 @@ impl PluginFilePreview {
         }
     }
 
+    pub fn set_appearance(&mut self, tokens: ThemeTokens, i18n: I18n, cx: &mut Context<Self>) {
+        self.tokens = tokens;
+        self.i18n = i18n;
+        cx.notify();
+    }
+
     pub fn set_source(&mut self, source: PreviewAssetOwner, cx: &mut Context<Self>) {
         self.session = Default::default();
         self.active_provider = None;

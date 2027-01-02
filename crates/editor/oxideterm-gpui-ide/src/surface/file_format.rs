@@ -32,6 +32,12 @@ const FILE_ENCODINGS: &[(&str, bool)] = &[
 
 impl IdeSurface {
     fn file_error_message(&self, error: &IdeFileError) -> String {
+        #[cfg(not(target_family = "wasm"))]
+        if error.kind == IdeFileErrorKind::Unsupported
+            && error.message == SQLITE_SNAPSHOT_REQUIRED_KEY
+        {
+            return self.labels.sqlite_snapshot_required.clone();
+        }
         match error.kind {
             IdeFileErrorKind::Binary => self.labels.file_binary.clone(),
             IdeFileErrorKind::TooLarge => self.labels.file_too_large.clone(),
@@ -42,6 +48,10 @@ impl IdeSurface {
     }
 
     fn render_file_format_triggers(&self, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
+            return div().into_any_element();
+        }
         let Some(tab_id) = self.workspace.active_tab() else {
             return div().into_any_element();
         };

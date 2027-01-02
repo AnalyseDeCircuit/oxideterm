@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{
-    IdeAiContextSnapshot, IdeLabels, IdeModalLayer, IdePluginSnapshot, IdeRuntimeSettings,
-    IdeSurface, IdeSurfaceEvent, IdeSurfaceMount, NodeAgentMode,
+    IdeAiContextSnapshot, IdeLabels, IdeModalLayer, IdePluginSnapshot, IdePreviewBridge,
+    IdeRuntimeSettings, IdeSurface, IdeSurfaceEvent, IdeSurfaceMount, NodeAgentMode,
 };
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Subscription};
 use oxideterm_ide_fs::NodeAgentIdeFileSystem;
@@ -36,6 +36,13 @@ pub enum IdeWorkspaceEvent {
     },
     TransientSurfaceClosed {
         tab_id: TabId,
+    },
+    OpenSqliteSnapshot {
+        node_id: NodeId,
+        snapshot_dir: oxideterm_ide_fs::IdeSqliteSnapshotDir,
+        local_path: std::path::PathBuf,
+        file_name: String,
+        is_shell_ide: bool,
     },
     ReconnectRestoreCompleted {
         reconnect_node_id: NodeId,
@@ -88,6 +95,7 @@ pub struct IdeWorkspaceEntity {
     fs: NodeAgentIdeFileSystem,
     automation_fs: NodeAgentIdeFileSystem,
     backend_runtime: Arc<tokio::runtime::Runtime>,
+    preview_bridge: Option<IdePreviewBridge>,
     surfaces_by_tab: BTreeMap<u64, IdeSurfaceEntry>,
     tabs_by_node: HashMap<NodeId, BTreeSet<u64>>,
     last_closed_at_by_node: HashMap<NodeId, SystemTime>,
@@ -158,11 +166,17 @@ impl IdeWorkspaceEntity {
             automation_fs: fs.clone(),
             fs,
             backend_runtime,
+            preview_bridge: None,
             surfaces_by_tab: BTreeMap::new(),
             tabs_by_node: HashMap::new(),
             last_closed_at_by_node: HashMap::new(),
             reconnect_access_by_node: HashMap::new(),
         }
+    }
+
+    pub fn with_preview_bridge(mut self, bridge: IdePreviewBridge) -> Self {
+        self.preview_bridge = Some(bridge);
+        self
     }
 
     pub fn create_folder_picker_surface(
@@ -178,8 +192,13 @@ impl IdeWorkspaceEntity {
     ) {
         let fs = self.fs.clone();
         let backend_runtime = self.backend_runtime.clone();
-        let surface =
-            cx.new(|cx| IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx));
+        let preview_bridge = self.preview_bridge.clone();
+        let surface = cx.new(|cx| {
+            let mut surface =
+                IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx);
+            surface.set_preview_bridge(preview_bridge);
+            surface
+        });
         surface.update(cx, |surface, cx| {
             surface.request_backend_selection(node_id.0.clone(), initial_path, cx);
             if let Some(access) = access {
@@ -207,8 +226,13 @@ impl IdeWorkspaceEntity {
             .unwrap_or_default();
         let fs = self.fs.clone();
         let backend_runtime = self.backend_runtime.clone();
-        let surface =
-            cx.new(|cx| IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx));
+        let preview_bridge = self.preview_bridge.clone();
+        let surface = cx.new(|cx| {
+            let mut surface =
+                IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx);
+            surface.set_preview_bridge(preview_bridge);
+            surface
+        });
         let restored = surface.update(cx, |surface, cx| {
             surface.restore_reconnect_with_access(
                 ide_snapshot,
@@ -277,6 +301,22 @@ impl IdeWorkspaceEntity {
                         });
                     })
                     .detach();
+                }
+                IdeSurfaceEvent::OpenSqliteSnapshot {
+                    snapshot_dir,
+                    local_path,
+                    file_name,
+                    is_shell_ide,
+                } => {
+                    if let Some(node_id) = workspace.node_for_tab(tab_id).cloned() {
+                        cx.emit(IdeWorkspaceEvent::OpenSqliteSnapshot {
+                            node_id,
+                            snapshot_dir: snapshot_dir.clone(),
+                            local_path: local_path.clone(),
+                            file_name: file_name.clone(),
+                            is_shell_ide: *is_shell_ide,
+                        });
+                    }
                 }
                 IdeSurfaceEvent::ReconnectRestoreProjectOpened { reconnect_node_id } => {
                     cx.emit(IdeWorkspaceEvent::ReconnectRestoreCompleted {
@@ -637,6 +677,7 @@ impl IdeRuntimeSettings {
                 .clamp(0.8, 3.0) as f32,
             word_wrap: settings.ide.word_wrap,
             background_active,
+            preview_max_size_bytes: settings.sftp.sftp_preview_max_bytes(),
             agent_mode: node_agent_mode_from_settings(settings),
         }
     }

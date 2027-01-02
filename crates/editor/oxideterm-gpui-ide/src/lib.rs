@@ -18,6 +18,8 @@ pub use labels::IdeLabels;
 pub use oxideterm_ide_core::{IdePluginFileSnapshot, IdePluginProjectSnapshot, IdePluginSnapshot};
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_ide_fs::NodeAgentMode;
+#[cfg(not(target_family = "wasm"))]
+pub use surface::IdePreviewBridge;
 pub use surface::{
     IdeAiContextSnapshot, IdeLoadState, IdeModalLayer, IdeRuntimeSettings, IdeSurface,
     IdeSurfaceEvent, IdeSurfaceMount,

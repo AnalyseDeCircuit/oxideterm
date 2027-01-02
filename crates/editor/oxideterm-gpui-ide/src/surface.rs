@@ -125,12 +125,41 @@ const IDE_SEARCH_CACHE_TTL_SECS: u64 = 60;
 const IDE_SEARCH_CACHE_MAX_ENTRIES: usize = 50;
 const IDE_SEARCH_MAX_RESULTS: u32 = 200;
 
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone)]
+pub struct IdePreviewBridge {
+    /// Returns the MIME type handled by an enabled file preview plugin for `path`, if any.
+    pub plugin_mime_for_path: std::rc::Rc<dyn Fn(&str, &App) -> Option<String>>,
+    /// Returns true when an enabled plugin handles `mime_type`.
+    pub has_plugin_provider: std::rc::Rc<dyn Fn(&str, &App) -> bool>,
+    /// Instantiates a host-backed plugin preview view bound to `owner`, returning the view
+    /// plus a lightweight appearance-update hook for theme/locale changes.
+    pub create_plugin_preview: std::rc::Rc<
+        dyn Fn(
+            oxideterm_preview::PreviewAssetOwner,
+            ThemeTokens,
+            oxideterm_i18n::I18n,
+            &mut App,
+        ) -> (
+            gpui::AnyView,
+            std::rc::Rc<dyn Fn(ThemeTokens, oxideterm_i18n::I18n, &mut App)>,
+        ),
+    >,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IdeSurfaceEvent {
     ShellReturnReady,
     ShellOpenFailed,
     ProjectOpened,
     TransientFolderPickerCancelled,
+    #[cfg(not(target_family = "wasm"))]
+    OpenSqliteSnapshot {
+        snapshot_dir: oxideterm_ide_fs::IdeSqliteSnapshotDir,
+        local_path: std::path::PathBuf,
+        file_name: String,
+        is_shell_ide: bool,
+    },
     ReconnectRestoreProjectOpened {
         reconnect_node_id: String,
     },
@@ -193,6 +222,8 @@ pub struct IdeRuntimeSettings {
     pub word_wrap: bool,
     pub background_active: bool,
     #[cfg(not(target_family = "wasm"))]
+    pub preview_max_size_bytes: u64,
+    #[cfg(not(target_family = "wasm"))]
     pub agent_mode: NodeAgentMode,
 }
 
@@ -210,6 +241,8 @@ impl Default for IdeRuntimeSettings {
             editor_line_height: 1.2,
             word_wrap: false,
             background_active: false,
+            #[cfg(not(target_family = "wasm"))]
+            preview_max_size_bytes: 10 * 1024 * 1024,
             #[cfg(not(target_family = "wasm"))]
             agent_mode: NodeAgentMode::Ask,
         }
@@ -461,6 +494,8 @@ pub struct IdeSurface {
 
 #[cfg(not(target_family = "wasm"))]
 include!("surface/desktop_session.rs");
+#[cfg(not(target_family = "wasm"))]
+include!("surface/file_preview.rs");
 #[cfg(not(target_family = "wasm"))]
 include!("surface/transfer.rs");
 #[cfg(not(target_family = "wasm"))]

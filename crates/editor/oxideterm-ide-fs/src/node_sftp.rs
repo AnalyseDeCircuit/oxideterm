@@ -110,6 +110,58 @@ impl NodeSftpIdeFileSystem {
         .await
     }
 
+    pub(crate) async fn read_file_prefix(
+        &self,
+        node_id: &str,
+        path: &str,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, IdeFileError> {
+        let node_id = NodeId::new(node_id.to_owned());
+        let path = path.to_owned();
+        self.with_sftp_retry(&node_id, |sftp| {
+            let path = path.clone();
+            Box::pin(async move {
+                let sftp = sftp.lock().await;
+                let (_, _, prefix) = sftp
+                    .read_file_range(&path, 0, crate::text::FILE_PREFIX_BYTES)
+                    .await
+                    .map_err(map_sftp_error)?;
+                Ok(prefix)
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn stat_optional_path(
+        &self,
+        node_id: &NodeId,
+        path: &str,
+    ) -> Result<Option<crate::agent::OptionalPathStat>, IdeFileError> {
+        let path = path.to_owned();
+        self.with_sftp_retry(node_id, |sftp| {
+            let path = path.clone();
+            Box::pin(async move {
+                let sftp = sftp.lock().await;
+                match sftp.stat(&path).await {
+                    Ok(info) => Ok(Some(crate::agent::OptionalPathStat {
+                        canonical_path: info.path,
+                        is_dir: info.file_type == FileType::Directory,
+                        size: Some(info.size),
+                        mtime: Some(info.modified.max(0) as u64),
+                    })),
+                    Err(error) => {
+                        let mapped = map_sftp_error(error);
+                        if mapped.kind == IdeFileErrorKind::NotFound {
+                            Ok(None)
+                        } else {
+                            Err(mapped)
+                        }
+                    }
+                }
+            })
+        })
+        .await
+    }
+
     pub async fn batch_stat(
         &self,
         node_id: impl Into<String>,

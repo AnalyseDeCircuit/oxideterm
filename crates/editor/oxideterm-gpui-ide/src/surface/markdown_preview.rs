@@ -33,7 +33,11 @@ impl IdeSurface {
             .workspace
             .active_tab()
             .filter(|_| self.mount.is_visible());
-        let preview = self.is_markdown_preview();
+        #[cfg(not(target_family = "wasm"))]
+        let file_preview = self.is_file_preview_active();
+        #[cfg(target_family = "wasm")]
+        let file_preview = false;
+        let preview = self.is_markdown_preview() || file_preview;
         for (&tab, state) in &mut self.markdown_previews {
             if active != Some(tab) || state.editing {
                 state.release_cache();
@@ -69,11 +73,16 @@ impl IdeSurface {
     }
 
     fn is_markdown_preview(&self) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if self.is_file_preview_active() {
+            return false;
+        }
         self.active_markdown_tab().is_some_and(|tab_id| {
-            !self
-                .markdown_previews
-                .get(&tab_id)
-                .is_some_and(|state| state.editing)
+            self.editors.contains_key(&tab_id)
+                && !self
+                    .markdown_previews
+                    .get(&tab_id)
+                    .is_some_and(|state| state.editing)
         })
     }
 
@@ -88,6 +97,8 @@ impl IdeSurface {
         self.pending_search_queries.remove(&tab_id);
         self.editors.remove(&tab_id);
         self.markdown_previews.remove(&tab_id);
+        #[cfg(not(target_family = "wasm"))]
+        self.clear_tab_preview(tab_id);
     }
 
     fn toggle_markdown_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {

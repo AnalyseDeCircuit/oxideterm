@@ -6,6 +6,7 @@ impl Render for IdeSurface {
             && matches!(self.load_state, IdeLoadState::Ready)
         {
             self.load_state = IdeLoadState::Disconnected;
+            self.clear_all_file_previews();
             self.reset_quick_open();
         }
         if self.has_modal() {

@@ -690,6 +690,153 @@ finally:
                 "{method}"
             );
         }
+        // Preview PDF download through the bound shell-IDE transport and verify temp cleanup on drop.
+        {
+            let pdf_bytes = b"%PDF-1.7\nhello shell ide\n%%EOF\n";
+            let preview_fs = fs.clone();
+            let (_cancel_tx, cancel_rx) = watch::channel(false);
+            let (progress_tx, _progress_rx) = watch::channel((0, 0));
+            let preview_task = tokio::spawn(async move {
+                preview_fs
+                    .prepare_preview(
+                        IdeLocation::remote("shell:container-root", "/docs/report.pdf"),
+                        10 * 1024 * 1024,
+                        false,
+                        None,
+                        cancel_rx,
+                        progress_tx,
+                    )
+                    .await
+            });
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "fs/stat");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!({
+                    "exists": true,
+                    "type": "file",
+                    "size": pdf_bytes.len(),
+                    "mtime": 42
+                })))
+                .unwrap();
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "fs/readFilePrefix");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!(
+                    base64::engine::general_purpose::STANDARD.encode(pdf_bytes)
+                )))
+                .unwrap();
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "transfer/read");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!({
+                    "content": base64::engine::general_purpose::STANDARD.encode(pdf_bytes),
+                    "size": pdf_bytes.len(),
+                    "version": "v1"
+                })))
+                .unwrap();
+            let prepared = preview_task.await.unwrap().unwrap();
+            match prepared {
+                crate::IdePreviewPrepare::Inline {
+                    target,
+                    asset,
+                    size_bytes,
+                } => {
+                    assert_eq!(target, crate::IdePreviewTarget::PluginDocument);
+                    assert_eq!(asset.mime_type(), "application/pdf");
+                    assert_eq!(size_bytes, pdf_bytes.len() as u64);
+                    let path = asset.path().to_path_buf();
+                    assert_eq!(std::fs::read(&path).unwrap(), pdf_bytes);
+                    drop(asset);
+                    assert!(!path.exists(), "owned temp preview file must be deleted on drop");
+                }
+                other => panic!("expected inline PDF preview, got {other:?}"),
+            }
+        }
+        // SQLite preview over Shell-IDE must reject an active non-empty -wal without downloading.
+        {
+            let sqlite_bytes = b"SQLite format 3\0payload";
+            let preview_fs = fs.clone();
+            let (_cancel_tx, cancel_rx) = watch::channel(false);
+            let (progress_tx, _progress_rx) = watch::channel((0, 0));
+            let wal_task = tokio::spawn(async move {
+                preview_fs
+                    .prepare_preview(
+                        IdeLocation::remote("shell:container-root", "/var/app.db"),
+                        10 * 1024 * 1024,
+                        false,
+                        None,
+                        cancel_rx,
+                        progress_tx,
+                    )
+                    .await
+            });
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "fs/stat");
+            assert_eq!(req["params"]["path"], "/var/app.db");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!({
+                    "exists": true,
+                    "type": "file",
+                    "size": sqlite_bytes.len(),
+                    "mtime": 100
+                })))
+                .unwrap();
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "fs/readFilePrefix");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!(
+                    base64::engine::general_purpose::STANDARD.encode(sqlite_bytes)
+                )))
+                .unwrap();
+            let req: serde_json::Value =
+                serde_json::from_str(&requests.recv().await.unwrap()).unwrap();
+            assert_eq!(req["method"], "fs/stat");
+            assert_eq!(req["params"]["path"], "/var/app.db-wal");
+            pending
+                .lock()
+                .await
+                .remove(&req["id"].as_u64().unwrap())
+                .unwrap()
+                .send(Ok(serde_json::json!({
+                    "exists": true,
+                    "type": "file",
+                    "size": 4096,
+                    "mtime": 101
+                })))
+                .unwrap();
+            let err = wal_task.await.unwrap().unwrap_err();
+            assert_eq!(err.kind, IdeFileErrorKind::Unsupported);
+            assert_eq!(err.message, crate::SQLITE_SNAPSHOT_REQUIRED_KEY);
+            assert!(matches!(
+                requests.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
         let external_scope = fs.scoped_owner();
         external_scope.release_all_ide_consumers();
         assert!(matches!(

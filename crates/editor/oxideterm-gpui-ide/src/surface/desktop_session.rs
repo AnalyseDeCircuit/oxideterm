@@ -64,6 +64,10 @@ impl IdeSurface {
 
 #[derive(Default)]
 struct DesktopSession {
+    preview_bridge: Option<IdePreviewBridge>,
+    file_previews: HashMap<EditorTabId, IdeFilePreviewState>,
+    preview_cancels: HashMap<EditorTabId, (u64, tokio::sync::watch::Sender<bool>)>,
+    next_preview_request_id: u64,
     transfer: Option<TreeTransfer>,
     access_request: Option<(String, String)>,
     ssh_failure: Option<SshStartupFailure>,
@@ -90,6 +94,14 @@ struct DesktopSession {
     agent_watch_restart_requested: bool,
     agent_watch_stop_generation: u64,
     agent_watch_stop_release_queue: Option<Arc<IdeWatchStopReleaseQueue>>,
+}
+
+impl Drop for DesktopSession {
+    fn drop(&mut self) {
+        for (_, (_, cancel)) in self.preview_cancels.drain() {
+            cancel.send_replace(true);
+        }
+    }
 }
 
 const IDE_AGENT_MENU_WIDTH: f32 = 180.0;

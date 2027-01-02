@@ -15,34 +15,41 @@ impl IdeSurface {
                 IdeLocation::Local { path } => path.display().to_string(),
             })
             .unwrap_or_default();
-        let (cursor_label, language_label) = self
-            .active_editor()
-            .map(|editor| {
-                let editor = editor.read(cx);
-                let position = editor
-                    .buffer()
-                    .offset_to_line_col(editor.cursor().selection().head)
-                    .ok()
-                    .map(|pos| {
-                        format!(
-                            "{} {}, {} {}",
-                            self.labels.status_line,
-                            pos.line + 1,
-                            self.labels.status_column,
-                            editor
-                                .buffer()
-                                .grapheme_column(editor.cursor().selection().head)
-                                .unwrap_or(pos.column)
-                                + 1
-                        )
-                    });
-                let language = editor
-                    .language()
-                    .map(|language| language.display_name().to_string())
-                    .unwrap_or_else(|| self.labels.status_plain_text.clone());
-                (position, Some(language))
-            })
-            .unwrap_or((None, None));
+        #[cfg(not(target_family = "wasm"))]
+        let preview_status = self.active_file_preview_status();
+        #[cfg(target_family = "wasm")]
+        let preview_status: Option<(String, String)> = None;
+        let (cursor_label, language_label) = if let Some((mime, size)) = preview_status {
+            (Some(size), Some(mime))
+        } else {
+            self.active_editor()
+                .map(|editor| {
+                    let editor = editor.read(cx);
+                    let position = editor
+                        .buffer()
+                        .offset_to_line_col(editor.cursor().selection().head)
+                        .ok()
+                        .map(|pos| {
+                            format!(
+                                "{} {}, {} {}",
+                                self.labels.status_line,
+                                pos.line + 1,
+                                self.labels.status_column,
+                                editor
+                                    .buffer()
+                                    .grapheme_column(editor.cursor().selection().head)
+                                    .unwrap_or(pos.column)
+                                    + 1
+                            )
+                        });
+                    let language = editor
+                        .language()
+                        .map(|language| language.display_name().to_string())
+                        .unwrap_or_else(|| self.labels.status_plain_text.clone());
+                    (position, Some(language))
+                })
+                .unwrap_or((None, None))
+        };
 
         let project = div().flex().items_center();
         #[cfg(not(target_family = "wasm"))]

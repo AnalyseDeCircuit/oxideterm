@@ -179,23 +179,57 @@ impl IdeSurface {
             if result.is_ok()
                 && let Some(target) = &uploaded
             {
-                let read = weak
+                let preview_refresh = weak
                     .update(cx, |this, cx| {
                         if this.generation != generation || this.shell_return_requested() {
                             return None;
                         }
-                        this.clean_upload_tab(target, cx)
-                            .map(|tab| (tab, this.fs.clone(), this.file_jobs()))
+                        let preview_tab = this
+                            .workspace
+                            .tabs()
+                            .iter()
+                            .find(|tab| {
+                                tab.location == *target
+                                    && this.desktop.file_previews.contains_key(&tab.id)
+                            })
+                            .map(|tab| tab.id);
+                        if let Some(tab_id) = preview_tab
+                            && !this.is_tab_dirty(tab_id, cx)
+                        {
+                            this.start_remote_file_preview(
+                                tab_id,
+                                target.clone(),
+                                true,
+                                None,
+                                Some(FileOrigin::User),
+                                false,
+                                cx,
+                            );
+                            return Some(true);
+                        }
+                        None
                     })
                     .ok()
                     .flatten();
-                if let Some((tab, fs, jobs)) = read {
-                    let contents = jobs.run(open_text_file(fs, target.clone(), None)).await;
-                    let _ = weak.update(cx, |this, cx| {
-                        if this.generation == generation {
-                            this.apply_upload_tab_refresh(target, tab, contents, cx);
-                        }
-                    });
+                if preview_refresh.is_none() {
+                    let read = weak
+                        .update(cx, |this, cx| {
+                            if this.generation != generation || this.shell_return_requested() {
+                                return None;
+                            }
+                            this.clean_upload_tab(target, cx)
+                                .map(|tab| (tab, this.fs.clone(), this.file_jobs()))
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some((tab, fs, jobs)) = read {
+                        let contents = jobs.run(open_text_file(fs, target.clone(), None)).await;
+                        let _ = weak.update(cx, |this, cx| {
+                            if this.generation == generation {
+                                this.apply_upload_tab_refresh(target, tab, contents, cx);
+                            }
+                        });
+                    }
                 }
             }
             let _ = weak.update(cx, |this, cx| {

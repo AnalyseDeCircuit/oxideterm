@@ -22,27 +22,46 @@ impl IdeSurface {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(match self.active_editor() {
-                Some(_) if self.is_markdown_preview() => self.render_markdown_preview(cx),
-                Some(editor) => editor.into_any_element(),
-                None if self
-                    .workspace
-                    .active_tab()
-                    .is_some_and(|tab_id| self.loading_file_tabs.contains(&tab_id)) =>
-                {
-                    self.render_loading_file()
+            .child({
+                #[cfg(not(target_family = "wasm"))]
+                let active_preview_tab = self.active_file_preview_tab();
+                #[cfg(target_family = "wasm")]
+                let active_preview_tab: Option<EditorTabId> = None;
+
+                if let Some(tab_id) = active_preview_tab {
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        self.render_active_file_preview(tab_id, cx)
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = tab_id;
+                        div().into_any_element()
+                    }
+                } else {
+                    match self.active_editor() {
+                        Some(_) if self.is_markdown_preview() => self.render_markdown_preview(cx),
+                        Some(editor) => editor.into_any_element(),
+                        None if self
+                            .workspace
+                            .active_tab()
+                            .is_some_and(|tab_id| self.loading_file_tabs.contains(&tab_id)) =>
+                        {
+                            self.render_loading_file()
+                        }
+                        None if let Some((tab_id, error)) =
+                            self.workspace.active_tab().and_then(|tab| {
+                                self.file_open_errors
+                                    .get(&tab)
+                                    .cloned()
+                                    .map(|err| (tab, err))
+                            }) =>
+                        {
+                            self.render_file_open_error(tab_id, &error, cx)
+                        }
+                        None => self.render_empty_editor(cx),
+                    }
                 }
-                None if let Some((tab_id, error)) =
-                    self.workspace.active_tab().and_then(|tab| {
-                        self.file_open_errors
-                            .get(&tab)
-                            .cloned()
-                            .map(|err| (tab, err))
-                    }) =>
-                {
-                    self.render_file_open_error(tab_id, &error, cx)
-                }
-                None => self.render_empty_editor(cx),
             });
 
         div()
@@ -351,6 +370,25 @@ impl IdeSurface {
                 self.active_markdown_tab().is_some() && self.active_editor().is_some(),
                 |row| row.child(self.render_markdown_toggle(cx)),
             )
+            .when_some(
+                {
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        if let Some((_, previewing)) = self.active_toggleable_preview_tab(cx) {
+                            Some(self.render_file_preview_toggle(previewing, cx))
+                        } else if let Some(tab_id) = self.active_file_preview_tab() {
+                            self.render_preview_download_button(tab_id, cx)
+                        } else {
+                            None
+                        }
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        None::<AnyElement>
+                    }
+                },
+                |row, action| row.child(action),
+            )
             .into_any_element()
     }
 
@@ -536,6 +574,7 @@ impl IdeSurface {
                 (self.labels.context_new_file.as_str(), None),
                 (self.labels.upload.as_str(), None),
                 (self.labels.download.as_str(), None),
+                (self.labels.preview.as_str(), None),
                 (self.labels.context_new_folder.as_str(), None),
                 (self.labels.context_rename.as_str(), Some("F2")),
                 (self.labels.context_delete.as_str(), None),
@@ -557,6 +596,26 @@ impl IdeSurface {
         let remote_disabled = !self.remote_actions_ready();
         let multiple = self.workspace.file_tree().selection().len() > 1;
         let paste_disabled = remote_disabled || self.tree_clipboard.is_none();
+
+        #[cfg(not(target_family = "wasm"))]
+        let preview_item = (!menu.is_directory).then(|| {
+            let location = menu.location.clone();
+            self.render_tree_context_menu_item(
+                "lucide/eye.svg",
+                self.labels.preview.clone(),
+                None,
+                false,
+                remote_disabled,
+                cx.listener(move |this, _, _, cx| {
+                    this.tree_context_menu = None;
+                    this.open_tree_entry_as_preview(location.clone(), cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+        });
+        #[cfg(target_family = "wasm")]
+        let preview_item: Option<AnyElement> = None;
 
         #[cfg(not(target_family = "wasm"))]
         let transfer_item = Some(self.render_tree_context_menu_item(
@@ -635,6 +694,7 @@ impl IdeSurface {
                 }
             }),
         ))
+        .children(preview_item)
         .children(transfer_item)
         .child(self.render_tree_context_menu_divider())
         .child(self.render_tree_context_menu_item(
@@ -899,10 +959,15 @@ impl IdeSurface {
             .iter()
             .find(|tab| tab.id == tab_id)
             .cloned();
+        #[cfg(not(target_family = "wasm"))]
+        let is_sqlite_snapshot_notice = error.kind == IdeFileErrorKind::Unsupported
+            && error.message == SQLITE_SNAPSHOT_REQUIRED_KEY;
+        #[cfg(target_family = "wasm")]
+        let is_sqlite_snapshot_notice = false;
         let is_unsupported_content = matches!(
             error.kind,
             IdeFileErrorKind::Binary | IdeFileErrorKind::TooLarge
-        );
+        ) || is_sqlite_snapshot_notice;
         let badge_radius = if modern {
             self.tokens.radii.modern_scaled(14.0, 16.0)
         } else {

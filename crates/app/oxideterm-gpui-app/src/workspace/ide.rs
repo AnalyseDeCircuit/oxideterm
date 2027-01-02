@@ -591,6 +591,22 @@ impl WorkspaceApp {
             IdeWorkspaceEvent::TransientSurfaceClosed { tab_id } => {
                 self.close_transient_ide_tab_after_folder_cancel(*tab_id, cx);
             }
+            IdeWorkspaceEvent::OpenSqliteSnapshot {
+                node_id,
+                snapshot_dir,
+                local_path,
+                file_name,
+                is_shell_ide,
+            } => {
+                self.open_ide_sqlite_snapshot_active_window(
+                    node_id,
+                    snapshot_dir.clone(),
+                    local_path.clone(),
+                    file_name.clone(),
+                    *is_shell_ide,
+                    cx,
+                );
+            }
             IdeWorkspaceEvent::ReconnectRestoreCompleted {
                 reconnect_node_id,
                 result,

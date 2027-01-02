@@ -8137,6 +8137,7 @@ dependencies = [
  "oxideterm-i18n",
  "oxideterm-ide-core",
  "oxideterm-ide-fs",
+ "oxideterm-preview",
  "oxideterm-settings",
  "oxideterm-ssh",
  "oxideterm-terminal",
@@ -8145,6 +8146,7 @@ dependencies = [
  "parking_lot",
  "tokio",
  "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]
