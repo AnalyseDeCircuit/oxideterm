@@ -482,7 +482,10 @@ impl WorkspaceApp {
         );
         rows
     }
-    fn render_active_sessions_footer(&self, rows: &[ActiveSessionSidebarRow]) -> AnyElement {
+    fn render_active_sessions_footer(
+        &self,
+        rows: &[ActiveSessionSidebarRow],
+    ) -> Option<AnyElement> {
         let theme = self.tokens.ui;
 
         // FTP/FTPS runtimes are registered after connect and own any transfer
@@ -506,20 +509,26 @@ impl WorkspaceApp {
             ftp_count,
             container_files_count,
         );
+        let selected = self.active_sessions.selection.selected.len();
+        let summary = self
+            .active_sessions
+            .selection
+            .summary
+            .map(|outcome| (outcome.removed, outcome.skipped));
+        if rows.is_empty() && count == 0 && selected == 0 && summary.is_none() {
+            return None;
+        }
         // Deletion outcome takes over the footer label until the next
         // selection action resets it; otherwise both live counts are shown.
-        session_view::footer(
+        Some(session_view::footer(
             &self.tokens,
             &self.i18n,
             count,
-            self.active_sessions.selection.selected.len(),
-            self.active_sessions
-                .selection
-                .summary
-                .map(|outcome| (outcome.removed, outcome.skipped)),
+            selected,
+            summary,
             self.rail_surface_background(RailSide::Left, theme.shell_bg()),
             self.workspace_chrome_divider(),
-        )
+        ))
     }
 
     fn standalone_active_session_sidebar_row(
@@ -876,11 +885,11 @@ impl SessionPanelHost for WorkspaceApp {
     fn session_panel(
         &mut self,
         content: AnyElement,
-        footer: AnyElement,
+        footer: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_sidebar_panel(Some(content), Some(footer), window, cx)
+        self.render_sidebar_panel(Some(content), footer, window, cx)
     }
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.clear_active_session_selection(cx);

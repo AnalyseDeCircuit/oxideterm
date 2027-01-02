@@ -278,22 +278,24 @@ impl CatalogView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(self.tokens.spacing.three))
+            .pb(px(32.0))
+            .gap(px(10.0))
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             })
-            .text_color(rgb(theme.text_muted))
             .child(Self::render_lucide_icon(
                 LucideIcon::Server,
-                48.0,
-                rgba((theme.text_muted << 8) | 0x66),
+                28.0,
+                rgba((theme.text_muted << 8) | 0x52),
             ))
             .child(
                 div()
                     .text_size(px(MANAGER_ROW_TEXT_SIZE))
                     .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .opacity(0.74)
                     .child(
                         if self.session_manager.read(cx).search_query.trim().is_empty() {
                             self.i18n.t_ref("sessionManager.table.no_connections")

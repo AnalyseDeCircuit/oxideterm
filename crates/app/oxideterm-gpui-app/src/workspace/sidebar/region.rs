@@ -177,9 +177,10 @@ impl WorkspaceApp {
             &self.tokens,
             transition_gen,
             self.rail_surface_background(RailSide::Left, theme.shell_bg()),
-            (!wallpaper && !self.rails.left.floating())
-                .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                .flatten(),
+            // Docked sidebars sit directly over OS vibrancy or an already-blurred
+            // wallpaper; an in-app backdrop blur here would only bleed the titlebar
+            // downward into the top of the sidebar. Floating overlays own their blur.
+            None,
             header,
             search,
             sidebar_content,
@@ -541,13 +542,12 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = self.tokens.ui.text_muted;
         let title = self.render_display_text_with_role(
             SelectableTextRole::NonSelectable,
             "sessions-sidebar-empty-title",
             (),
             self.i18n.t("sessions.tree.no_sessions"),
-            color,
+            self.tokens.ui.text,
             cx,
         );
         let subtitle = self.render_display_text_with_role(
@@ -555,7 +555,7 @@ impl WorkspaceApp {
             "sessions-sidebar-empty-subtitle",
             (),
             self.i18n.t("sessions.tree.click_to_add"),
-            color,
+            self.tokens.ui.text_muted,
             cx,
         );
         session_view::empty(&self.tokens, title, Some(subtitle))

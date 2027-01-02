@@ -444,38 +444,50 @@ impl CatalogView {
         icon: LucideIcon,
         title_id: &'static str,
         title: String,
-        _subtitle: Option<(&'static str, String)>,
+        subtitle: Option<(&'static str, String)>,
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let metrics = self.tokens.metrics;
-        let color = self.tokens.ui.text_muted;
+        let theme = self.tokens.ui;
         div()
             .flex_1()
+            .min_h(px(0.0))
             .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(32.0))
             .px(px(metrics.empty_sidebar_padding_x))
+            .child(div().mb(px(10.0)).child(Self::render_lucide_icon(
+                icon,
+                22.0,
+                rgba((theme.text_muted << 8) | 0x52),
+            )))
             .child(
                 div()
+                    .id(title_id)
                     .w_full()
-                    .h(px(metrics.empty_sidebar_height))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .child(div().mb_3().child(Self::render_lucide_icon(
-                        icon,
-                        metrics.empty_sidebar_icon_size,
-                        rgba((color << 8) | 0x4d),
-                    )))
-                    .child(
-                        div()
-                            .id(title_id)
-                            .w_full()
-                            .text_center()
-                            .text_size(px(metrics.empty_sidebar_title_font_size))
-                            .text_color(rgb(color))
-                            .child(title),
-                    ),
+                    .text_center()
+                    .text_size(px(metrics.ui_text_sm))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .opacity(0.74)
+                    .child(title),
             )
+            .when_some(subtitle, |empty, (subtitle_id, subtitle)| {
+                empty.child(
+                    div()
+                        .id(subtitle_id)
+                        .mt_1()
+                        .w_full()
+                        .text_center()
+                        .text_size(px(metrics.empty_sidebar_subtitle_font_size))
+                        .text_color(rgb(theme.text_muted))
+                        .opacity(0.68)
+                        .child(subtitle),
+                )
+            })
             .into_any_element()
     }
 

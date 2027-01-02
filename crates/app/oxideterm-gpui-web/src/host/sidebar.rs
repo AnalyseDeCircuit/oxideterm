@@ -950,15 +950,18 @@ impl Workspace {
             });
         let rows = self.session_rows(filtered_groups, cx);
         self.session_list.sync_selection(&rows);
-        let footer = session_view::footer(
-            &t,
-            &self.i18n,
-            active_count,
-            self.session_list.selected.len(),
-            None,
-            background,
-            self.chrome_divider(),
-        );
+        let selected = self.session_list.selected.len();
+        let footer = (!rows.is_empty() || active_count > 0 || selected > 0).then(|| {
+            session_view::footer(
+                &t,
+                &self.i18n,
+                active_count,
+                selected,
+                None,
+                background,
+                self.chrome_divider(),
+            )
+        });
         session_view::panel(
             &t,
             transition_gen,
@@ -967,7 +970,7 @@ impl Workspace {
             header.into_any_element(),
             search,
             self.sessions_sidebar(rows, !query.is_empty(), cx),
-            Some(footer),
+            footer,
         )
     }
 

@@ -463,48 +463,44 @@ pub fn empty(tokens: &ThemeTokens, title: AnyElement, subtitle: Option<AnyElemen
     let theme = tokens.ui;
     div()
         .flex_1()
+        .min_h(px(0.0))
         .w_full()
         .flex()
         .flex_col()
         .items_center()
+        .justify_center()
+        .pb(px(32.0))
         .px(px(tokens.metrics.empty_sidebar_padding_x))
-        .text_color(rgb(theme.text_muted))
+        .child(
+            div().mb(px(10.0)).child(
+                svg()
+                    .path(LucideIcon::Server.path())
+                    .size(px(22.0))
+                    .text_color(rgba((theme.text_muted << 8) | 0x52)),
+            ),
+        )
         .child(
             div()
                 .w_full()
-                .h(px(tokens.metrics.empty_sidebar_height))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(
-                    div().mb_3().child(
-                        svg()
-                            .path(LucideIcon::Server.path())
-                            .size(px(tokens.metrics.empty_sidebar_icon_size))
-                            .text_color(rgba((theme.text_muted << 8) | 0x4d)),
-                    ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .text_center()
-                        .text_size(px(tokens.metrics.empty_sidebar_title_font_size))
-                        .text_color(rgb(theme.text_muted))
-                        .child(title),
-                )
-                .when_some(subtitle, |empty, subtitle| {
-                    empty.child(
-                        div()
-                            .mt_1()
-                            .w_full()
-                            .text_center()
-                            .text_size(px(tokens.metrics.empty_sidebar_subtitle_font_size))
-                            .text_color(rgb(theme.text_muted))
-                            .child(subtitle),
-                    )
-                }),
+                .text_center()
+                .text_size(px(tokens.metrics.ui_text_sm))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme.text))
+                .opacity(0.74)
+                .child(title),
         )
+        .when_some(subtitle, |empty, subtitle| {
+            empty.child(
+                div()
+                    .mt_1()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(tokens.metrics.empty_sidebar_subtitle_font_size))
+                    .text_color(rgb(theme.text_muted))
+                    .opacity(0.68)
+                    .child(subtitle),
+            )
+        })
         .into_any_element()
 }
 

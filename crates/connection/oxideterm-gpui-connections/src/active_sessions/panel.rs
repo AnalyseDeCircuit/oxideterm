@@ -15,7 +15,7 @@ const ACTIVE_SESSION_SIDEBAR_LIST_OVERSCAN: usize = 8;
 
 pub struct SessionFrame {
     pub rows: Vec<ActiveSessionSidebarRow>,
-    pub footer: AnyElement,
+    pub footer: Option<AnyElement>,
     pub focus: SessionFocus,
 }
 
@@ -32,7 +32,7 @@ pub trait SessionPanelHost: Sized + 'static {
     fn session_panel(
         &mut self,
         content: AnyElement,
-        footer: AnyElement,
+        footer: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement;
