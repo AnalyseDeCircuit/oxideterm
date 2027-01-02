@@ -122,22 +122,22 @@ const DOCKER_SAMPLE_COMMAND_UNIX: &str = concat!(
 );
 
 const DOCKER_SAMPLE_COMMAND_WINDOWS: &str = concat!(
-    "Write-Output '===DOCKER===';",
+    "'===DOCKER===';",
     "if(Get-Command docker -ErrorAction SilentlyContinue){",
     crate::bounded::windows_rows!("DOCKER", "80"),
     "$ids=@();$failure='';& docker ps -a --no-trunc --format '",
     docker_ps_format!(),
-    "' 2>&1|ForEach-Object{if($_ -is [System.Management.Automation.ErrorRecord]){",
+    "' 2>&1|%{if($_ -is [System.Management.Automation.ErrorRecord]){",
     "if(!$failure){$failure=([string]$_);$failure=$failure.Substring(0,[Math]::Min(512,$failure.Length))}}",
     "else{Write-OxideRow ('PS'+[char]9+$_);if($script:oxideLeft -ge 0){$ids+=($_|ConvertFrom-Json).ID}}};",
     "if($LASTEXITCODE -eq 0){$script:oxideLeft=100KB;",
     "for($i=0;$i -lt $ids.Count;$i+=50){$batch=$ids[$i..([Math]::Min($i+49,$ids.Count-1))];",
     "& docker inspect --format '",
     docker_inspect_format!(),
-    "' @batch 2>$null|ForEach-Object{Write-OxideRow ('INSPECT'+[char]9+$_)}}",
-    "}else{Write-Output ('__OXIDE_DOCKER_ERROR__'+[char]9+$failure)}",
-    "}else{Write-Output '__OXIDE_DOCKER_UNAVAILABLE__'};",
-    "Write-Output '===DOCKER_END===';"
+    "' @batch 2>$null|%{Write-OxideRow ('INSPECT'+[char]9+$_)}}",
+    "}else{('__OXIDE_DOCKER_ERROR__'+[char]9+$failure)}",
+    "}else{'__OXIDE_DOCKER_UNAVAILABLE__'};",
+    "'===DOCKER_END===';"
 );
 
 pub fn docker_sample_command(os_type: &str) -> &'static str {

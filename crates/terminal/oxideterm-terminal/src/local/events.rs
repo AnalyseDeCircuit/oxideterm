@@ -105,6 +105,10 @@ impl EventListener for LocalEventListener {
                 .wakeup_pending
                 .swap(true, std::sync::atomic::Ordering::AcqRel)
         {
+            // Keep `self.tx` coalesced to one pending Wakeup while still waking
+            // activity listeners that inspect snapshots without draining
+            // `event_rx` (or after a budget-limited drain).
+            self.activity.notify();
             return;
         }
 

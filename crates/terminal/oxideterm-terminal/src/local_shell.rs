@@ -406,6 +406,8 @@ fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<
         .stderr(Stdio::piped())
         .spawn()
         .ok()?;
+    #[cfg(windows)]
+    let job = crate::process_lifecycle::WindowsTerminalJob::for_shell(Some(child.id()));
 
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
@@ -431,6 +433,10 @@ fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    #[cfg(windows)]
+                    if let Some(job) = job.as_ref() {
+                        job.terminate();
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -439,6 +445,10 @@ fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<
                 thread::sleep(remaining.min(SUBPROCESS_POLL_INTERVAL));
             }
             Err(_) => {
+                #[cfg(windows)]
+                if let Some(job) = job.as_ref() {
+                    job.terminate();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -446,9 +456,12 @@ fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Option<
         }
     };
 
+    // Do not wait on pipe readers after a timeout: a grandchild spawned before
+    // job assignment can still keep inherited pipe handles open.
+    let status = status?;
     let stdout = stdout_thread.join().unwrap_or_default();
     let stderr = stderr_thread.join().unwrap_or_default();
-    status.map(|status| Output {
+    Some(Output {
         status,
         stdout,
         stderr,

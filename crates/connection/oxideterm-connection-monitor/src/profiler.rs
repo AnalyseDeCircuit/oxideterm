@@ -1020,7 +1020,7 @@ const WINDOWS_CPU_RATE_EMIT: &str = concat!(
     "$cpuDr=[double]($cpuRaw2.PercentProcessorTime-$cpuRaw1.PercentProcessorTime);",
     "if($cpuDt -gt 0){$cpuPct=[Math]::Max(0,[Math]::Min(100,[Math]::Round((1-$cpuDr/$cpuDt)*100,1)))};",
     "};",
-    "Write-Output '===CPU_DIRECT===';",
+    "'===CPU_DIRECT===';",
     "if($cpuPct -ne $null){$cpuPct};"
 );
 
@@ -1031,7 +1031,7 @@ fn build_windows_sample_command(
     let mut script = String::from(
         // Metric text (OS name, process names) is localized; the capture and
         // the SSH channel decode UTF-8, so the console writer must emit UTF-8.
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';[Console]::WriteLine();",
+        "$u=[Text.Encoding]::UTF8;[Console]::OutputEncoding=$u;$OutputEncoding=$u;$ErrorActionPreference='SilentlyContinue';$t=[char]9;[Console]::WriteLine();",
     );
     if config.system {
         script.push_str("$os=Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory");
@@ -1046,45 +1046,45 @@ fn build_windows_sample_command(
     }
     if include_system_info && config.system {
         script.push_str(concat!(
-            "Write-Output '===SYSTEM_INFO===';",
+            "'===SYSTEM_INFO===';",
             "if($os){",
-            "Write-Output ('system_name'+[char]9+$os.Caption);",
-            "Write-Output ('system_version'+[char]9+($os.Version+' (Build '+$os.BuildNumber+')'));",
-            "Write-Output ('architecture'+[char]9+$os.OSArchitecture);",
+            "('system_name'+$t+$os.Caption);",
+            "('system_version'+$t+($os.Version+' (Build '+$os.BuildNumber+')'));",
+            "('architecture'+$t+$os.OSArchitecture);",
             "$boot=[DateTimeOffset]$os.LastBootUpTime;",
-            "Write-Output ('boot_time_ms'+[char]9+$boot.ToUnixTimeMilliseconds());",
+            "('boot_time_ms'+$t+$boot.ToUnixTimeMilliseconds());",
             "$uptime=[UInt64][Math]::Max(0,[Math]::Floor(((Get-Date)-$os.LastBootUpTime).TotalSeconds));",
-            "Write-Output ('uptime_seconds'+[char]9+$uptime);",
+            "('uptime_seconds'+$t+$uptime);",
             "};"
         ));
     }
     if config.system {
         script.push_str(concat!(
-            "Write-Output '===MEMINFO===';",
+            "'===MEMINFO===';",
             "if($os){",
-            "Write-Output ('MemTotal: '+$os.TotalVisibleMemorySize+' kB');",
-            "Write-Output ('MemAvailable: '+$os.FreePhysicalMemory+' kB');",
+            "('MemTotal: '+$os.TotalVisibleMemorySize+' kB');",
+            "('MemAvailable: '+$os.FreePhysicalMemory+' kB');",
             "$st=[UInt64]([Math]::Max(0,$os.TotalVirtualMemorySize-$os.TotalVisibleMemorySize));",
             "$sf=[UInt64]([Math]::Max(0,$os.FreeVirtualMemory-$os.FreePhysicalMemory));",
-            "Write-Output ('SwapTotal: '+$st+' kB');",
-            "Write-Output ('SwapFree: '+$sf+' kB');",
+            "('SwapTotal: '+$st+' kB');",
+            "('SwapFree: '+$sf+' kB');",
             "};",
-            "Write-Output '===NPROC===';",
+            "'===NPROC===';",
             "$cores=[int]$env:NUMBER_OF_PROCESSORS;",
             "if($cores){$cores};",
-            "Write-Output '===DISKS===';",
-            "Get-CimInstance Win32_LogicalDisk -Property DeviceID,Size,FreeSpace -Filter 'DriveType=3'|ForEach-Object{",
+            "'===DISKS===';",
+            "Get-CimInstance Win32_LogicalDisk -Property DeviceID,Size,FreeSpace -Filter 'DriveType=3'|%{",
             "$total=[UInt64]$_.Size;$free=[UInt64]$_.FreeSpace;$used=$total-$free;",
             "$pct=if($total -gt 0){[Math]::Round(($used*100)/$total,1)}else{0};",
-            "Write-Output ($_.DeviceID+[char]9+$used+[char]9+$total+[char]9+$pct)",
+            "($_.DeviceID+$t+$used+$t+$total+$t+$pct)",
             "};",
-            "Write-Output '===NETDEV===';",
+            "'===NETDEV===';",
             // Raw perf counters are cumulative totals like /proc/net/dev, so
             // the existing delta-based rate parser stays unchanged. The raw
             // class also avoids the ~5s cold provider activation that
             // Get-NetAdapterStatistics pays on every new shell.
-            "Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -Property Name,BytesReceivedPersec,BytesSentPersec|ForEach-Object{",
-            "Write-Output ($_.Name+': '+$_.BytesReceivedPersec+' 0 0 0 0 0 0 0 '+$_.BytesSentPersec)",
+            "Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -Property Name,BytesReceivedPersec,BytesSentPersec|%{",
+            "($_.Name+': '+$_.BytesReceivedPersec+' 0 0 0 0 0 0 0 '+$_.BytesSentPersec)",
             "};"
         ));
     }
@@ -1098,7 +1098,7 @@ fn build_windows_sample_command(
     }
     if config.gpu {
         script.push_str(concat!(
-            "Write-Output '===GPUS===';",
+            "'===GPUS===';",
             "$gpuControllers=@(Get-CimInstance Win32_VideoController -Property Name,AdapterRAM);",
             "$gpuMem=@{};$gpuUtil=@{};",
             // Missing or unsupported counters stay absent, rather than reporting an idle GPU.
@@ -1124,7 +1124,7 @@ fn build_windows_sample_command(
             "$total=if($gpu.AdapterRAM){[Math]::Round(([double]$gpu.AdapterRAM)/1MB)}else{''};",
             "$used=if($gpuMem.ContainsKey($i)){[Math]::Round(([double]$gpuMem[$i])/1MB)}else{''};",
             "$util=if($gpuUtil.ContainsKey($i)){[Math]::Min(100.0,[Math]::Round([double]$gpuUtil[$i],1))}else{''};",
-            "Write-Output (''+$i+','+$name+','+$util+','+$used+','+$total)",
+            "(''+$i+','+$name+','+$util+','+$used+','+$total)",
             "};"
         ));
     }
@@ -1142,7 +1142,7 @@ fn build_windows_sample_command(
             // alive, only without owners.
             "$procs=Get-Process -IncludeUserName;if(-not $procs){$procs=Get-Process;};",
             "$cpuStart=Get-Date;$cpuFirst=@{};",
-            "$procs|ForEach-Object{if($null -ne $_.CPU){$cpuFirst[[string]$_.Id]=$_.CPU}};",
+            "$procs|%{if($null -ne $_.CPU){$cpuFirst[[string]$_.Id]=$_.CPU}};",
         ));
         if config.system {
             // The process pass already sleeps for its CPU window; the total
@@ -1161,9 +1161,9 @@ fn build_windows_sample_command(
         // section ends at the next `===MARKER===` line, so a nested marker
         // inside TOPPROCS would cut the process rows off.
         script.push_str(concat!(
-            "Write-Output '===TOPPROCS===';",
+            "'===TOPPROCS===';",
             "$procs=Get-Process -IncludeUserName;if(-not $procs){$procs=Get-Process;};",
-            "$procs|Sort-Object WorkingSet64 -Descending|Select-Object -First 200|ForEach-Object{",
+            "$procs|Sort-Object WorkingSet64 -Descending|Select-Object -First 200|%{",
             "$user=if($_.UserName){[string]$_.UserName}else{''};",
             "$pct=if($memTotal -gt 0){[Math]::Round(($_.WorkingSet64*100)/$memTotal,1)}else{0};",
             "$cpuPrev=$cpuFirst[[string]$_.Id];",
@@ -1176,14 +1176,14 @@ fn build_windows_sample_command(
             // only lists live processes and Windows has no cheap per-process
             // state, so every row reports running; Task Manager shows no
             // state either.
-            "Write-Output (''+$_.Id+[char]9+''+[char]9+$user+[char]9+'R'+[char]9+$cpu+[char]9+$pct+[char]9+[Math]::Round($rss/1024)+[char]9+[Math]::Round($vsz/1024)+[char]9+$elapsed+[char]9+$_.ProcessName+[char]9+$_.Path)",
+            "(''+$_.Id+$t+''+$t+$user+$t+'R'+$t+$cpu+$t+$pct+$t+[Math]::Round($rss/1024)+$t+[Math]::Round($vsz/1024)+$t+$elapsed+$t+$_.ProcessName+$t+$_.Path)",
             "};"
         ));
     }
     if config.docker {
         script.push_str(&docker_sample_command("Windows"));
     }
-    script.push_str("Write-Output '===END===';");
+    script.push_str("'===END===';");
     // Keep quotes and variables intact through either cmd.exe or PowerShell. Encoding UTF-8
     // instead of UTF-16 leaves the full probe below cmd.exe's 8191-character command limit.
     use base64::Engine as _;

@@ -55,6 +55,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn coalesced_wakeups_still_notify_activity_without_draining_event_queue() {
+        let (listener, events) = local_event_channel();
+        let activity = events.activity_receiver();
+
+        listener.send_event(AlacEvent::Wakeup);
+        assert_eq!(
+            futures_util::FutureExt::now_or_never(activity.notified()),
+            Some(true)
+        );
+
+        // Snapshot observers and budget-limited drains may consume activity
+        // without draining `events` yet; subsequent wakeups must still signal
+        // activity while keeping the underlying event queue bounded to one Wakeup.
+        listener.send_event(AlacEvent::Wakeup);
+        assert_eq!(
+            futures_util::FutureExt::now_or_never(activity.notified()),
+            Some(true)
+        );
+        assert!(matches!(events.try_recv(), Ok(AlacEvent::Wakeup)));
+        assert!(events.try_recv().is_err());
+
+        listener.send_event(AlacEvent::Wakeup);
+        assert_eq!(
+            futures_util::FutureExt::now_or_never(activity.notified()),
+            Some(true)
+        );
+        assert!(matches!(events.try_recv(), Ok(AlacEvent::Wakeup)));
+    }
+
     #[cfg(unix)]
     async fn wait_for_pty_text(session: &LocalPtySession, expected: &str) {
         let activity = session.event_rx.activity_receiver();

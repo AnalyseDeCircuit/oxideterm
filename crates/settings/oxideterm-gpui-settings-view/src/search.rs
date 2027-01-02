@@ -1320,7 +1320,8 @@ fn settings_search_score(
         return None;
     }
 
-    // Prefer direct card-title matches while still allowing localized row labels and hints.
+    // Prefer direct card-title matches, then exact phrase matches within row
+    // labels or hints, before falling back to scattered multi-term matches.
     let score = if normalized_title == normalized_query {
         0
     } else if normalized_title.starts_with(normalized_query) {
@@ -1332,6 +1333,8 @@ fn settings_search_score(
         2
     } else if normalized_title.contains(normalized_query) {
         3
+    } else if normalized_haystack.contains(normalized_query) {
+        4
     } else {
         5
     };
