@@ -1597,6 +1597,11 @@ impl WorkspaceApp {
             tab_bar,
             tabs_in_titlebar,
             flush_active_leading_tab,
+            active_titlebar_tab_opening: tabs_in_titlebar.then(|| {
+                let tabs = self.main_window_tabs.clone();
+                Rc::new(move |cx: &App| tabs.read(cx).active_tab_opening_span())
+                    as Rc<dyn Fn(&App) -> Option<(f32, f32)>>
+            }),
             center: content,
             right_panel,
             right_rail,

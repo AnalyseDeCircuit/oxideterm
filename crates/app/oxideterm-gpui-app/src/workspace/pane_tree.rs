@@ -1637,6 +1637,8 @@ impl PaneHost for WorkspaceApp {
                     oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
                 } else if self.workbench_glass(window) {
                     self.glass_page(content)
+                } else if self.native_vibrancy_active() && self.is_main_window(window) {
+                    oxideterm_gpui_ui::surface::frosted_glass_page_surface(&self.tokens, content)
                 } else {
                     content
                 };

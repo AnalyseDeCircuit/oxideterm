@@ -1557,6 +1557,11 @@ impl Workspace {
             tab_bar,
             tabs_in_titlebar: merge_tabs,
             flush_active_leading_tab,
+            active_titlebar_tab_opening: merge_tabs.then(|| {
+                let strip = self.strip.clone();
+                std::rc::Rc::new(move |cx: &App| strip.read(cx).active_tab_opening_span())
+                    as std::rc::Rc<dyn Fn(&App) -> Option<(f32, f32)>>
+            }),
             overlays,
             environment: env,
         })

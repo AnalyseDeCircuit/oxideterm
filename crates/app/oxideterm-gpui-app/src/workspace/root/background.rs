@@ -354,13 +354,15 @@ impl WorkspaceApp {
         Some(self.render_workspace_background_layer(window_background, background, window, cx))
     }
 
+    pub(in crate::workspace) fn is_main_window(&self, window: &Window) -> bool {
+        self.window_registry
+            .handle_for_role(window_registry::WindowRole::Main)
+            .is_some_and(|main| main.window_id() == window.window_handle().window_id())
+    }
+
     pub(in crate::workspace) fn workbench_glass(&self, window: &Window) -> bool {
         // Detached windows have an opaque root and no native workbench backdrop.
-        self.workbench_glass_enabled()
-            && self
-                .window_registry
-                .handle_for_role(window_registry::WindowRole::Main)
-                .is_some_and(|main| main.window_id() == window.window_handle().window_id())
+        self.workbench_glass_enabled() && self.is_main_window(window)
     }
 
     pub(in crate::workspace) fn glass_page(&self, content: AnyElement) -> AnyElement {
@@ -391,6 +393,11 @@ impl WorkspaceApp {
             oxideterm_gpui_ui::surface::tab_canvas_surface(&self.tokens, content)
         } else if self.workbench_glass(window) {
             self.glass_page(content)
+        } else if self.native_vibrancy_active() && self.is_main_window(window) {
+            // On macOS native vibrancy without in-app frosted glass, workspace-root
+            // already paints `window_vibrancy_tint_alpha`. Budget nested cards and
+            // grids (such as DataGrid and editors) without stacking a second base tint.
+            oxideterm_gpui_ui::surface::frosted_glass_page_surface(&self.tokens, content)
         } else {
             content
         };

@@ -131,6 +131,7 @@ pub struct MeasuredTabStrip {
     scrollbar_grab: Option<f32>,
     content_width: f32,
     painted_layout: Option<Rc<TabStripLayout>>,
+    painted_active: Option<(TabId, f32, f32)>,
 }
 
 impl MeasuredTabStrip {
@@ -146,6 +147,7 @@ impl MeasuredTabStrip {
             scrollbar_grab: None,
             content_width: 0.,
             painted_layout: None,
+            painted_active: None,
             content_drop: None,
         }
     }
@@ -154,6 +156,31 @@ impl MeasuredTabStrip {
     pub fn leading_edge_settled(&self) -> bool {
         let scroll_x = f32::from(-self.state.scroll_handle.offset().x);
         scroll_x <= 1.0 && !self.state.drag.as_ref().is_some_and(|drag| drag.active)
+    }
+
+    /// Visible interior horizontal span `(left, right)` of the active tab in
+    /// window coordinates (excluding the tab's own 1px left/right borders and
+    /// clipped to the strip viewport), used to open the workbench top rim
+    /// cleanly beneath a merged titlebar tab.
+    pub fn active_tab_opening_span(&self) -> Option<(f32, f32)> {
+        if self.state.drag.as_ref().is_some_and(|drag| drag.active) {
+            return None;
+        }
+        let (active_id, left_gutter, right_gutter) = self.painted_active?;
+        let viewport = self.state.scroll_handle.bounds();
+        if viewport.size.width <= px(0.0) {
+            return None;
+        }
+        let layout = self.painted_layout.as_ref()?;
+        let tab = layout.bounds(active_id)?;
+        let scroll_x = f32::from(self.state.scroll_handle.offset().x);
+        let vp_left = f32::from(viewport.origin.x);
+        let vp_right = f32::from(viewport.right());
+        let tab_left = vp_left + tab.start + left_gutter + scroll_x;
+        let tab_right = vp_left + tab.end - right_gutter + scroll_x;
+        let open_left = (tab_left + 1.0).max(vp_left);
+        let open_right = (tab_right - 1.0).min(vp_right);
+        (open_right > open_left).then_some((open_left, open_right))
     }
 
     pub fn live_tab_at(&self, position: Point<Pixels>) -> Option<TabId> {
@@ -480,6 +507,7 @@ impl Render for MeasuredTabStrip {
         let layout = Rc::new(frame.layout);
         self.content_width = layout.content_width();
         self.painted_layout = Some(layout.clone());
+        self.painted_active = None;
         self.state.advance_edge_scroll(&layout, window, cx);
         let tokens = frame.tokens;
         let theme = tokens.ui;
@@ -508,12 +536,6 @@ impl Render for MeasuredTabStrip {
             .items_center()
             .relative()
             .overflow_hidden()
-            .when_some(
-                (!joins_canvas)
-                    .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                    .flatten(),
-                |bar, radius| bar.backdrop_blur(radius),
-            )
             .bg(bar_background)
             // Keep a quiet hairline below sheet-mounted tabs, or the chrome seam
             // beneath classic / Zen / fallback chrome tabs; omit when merged into the titlebar.
@@ -658,6 +680,15 @@ impl Render for MeasuredTabStrip {
                 continue;
             }
             let active = frame.active == Some(tab_id);
+            if active {
+                let left_gutter = if modern && !(in_titlebar && item_index == 0) {
+                    1.0
+                } else {
+                    0.0
+                };
+                let right_gutter = if modern { 1.0 } else { 0.0 };
+                self.painted_active = Some((tab_id, left_gutter, right_gutter));
+            }
             let has_bell_highlight = visual.bell;
             let show_reconnect_progress = visual.status.is_some();
             let current_visible_index = visible_tab_index;
@@ -688,7 +719,26 @@ impl Render for MeasuredTabStrip {
             } else {
                 (sheet_radius - 4.0).max(8.0)
             };
-            let modern_tab_bg = if joins_canvas {
+            let modern_tab_bg = if frame.translucent {
+                if joins_canvas {
+                    if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+                        oxideterm_gpui_ui::surface::in_app_frosted_glass_canvas_background(&tokens)
+                    } else {
+                        frame.active_background
+                    }
+                } else {
+                    let base = if theme.is_light() {
+                        theme.bg_card
+                    } else {
+                        theme.bg_elevated
+                    };
+                    let alpha = ((oxideterm_gpui_ui::surface::glass_panel_opacity(&tokens) + 0.12)
+                        .clamp(0.24, 0.92)
+                        * 255.0)
+                        .round() as u32;
+                    oxideterm_gpui_ui::surface::color_with_alpha(base, alpha)
+                }
+            } else if joins_canvas {
                 rgb(theme.bg)
             } else if theme.is_light() {
                 rgb(theme.bg_card)
@@ -705,17 +755,20 @@ impl Render for MeasuredTabStrip {
             // Fill the full 34px strip height with top-rounded modern tabs that
             // connect seamlessly down into the workbench sheet below.
             let modern_active_backdrop = (modern && active).then(|| {
-                oxideterm_gpui_ui::surface::opaque_control_surface(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded_t(px(modern_tab_radius))
-                        .border_t_1()
-                        .border_l_1()
-                        .border_r_1()
-                        .border_color(modern_tab_border)
-                        .bg(modern_tab_bg),
-                )
+                let surface = div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_t(px(modern_tab_radius))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(modern_tab_border)
+                    .bg(modern_tab_bg);
+                if frame.translucent {
+                    surface.into_any_element()
+                } else {
+                    oxideterm_gpui_ui::surface::opaque_control_surface(surface)
+                }
             });
             let tab_element = oxideterm_gpui_ui::tab_a11y(
                 div().id(("workspace-tab", tab_id.0)),

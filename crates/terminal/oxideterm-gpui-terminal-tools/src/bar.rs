@@ -188,7 +188,14 @@ impl BarView {
         } else {
             self.i18n.t("terminal.recording.title")
         };
-        let mut bar = toolbar::toolbar_base(self.background, self.border);
+        let mut bar = if self.tokens.is_modern_shell() {
+            // The enclosing Modern floating dock card owns the unified glass
+            // fill and outer border; keep the toolbar row itself transparent so
+            // alpha never stacks over `modern_floating_dock_background`.
+            toolbar::toolbar_base(rgba(0x00000000), rgba(0x00000000))
+        } else {
+            toolbar::toolbar_base(self.background, self.border)
+        };
         for overlay in overlays.into_iter().flatten() {
             bar = bar.child(overlay);
         }

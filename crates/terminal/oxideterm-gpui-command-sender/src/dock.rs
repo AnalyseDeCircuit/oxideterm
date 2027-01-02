@@ -131,6 +131,14 @@ pub fn compact_submit_button(
         .into_any_element()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DockGutterBackdrop {
+    Opaque,
+    Wallpaper,
+    FrostedGlass,
+    Transparent,
+}
+
 #[derive(Clone)]
 pub struct DockMeasurements {
     panel_available_height: Rc<Cell<f32>>,
@@ -155,7 +163,7 @@ impl DockMeasurements {
     pub fn stack(
         &self,
         tokens: &ThemeTokens,
-        has_window_background: bool,
+        backdrop: DockGutterBackdrop,
         quick_bar: Option<AnyElement>,
         toolbar: AnyElement,
         drawer: AnyElement,
@@ -222,15 +230,22 @@ impl DockMeasurements {
                 }
             });
         if modern {
-            // Match the terminal canvas background (and its wallpaper scrim alpha
-            // when a window background image is active) so no two-tone seam appears
+            // Match the terminal canvas background across wallpaper scrims,
+            // frosted glass, and native vibrancy so no opaque seam appears
             // between the terminal viewport and the floating dock gutter.
-            let gutter_bg: Hsla = if has_window_background {
-                let alpha =
-                    (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-                rgba((tokens.terminal.background << 8) | alpha).into()
-            } else {
-                rgb(tokens.terminal.background).into()
+            let gutter_bg: Hsla = match backdrop {
+                DockGutterBackdrop::Wallpaper => {
+                    let alpha = (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0)
+                        .round() as u32;
+                    rgba((tokens.terminal.background << 8) | alpha).into()
+                }
+                DockGutterBackdrop::FrostedGlass => oxideterm_gpui_ui::surface::glass_canvas_tint(
+                    tokens,
+                    tokens.terminal.background,
+                )
+                .into(),
+                DockGutterBackdrop::Transparent => rgba(0x00000000).into(),
+                DockGutterBackdrop::Opaque => rgb(tokens.terminal.background).into(),
             };
             div()
                 .w_full()

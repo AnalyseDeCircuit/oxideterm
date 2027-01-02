@@ -275,7 +275,11 @@ impl ConnectionCanvasView {
                 } else {
                     theme.bg_panel
                 }) << 8)
-                    | if frame.has_background { 0xd8 } else { 0xee },
+                    | if frame.has_background {
+                        oxideterm_gpui_ui::theme_glass_card_background_alpha(&frame.tokens)
+                    } else {
+                        0xee
+                    },
             ))
             .when(modern, |el| {
                 el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
@@ -334,7 +338,11 @@ impl ConnectionCanvasView {
                 } else {
                     theme.bg_panel
                 }) << 8)
-                    | if frame.has_background { 0xd8 } else { 0xee },
+                    | if frame.has_background {
+                        oxideterm_gpui_ui::theme_glass_card_background_alpha(&frame.tokens)
+                    } else {
+                        0xee
+                    },
             ))
             .when(modern, |el| {
                 el.shadow(oxideterm_gpui_ui::surface::modern_pill_shadow(
@@ -478,7 +486,11 @@ impl ConnectionCanvasView {
                         } else {
                             theme.bg_panel
                         }) << 8)
-                            | if frame.has_background { 0xd8 } else { 0xf4 },
+                            | if frame.has_background {
+                                oxideterm_gpui_ui::theme_glass_card_background_alpha(&frame.tokens)
+                            } else {
+                                0xf4
+                            },
                     ))
                     .when(modern, |el| {
                         el.shadow(oxideterm_gpui_ui::surface::modern_sheet_shadow(

@@ -2,8 +2,9 @@ use crate::{ShellContent, host::FrameSource};
 #[cfg(test)]
 mod tests;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, FocusHandle, Focusable, MouseButton, Window, div,
-    prelude::*, px,
+    AnyElement, App, BorderStyle, Bounds, ContentMask, Context, Corners, CursorStyle, Edges,
+    FocusHandle, Focusable, MouseButton, Window, canvas, div, point, prelude::*, px, quad, size,
+    transparent_black,
 };
 
 /// Shared Modern workbench sheet outer border and internal split hairline,
@@ -219,7 +220,9 @@ impl Render for WorkspaceShell {
         let center = if use_sheet {
             let (sheet_border, internal_seam) =
                 modern_sheet_border_and_seam(&env.tokens, solid_chrome);
-            // Composite only the exposed hairlines over glass, not the entire sheet.
+            // Internal split wrappers inset their child via a 1px border, so composite
+            // only those exposed hairlines over glass; the outer sheet rim paints on top
+            // of the full-bleed clipped sheet instead.
             let tint_line = |line: gpui::Rgba| {
                 let Some(tint) = glass_tint else {
                     return line;
@@ -233,7 +236,6 @@ impl Render for WorkspaceShell {
                     a: alpha,
                 }
             };
-            let sheet_border = tint_line(sheet_border);
             let internal_seam = tint_line(internal_seam);
             // Frame the active canvas and docked context panel (AI / Host Tools)
             // inside one cohesive GPU-clipped rounded workbench sheet over the
@@ -260,22 +262,12 @@ impl Render for WorkspaceShell {
                 // unless the active first tab sits flush above it and absorbs
                 // that corner into one continuous vertical left edge.
                 .when(round_left, |sheet| {
-                    sheet
-                        .rounded_tl(px(sheet_radius))
-                        .clip_rounded()
-                        .border_l_1()
-                })
-                .when(nav_on_left && slots.flush_active_leading_tab, |sheet| {
-                    sheet.border_l_1()
+                    sheet.rounded_tl(px(sheet_radius)).clip_rounded()
                 })
                 .when(nav_on_right, |sheet| {
-                    sheet
-                        .rounded_tr(px(sheet_radius))
-                        .clip_rounded()
-                        .border_r_1()
+                    sheet.rounded_tr(px(sheet_radius)).clip_rounded()
                 })
                 .when(solid_chrome, |sheet| sheet.bg(sheet_bg))
-                .border_color(sheet_border)
                 .when_some(chrome(sheet_left_rail), |sheet, rail| {
                     sheet.child(
                         div()
@@ -317,6 +309,94 @@ impl Render for WorkspaceShell {
                             .child(rail),
                     )
                 });
+            let top_border = env.titlebar_visible;
+            let tabs_in_titlebar = slots.tabs_in_titlebar;
+            let active_tab_opening = slots.active_titlebar_tab_opening;
+            let sheet_rim = (top_border || nav_on_left || nav_on_right).then(|| {
+                // Paint the outer sheet rim outside `.clip_rounded()` so it is antialiased
+                // once on top of the full-bleed sheet with uniform left/top (or right/top)
+                // corner stroke width, opening cleanly beneath any merged active titlebar tab.
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let border_widths = Edges {
+                            top: if top_border { px(1.0) } else { px(0.0) },
+                            left: if nav_on_left { px(1.0) } else { px(0.0) },
+                            right: if nav_on_right { px(1.0) } else { px(0.0) },
+                            bottom: px(0.0),
+                        };
+                        let corner_radii = Corners {
+                            top_left: if round_left {
+                                px(sheet_radius)
+                            } else {
+                                px(0.0)
+                            },
+                            top_right: if nav_on_right {
+                                px(sheet_radius)
+                            } else {
+                                px(0.0)
+                            },
+                            bottom_right: px(0.0),
+                            bottom_left: px(0.0),
+                        };
+                        let rim_quad = quad(
+                            bounds,
+                            corner_radii,
+                            transparent_black(),
+                            border_widths,
+                            sheet_border,
+                            BorderStyle::Solid,
+                        );
+                        let opening = if top_border && tabs_in_titlebar {
+                            active_tab_opening.as_ref().and_then(|lookup| lookup(cx))
+                        } else {
+                            None
+                        };
+                        let Some((open_left, open_right)) = opening else {
+                            window.paint_quad(rim_quad);
+                            return;
+                        };
+                        let left = f32::from(bounds.left());
+                        let right = f32::from(bounds.right());
+                        let top = f32::from(bounds.top());
+                        let bottom = f32::from(bounds.bottom());
+                        let height = (bottom - top).max(0.0);
+                        // Leave a 1px-tall opening strictly inside the active tab's own
+                        // left/right 1px borders while preserving the sheet's vertical edge.
+                        let min_gap_left = left + if nav_on_left { 1.0 } else { 0.0 };
+                        let max_gap_right = right - if nav_on_right { 1.0 } else { 0.0 };
+                        let gap_left = open_left.max(min_gap_left);
+                        let gap_right = open_right.min(max_gap_right);
+                        if gap_left >= gap_right {
+                            window.paint_quad(rim_quad);
+                            return;
+                        }
+                        let parent_mask = window.content_mask().bounds;
+                        let mut paint_region = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                            if x1 <= x0 || y1 <= y0 {
+                                return;
+                            }
+                            let region =
+                                Bounds::new(point(px(x0), px(y0)), size(px(x1 - x0), px(y1 - y0)))
+                                    .intersect(&parent_mask);
+                            if region.is_empty() {
+                                return;
+                            }
+                            window.with_content_mask(
+                                Some(ContentMask { bounds: region }),
+                                |window| window.paint_quad(rim_quad.clone()),
+                            );
+                        };
+                        paint_region(left, top, gap_left, bottom);
+                        paint_region(gap_right, top, right, bottom);
+                        if (round_left || nav_on_right) && height > 1.0 {
+                            paint_region(gap_left, top + 1.0, gap_right, bottom);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+            });
             div()
                 .flex_1()
                 .min_w(px(env.tokens.metrics.min_main_width))
@@ -330,10 +410,15 @@ impl Render for WorkspaceShell {
                     !solid_chrome && (round_left || nav_on_right) && sheet_radius > 0.,
                     |gutter| {
                         // Extend the rail tint only outside the clipped sheet. A negative
-                        // spread makes a rounded hole; offset it to pin the hole's outer
-                        // corner to the sheet, keeping the other three edges out of view.
+                        // spread makes a rounded hole; offset it slightly inward (scaled by
+                        // opacity) so SOURCE_OVER compositing with the clipped sheet does not
+                        // open a sub-pixel bright conflation seam along the rounded arc.
                         let radius = px(sheet_radius);
-                        let dx = if round_left { radius } else { -radius };
+                        let alpha = env.chrome_background.a.clamp(0.0, 1.0);
+                        let scale = window.scale_factor().max(1.0);
+                        let seam_overlap = px((0.65 * alpha * alpha / (2.0 - alpha)) / scale);
+                        let offset = radius + seam_overlap;
+                        let dx = if round_left { offset } else { -offset };
                         gutter.child(
                             div()
                                 .absolute()
@@ -342,7 +427,7 @@ impl Render for WorkspaceShell {
                                 .when(nav_on_right, |corner| corner.right_0())
                                 .size(radius * 2.)
                                 .shadow(vec![
-                                    gpui::BoxShadow::new(dx, radius, env.chrome_background.into())
+                                    gpui::BoxShadow::new(dx, offset, env.chrome_background.into())
                                         .spread_radius(-radius)
                                         .inset(),
                                 ]),
@@ -350,6 +435,7 @@ impl Render for WorkspaceShell {
                     },
                 )
                 .child(sheet)
+                .children(sheet_rim)
         } else {
             div()
                 .flex_1()

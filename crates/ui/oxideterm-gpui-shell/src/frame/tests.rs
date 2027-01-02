@@ -47,6 +47,10 @@ fn modern_sheet_clips_the_canvas_at_the_navigation_edge(cx: &mut TestAppContext)
                     tab_bar: None,
                     tabs_in_titlebar: true,
                     flush_active_leading_tab: flush,
+                    active_titlebar_tab_opening: flush.then(|| {
+                        std::rc::Rc::new(|_: &App| Some((41.0_f32, 159.0_f32)))
+                            as std::rc::Rc<dyn Fn(&App) -> Option<(f32, f32)>>
+                    }),
                     center: oxideterm_gpui_ui::surface::tab_canvas_surface(&tokens, content),
                     right_panel: Default::default(),
                     right_rail: right.then(rail),
@@ -77,8 +81,10 @@ fn modern_sheet_clips_the_canvas_at_the_navigation_edge(cx: &mut TestAppContext)
                 let outer = img.get_pixel(x(rail_x + 2), top);
                 let rail = img.get_pixel(x(rail_x - 3), top);
                 let inner = img.get_pixel(x(rail_x + 2), top + 64);
+                let top_rim = img.get_pixel(x(rail_x + (180. * w.scale_factor()) as u32), top);
                 assert_ne!(rail, inner);
                 assert_eq!(outer, if flush { inner } else { rail });
+                assert_ne!(top_rim, inner);
             }
             if flush {
                 assert!(layers.is_empty());

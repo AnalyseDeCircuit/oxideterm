@@ -1828,12 +1828,6 @@ impl WorkspaceApp {
             .items_center()
             .border_b_1()
             .border_color(self.workspace_chrome_divider())
-            .when_some(
-                (!self.window_background_active())
-                    .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                    .flatten(),
-                |bar, radius| bar.backdrop_blur(radius),
-            )
             .bg(titlebar_bg)
             // Linux controls must begin at the configured edge; keep the
             // existing traffic-light/title inset on the other desktop shells.

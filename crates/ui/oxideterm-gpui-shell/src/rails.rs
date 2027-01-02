@@ -898,12 +898,6 @@ impl WorkspaceRails {
             .w_full()
             .min_w_0()
             .h(px(env.tokens.metrics.tabbar_height))
-            .when_some(
-                (env.zen_mode || fallback)
-                    .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                    .flatten(),
-                |row, radius| row.backdrop_blur(radius),
-            )
             .when(first, |row| {
                 row.when(env.tab_leading_inset > 0., |row| {
                     // Extend tabbar chrome and bottom hairline under macOS traffic lights.
@@ -1505,11 +1499,9 @@ pub fn activity_rail<H: ShellHost>(
         .flex_col()
         .items_center()
         .when(!floating, |bar| {
-            bar.when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(16.),
-                |bar, radius| bar.backdrop_blur(radius),
-            )
-            .capture_any_mouse_down(
+            // Docked icon rails sit over OS vibrancy or an already-blurred wallpaper;
+            // adding backdrop_blur here only bleeds the adjacent titlebar downward.
+            bar.capture_any_mouse_down(
                 cx.listener(|host, _, w, cx| host.request(ShellRequest::DismissOverlay, w, cx)),
             )
             .child(rail_panel_toggle(side, panel_open, env, cx))

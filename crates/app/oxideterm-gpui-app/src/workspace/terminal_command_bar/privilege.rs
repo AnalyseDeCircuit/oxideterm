@@ -996,9 +996,18 @@ impl WorkspaceApp {
             .command_bar
             .quick_bar_enabled
             .then(|| self.render_terminal_quick_bar(window, cx));
+        let dock_backdrop = if self.window_background_preferences().is_some() {
+            oxideterm_gpui_command_sender::dock::DockGutterBackdrop::Wallpaper
+        } else if self.workbench_glass(window) {
+            oxideterm_gpui_command_sender::dock::DockGutterBackdrop::FrostedGlass
+        } else if self.native_vibrancy_active() {
+            oxideterm_gpui_command_sender::dock::DockGutterBackdrop::Transparent
+        } else {
+            oxideterm_gpui_command_sender::dock::DockGutterBackdrop::Opaque
+        };
         let bottom_dock = measurements.stack(
             &self.tokens,
-            self.window_background_preferences().is_some(),
+            dock_backdrop,
             quick_bar,
             self.render_terminal_command_bar(window, cx),
             self.render_terminal_quick_commands_panel(cx),

@@ -554,7 +554,11 @@ impl Render for WebSender {
         self.measurements
             .stack(
                 &tokens,
-                has_background,
+                if has_background {
+                    oxideterm_gpui_command_sender::dock::DockGutterBackdrop::Wallpaper
+                } else {
+                    oxideterm_gpui_command_sender::dock::DockGutterBackdrop::Opaque
+                },
                 quick_bar,
                 self.anchor_directory_panel(toolbar, cx),
                 drawer,

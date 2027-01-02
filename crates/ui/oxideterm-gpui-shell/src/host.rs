@@ -2,6 +2,7 @@ use crate::{RailElements, RailSide, SidebarSection};
 use gpui::{AnyElement, App, Context, Div, Pixels, Point, Rgba, Stateful, Window, prelude::*};
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
+use std::rc::Rc;
 
 pub enum ShellRequest {
     CustomizeToolbar(crate::toolbar_menu::Area, Point<Pixels>),
@@ -57,6 +58,10 @@ pub struct ShellFrameSlots {
     /// the docked left sidebar edge so the workbench sheet merges seamlessly
     /// beneath it without a curved top-left corner gap.
     pub flush_active_leading_tab: bool,
+    /// Optional paint-time lookup for the active titlebar tab's visible interior
+    /// opening `(left, right)` in window coordinates (excluding the tab's own 1px
+    /// left/right borders) so the Modern sheet's top 1px border opens cleanly beneath it.
+    pub active_titlebar_tab_opening: Option<Rc<dyn Fn(&App) -> Option<(f32, f32)>>>,
     pub center: AnyElement,
     pub right_panel: RailElements,
     pub right_rail: Option<AnyElement>,

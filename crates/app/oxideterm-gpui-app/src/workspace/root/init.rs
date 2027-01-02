@@ -1940,6 +1940,7 @@ impl WorkspaceApp {
                 .terminal_background_preferences(background_key)
                 .is_some()
             || self.workbench_glass_enabled()
+            || self.native_vibrancy_active()
     }
 
     pub(in crate::workspace) fn workspace_chrome_divider(&self) -> Rgba {

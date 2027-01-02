@@ -401,9 +401,9 @@ impl WorkspaceApp {
             style,
             background: self.workspace_chrome_background(titlebar_bg),
             divider: self.workspace_chrome_divider(),
-            blur: (!self.window_background_active())
-                .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                .flatten(),
+            // The docked titlebar has no GPUI content behind it (OS vibrancy or
+            // already-blurred wallpaper sits underneath).
+            blur: None,
             actions_on_left,
             dark_scheme: scheme.map(oxideterm_settings::AppearanceScheme::is_dark),
             left_controls,

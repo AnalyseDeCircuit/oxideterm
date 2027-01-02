@@ -715,6 +715,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_background = has_background
+            || self.native_vibrancy_active()
             || (cfg!(target_os = "macos") && oxideterm_gpui_ui::in_app_frosted_glass_enabled());
         let settings = self.settings_store.settings();
         let recent = welcome_recent_connections(&self.connection_store, RECENT_CONNECTION_LIMIT);

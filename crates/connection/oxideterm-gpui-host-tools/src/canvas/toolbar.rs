@@ -151,10 +151,11 @@ impl ConnectionCanvasView {
             } else {
                 rgb(theme.border)
             })
-            .bg(rgba(
-                ((if modern { theme.bg } else { theme.bg_panel }) << 8)
-                    | if has_background { 0xd0 } else { 0xff },
-            ))
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(if modern { theme.bg } else { theme.bg_panel })
+            })
             .flex()
             .items_center()
             .justify_between()

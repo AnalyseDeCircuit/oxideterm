@@ -64,12 +64,6 @@ pub fn panel(
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .when_some(
-                    (background.a > 0.0)
-                        .then(|| oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0))
-                        .flatten(),
-                    |region, radius| region.backdrop_blur(radius),
-                )
                 .child(
                     header
                         .w_full()
