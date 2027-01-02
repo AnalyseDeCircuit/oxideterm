@@ -76,8 +76,10 @@ pub(crate) fn parse(
 ) -> Result<tree_sitter::Tree, SyntaxError> {
     loop {
         checkpoint(work)?;
+        let paused = std::cell::Cell::new(false);
         let mut pause = |_: &tree_sitter::ParseState| {
             if work.is_some_and(SyntaxWork::should_pause) {
+                paused.set(true);
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -90,8 +92,10 @@ pub(crate) fn parse(
         ) {
             return Ok(tree);
         }
-        if work.is_none() {
-            return Err(SyntaxError::ParseCancelled);
+        if !paused.get() {
+            return Err(SyntaxError::Plugin(
+                "Syntax parser failed to produce a tree".into(),
+            ));
         }
     }
 }

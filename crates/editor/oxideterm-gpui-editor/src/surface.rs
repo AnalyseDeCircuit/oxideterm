@@ -471,6 +471,7 @@ pub struct TextEditorView {
     language_path: Option<std::path::PathBuf>,
     language_fallback: Option<LanguageId>,
     plugin_grammar: Option<Arc<oxideterm_editor_syntax::PluginGrammar>>,
+    embedded_grammars: Option<Arc<oxideterm_editor_syntax::EmbeddedGrammars>>,
     _language_subscription: gpui::Subscription,
     language_notice_tokens: ThemeTokens,
     syntax: Option<SyntaxSession>,
@@ -586,12 +587,23 @@ impl TextEditorView {
                         .and_then(|plugins| plugins.grammars.get(id))
                         .cloned()
                 });
+                let next_embedded = (this.language == Some(LanguageId::Markdown))
+                    .then(|| {
+                        cx.try_global::<crate::EditorLanguagePlugins>()
+                            .map(|plugins| Arc::clone(&plugins.grammars))
+                    })
+                    .flatten();
                 let changed = match (&this.plugin_grammar, &next) {
                     (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
                     (None, None) => false,
                     _ => true,
                 };
-                if language_changed || changed {
+                let embedded_changed = match (&this.embedded_grammars, &next_embedded) {
+                    (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+                    (None, None) => false,
+                    _ => true,
+                };
+                if language_changed || changed || embedded_changed {
                     this.request_syntax(None, true, cx);
                     this.refresh_foldable_ranges();
                 }
@@ -627,6 +639,7 @@ impl TextEditorView {
             language_path: None,
             language_fallback: None,
             plugin_grammar: None,
+            embedded_grammars: None,
             _language_subscription: language_subscription,
             language_notice_tokens: *tokens,
             highlight_spans: HighlightCache::default(),

@@ -285,7 +285,7 @@ fn syntax_for_tauri_language<'a>(
         "docker" | "dockerfile" => &["Dockerfile", "sh", "Shell-Unix-Generic"],
         "makefile" | "make" | "mk" => &["Makefile", "sh", "Shell-Unix-Generic"],
         "markdown" | "md" | "mdx" => &["md", "Markdown"],
-        "latex" | "tex" => &["tex", "LaTeX"],
+        "latex" | "tex" | "math" | "katex" => &["tex", "LaTeX"],
         "gitignore" => &["gitignore", "Git Ignore"],
         "bash" | "zsh" | "sh" | "shell" | "shellscript" | "console" | "terminal" | "fish" => {
             &["sh", "Shell-Unix-Generic", "Bourne Again Shell (bash)"]
@@ -410,6 +410,8 @@ mod tests {
             ("jsonc", "{\"enabled\": true}\n"),
             ("sql", "SELECT id FROM users WHERE active = 1;\n"),
             ("diff", "+added line\n-removed line\n"),
+            ("math", "\\frac{1}{2} + \\sum_{i=1}^{n} x_i\n"),
+            ("katex", "E = mc^2\n"),
         ] {
             let (text, runs) = highlight_code_for_theme(lang, snippet, &dark, &opts)
                 .unwrap_or_else(|| panic!("expected syntax highlighting for alias {lang}"));

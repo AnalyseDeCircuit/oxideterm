@@ -23,6 +23,8 @@ mod indent_index;
 mod injections;
 mod language;
 #[cfg(not(target_family = "wasm"))]
+mod markdown_embed;
+#[cfg(not(target_family = "wasm"))]
 mod plugin;
 #[cfg(not(target_family = "wasm"))]
 mod queries;
@@ -54,6 +56,8 @@ pub use edit::{SyntaxChange, SyntaxEdit};
 pub use error::SyntaxError;
 pub use language::{LanguageId, SUPPORTED_LANGUAGES};
 #[cfg(not(target_family = "wasm"))]
+pub use markdown_embed::EmbeddedGrammars;
+#[cfg(not(target_family = "wasm"))]
 pub use plugin::{PluginGrammar, PluginGrammarInjectionSource, PluginGrammarSource};
 #[cfg(not(target_family = "wasm"))]
 pub use session::SyntaxSession;
@@ -63,8 +67,8 @@ pub use structure::StructureCache;
 pub use types::{BracketPair, FoldRange, HighlightSpan, IndentGuide, SyntaxScope};
 #[cfg(target_family = "wasm")]
 pub use wasm_stub::{
-    HighlightCache, PluginGrammar, PluginGrammarInjectionSource, PluginGrammarSource,
-    StructureCache, SyntaxSession,
+    EmbeddedGrammars, HighlightCache, PluginGrammar, PluginGrammarInjectionSource,
+    PluginGrammarSource, StructureCache, SyntaxSession,
 };
 pub use work::SyntaxWork;
 

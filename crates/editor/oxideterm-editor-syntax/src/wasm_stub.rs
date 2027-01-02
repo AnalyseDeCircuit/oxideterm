@@ -7,9 +7,11 @@
 //! semantic-highlighting callers degrade cleanly to plain text while keeping
 //! pure-Rust language detection and bracket matching available.
 
-use std::{ops::Range, path::PathBuf};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use oxideterm_editor_core::TextRange;
+
+pub type EmbeddedGrammars = HashMap<LanguageId, Arc<PluginGrammar>>;
 
 use crate::{
     BracketIndex, BracketPair, FoldRange, HighlightSpan, IndentGuide, LanguageId, SyntaxChange,
@@ -77,6 +79,8 @@ impl SyntaxSession {
     pub fn language_id(&self) -> LanguageId {
         self.language_id.clone()
     }
+
+    pub fn set_embedded_grammars(&mut self, _grammars: Option<Arc<EmbeddedGrammars>>) {}
 
     pub fn parse_plugin(
         _grammar: &PluginGrammar,

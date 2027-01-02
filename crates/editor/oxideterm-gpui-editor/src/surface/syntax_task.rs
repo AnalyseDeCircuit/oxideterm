@@ -13,6 +13,7 @@ pub(super) struct SyntaxRequest {
     version: u64,
     language: LanguageId,
     grammar: Option<Arc<oxideterm_editor_syntax::PluginGrammar>>,
+    embedded_grammars: Option<Arc<oxideterm_editor_syntax::EmbeddedGrammars>>,
     edit: Option<SyntaxEdit>,
     base_version: u64,
     removed_plain: bool,
@@ -147,6 +148,8 @@ impl TextEditorView {
         // Keep editing and bracket matching independent of native syntax workers.
         if cfg!(target_family = "wasm") || !self.render_cache_active {
             self.pending_syntax = None;
+            self.plugin_grammar = None;
+            self.embedded_grammars = None;
             drop(self.take_syntax_state());
             return;
         }
@@ -155,6 +158,12 @@ impl TextEditorView {
                 .and_then(|plugins| plugins.grammars.get(id))
                 .cloned()
         });
+        self.embedded_grammars = (self.language == Some(LanguageId::Markdown))
+            .then(|| {
+                cx.try_global::<crate::EditorLanguagePlugins>()
+                    .map(|plugins| Arc::clone(&plugins.grammars))
+            })
+            .flatten();
         let Some(language) = self.language.clone().filter(|language| {
             !self.is_large_file()
                 && (language.plugin_key().is_none()
@@ -195,6 +204,7 @@ impl TextEditorView {
             version: self.buffer.version(),
             language,
             grammar: self.plugin_grammar.clone(),
+            embedded_grammars: self.embedded_grammars.clone(),
             edit,
             reset,
             tab_size: self.settings.tab_size,
@@ -323,10 +333,16 @@ fn compute(
                 state.syntax = Some(if let Some(grammar) = &request.grammar {
                     SyntaxSession::parse_plugin(grammar, text, Some(work))?
                 } else {
-                    SyntaxSession::parse_controlled(request.language.clone(), text, Some(work))?
+                    let mut session =
+                        SyntaxSession::parse_controlled(request.language.clone(), text, Some(work))?;
+                    session.set_embedded_grammars(request.embedded_grammars.clone());
+                    session
                 });
                 None
             };
+        if let Some(syntax) = state.syntax.as_mut() {
+            syntax.set_embedded_grammars(request.embedded_grammars.clone());
+        }
         let syntax = state.syntax.as_ref().unwrap();
         state
             .highlights

@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, BorrowAppContext, Global, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Styled, div, px, rgb,
 };
-use oxideterm_editor_syntax::{LanguageId, PluginGrammar, PluginGrammarSource};
+use oxideterm_editor_syntax::{EmbeddedGrammars, LanguageId, PluginGrammar, PluginGrammarSource};
 use oxideterm_plugin_manifest::NativePluginLanguageDefinition;
 use oxideterm_theme::ThemeTokens;
 use std::path::Path;
@@ -28,7 +28,7 @@ pub struct EditorLanguageDefinition {
 
 #[derive(Default)]
 pub struct EditorLanguagePlugins {
-    pub(crate) grammars: HashMap<LanguageId, Arc<PluginGrammar>>,
+    pub(crate) grammars: Arc<EmbeddedGrammars>,
     pub(crate) definitions: HashMap<LanguageId, EditorLanguageDefinition>,
     pub(crate) dismissed: HashSet<LanguageId>,
     pub(crate) missing_label: String,
@@ -205,7 +205,7 @@ impl EditorLanguagePlugins {
             return;
         }
         let next = Self {
-            grammars,
+            grammars: Arc::new(grammars),
             definitions: registered,
             dismissed: previous
                 .map(|state| state.dismissed.clone())

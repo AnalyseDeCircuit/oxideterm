@@ -23,6 +23,8 @@ pub struct SyntaxSession {
     pub(crate) cache_owner: Arc<()>,
     pub(crate) revision: u64,
     pub(crate) injections: Vec<crate::injections::InjectionSyntax>,
+    pub(crate) embedded_grammars: Option<Arc<crate::markdown_embed::EmbeddedGrammars>>,
+    pub(crate) markdown_cache: Mutex<crate::markdown_embed::MarkdownEmbeddedCache>,
 }
 
 impl SyntaxSession {
@@ -54,7 +56,32 @@ impl SyntaxSession {
             cache_owner: Arc::new(()),
             revision: 0,
             injections: Vec::new(),
+            embedded_grammars: None,
+            markdown_cache: Mutex::default(),
         })
+    }
+
+    /// Configures the installed plugin grammar map used for Markdown embedded highlighting.
+    /// Changing the map clears cached embedded parsers and invalidates downstream highlight caches.
+    pub fn set_embedded_grammars(
+        &mut self,
+        grammars: Option<Arc<crate::markdown_embed::EmbeddedGrammars>>,
+    ) {
+        let same = match (&self.embedded_grammars, &grammars) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.embedded_grammars = grammars;
+        self.markdown_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.cache_owner = Arc::new(());
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn language_id(&self) -> LanguageId {
@@ -91,6 +118,8 @@ impl SyntaxSession {
             cache_owner: Arc::new(()),
             revision: 0,
             injections: Vec::new(),
+            embedded_grammars: None,
+            markdown_cache: Mutex::default(),
         };
         session.refresh_injections(source, None, work)?;
         Ok(session)
@@ -186,6 +215,8 @@ impl SyntaxSession {
             &self.tree,
             &self.queries.highlight,
             self.queries.markdown_inline.as_ref(),
+            self.embedded_grammars.as_deref(),
+            &self.markdown_cache,
             source,
             range.start.0..range.end.0,
             work,
@@ -247,7 +278,10 @@ impl LanguageQueries {
             injections: Vec::new(),
         })
     }
-    fn shared(language_id: &LanguageId, language: &Language) -> Result<Arc<Self>, SyntaxError> {
+    pub(crate) fn shared(
+        language_id: &LanguageId,
+        language: &Language,
+    ) -> Result<Arc<Self>, SyntaxError> {
         static QUERIES: OnceLock<Mutex<HashMap<LanguageId, Weak<LanguageQueries>>>> =
             OnceLock::new();
         let mut queries = QUERIES

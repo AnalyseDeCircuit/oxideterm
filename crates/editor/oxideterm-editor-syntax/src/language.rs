@@ -213,6 +213,62 @@ impl LanguageId {
         )
     }
 
+    /// Resolves a Markdown fenced code block info-string token (e.g. `rs`, `ts`, `html`, `vue`)
+    /// into its corresponding `LanguageId`, without implying that a plugin grammar is installed.
+    pub fn from_fence_token(info: &str) -> Option<Self> {
+        let token = info
+            .trim()
+            .split(|ch: char| ch.is_ascii_whitespace() || ch == ',' || ch == '{')
+            .next()?
+            .to_ascii_lowercase();
+        if token.is_empty() {
+            return None;
+        }
+        let resolved = match token.as_str() {
+            "bash" | "sh" | "shell" | "shellscript" | "console" | "terminal" => Self::Bash,
+            "zsh" => Self::Zsh,
+            "fish" => Self::Fish,
+            "powershell" | "ps1" | "pwsh" => Self::Powershell,
+            "c" => Self::C,
+            "c++" | "cpp" | "cxx" | "cc" | "hpp" | "hxx" | "h" => Self::Cpp,
+            "cs" | "csharp" | "c#" => Self::CSharp,
+            "cmake" => Self::CMake,
+            "css" | "scss" | "less" => Self::Css,
+            "diff" | "patch" => Self::Diff,
+            "docker" | "dockerfile" => Self::Dockerfile,
+            "elixir" | "ex" | "exs" => Self::Elixir,
+            "go" | "golang" => Self::Go,
+            "hcl" | "tf" | "terraform" => Self::Hcl,
+            "html" | "htm" | "svg" => Self::Html,
+            "java" => Self::Java,
+            "js" | "javascript" | "mjs" | "cjs" | "jsx" => Self::Javascript,
+            "json" | "jsonc" | "jsonl" => Self::Json,
+            "lisp" | "commonlisp" | "cl" => Self::Lisp,
+            "lua" => Self::Lua,
+            "make" | "makefile" | "mk" => Self::Make,
+            "markdown" | "md" | "mdx" => Self::Markdown,
+            "nginx" => Self::Nginx,
+            "objc" | "objective-c" | "objectivec" => Self::ObjectiveC,
+            "perl" | "pl" => Self::Perl,
+            "php" => Self::Php,
+            "proto" | "protobuf" => Self::Protobuf,
+            "py" | "python" | "python3" => Self::Python,
+            "r" => Self::R,
+            "rb" | "ruby" => Self::Ruby,
+            "rs" | "rust" => Self::Rust,
+            "scala" => Self::Scala,
+            "sql" | "sqlite" | "mysql" | "postgres" | "postgresql" => Self::Sql,
+            "swift" => Self::Swift,
+            "toml" => Self::Toml,
+            "tsx" => Self::Tsx,
+            "ts" | "typescript" | "mts" | "cts" => Self::TypeScript,
+            "yaml" | "yml" => Self::Yaml,
+            "zig" => Self::Zig,
+            other => return Self::from_plugin_key(other),
+        };
+        Some(resolved)
+    }
+
     pub fn display_name(&self) -> &str {
         if let Some(name) = self.plugin_display_name() {
             return name;

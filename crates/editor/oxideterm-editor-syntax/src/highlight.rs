@@ -11,11 +11,10 @@ use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator,
 
 use crate::{HighlightSpan, LanguageId, SyntaxScope};
 
-pub(crate) fn highlight_spans(
+pub(crate) fn highlight_spans_query(
     language_id: &LanguageId,
     tree: &Tree,
     highlight_query: &Query,
-    markdown_inline_query: Option<&Query>,
     source: &(impl crate::TextSource + ?Sized),
     requested: Range<usize>,
     work: Option<&crate::SyntaxWork>,
@@ -84,6 +83,33 @@ pub(crate) fn highlight_spans(
             });
         }
     }
+    Ok(spans)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn highlight_spans(
+    language_id: &LanguageId,
+    tree: &Tree,
+    highlight_query: &Query,
+    markdown_inline_query: Option<&Query>,
+    embedded_grammars: Option<&crate::markdown_embed::EmbeddedGrammars>,
+    markdown_cache: &std::sync::Mutex<crate::markdown_embed::MarkdownEmbeddedCache>,
+    source: &(impl crate::TextSource + ?Sized),
+    requested: Range<usize>,
+    work: Option<&crate::SyntaxWork>,
+) -> Result<Vec<HighlightSpan>, crate::SyntaxError> {
+    let requested = requested.start..requested.end.min(source.len());
+    if requested.start >= requested.end {
+        return Ok(Vec::new());
+    }
+    let mut spans = highlight_spans_query(
+        language_id,
+        tree,
+        highlight_query,
+        source,
+        requested.clone(),
+        work,
+    )?;
 
     if language_id == &LanguageId::Markdown
         && let Some(inline_query) = markdown_inline_query
@@ -92,6 +118,15 @@ pub(crate) fn highlight_spans(
         let language: Language = tree_sitter_md::INLINE_LANGUAGE.into();
         parser.set_language(&language)?;
         let mut cursor = QueryCursor::new();
+        let mut regions = Vec::new();
+        crate::markdown_embed::collect_markdown_block_embeds(
+            tree.root_node(),
+            source,
+            &requested,
+            &mut spans,
+            &mut regions,
+            work,
+        )?;
         collect_markdown_inline_highlights(
             &mut parser,
             &mut cursor,
@@ -100,8 +135,23 @@ pub(crate) fn highlight_spans(
             inline_query,
             &requested,
             &mut spans,
+            &mut regions,
             work,
         )?;
+        if !regions.is_empty() {
+            let mut cache = markdown_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            spans = crate::markdown_embed::apply_markdown_embedded_highlights(
+                source,
+                &requested,
+                regions,
+                embedded_grammars,
+                &mut cache,
+                spans,
+                work,
+            )?;
+        }
     }
 
     crate::work::checkpoint(work)?;
@@ -157,6 +207,7 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_markdown_inline_highlights(
     parser: &mut Parser,
     query_cursor: &mut QueryCursor,
@@ -165,6 +216,7 @@ fn collect_markdown_inline_highlights(
     inline_query: &Query,
     requested: &Range<usize>,
     spans: &mut Vec<HighlightSpan>,
+    regions: &mut Vec<crate::markdown_embed::MarkdownEmbeddedRegion>,
     work: Option<&crate::SyntaxWork>,
 ) -> Result<(), crate::SyntaxError> {
     crate::work::checkpoint(work)?;
@@ -180,27 +232,39 @@ fn collect_markdown_inline_highlights(
             inline_query,
             requested,
             spans,
+            regions,
             work,
         )?;
         return Ok(());
     }
 
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_markdown_inline_highlights(
-            parser,
-            query_cursor,
-            child,
-            source,
-            inline_query,
-            requested,
-            spans,
-            work,
-        )?;
+    if cursor.goto_first_child_for_byte(requested.start).is_some() {
+        loop {
+            let child = cursor.node();
+            if child.start_byte() >= requested.end {
+                break;
+            }
+            collect_markdown_inline_highlights(
+                parser,
+                query_cursor,
+                child,
+                source,
+                inline_query,
+                requested,
+                spans,
+                regions,
+                work,
+            )?;
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_markdown_inline_node_highlights(
     parser: &mut Parser,
     query_cursor: &mut QueryCursor,
@@ -209,6 +273,7 @@ fn collect_markdown_inline_node_highlights(
     inline_query: &Query,
     requested: &Range<usize>,
     spans: &mut Vec<HighlightSpan>,
+    regions: &mut Vec<crate::markdown_embed::MarkdownEmbeddedRegion>,
     work: Option<&crate::SyntaxWork>,
 ) -> Result<(), crate::SyntaxError> {
     crate::work::checkpoint(work)?;
@@ -218,6 +283,16 @@ fn collect_markdown_inline_node_highlights(
     }
     let inline_source = crate::source::SourceSlice::new(source, range.clone());
     let tree = crate::work::parse(parser, &inline_source, None, work)?;
+
+    crate::markdown_embed::collect_markdown_inline_embeds(
+        tree.root_node(),
+        range.start,
+        source.len(),
+        requested,
+        spans,
+        regions,
+        work,
+    )?;
 
     query_cursor.set_byte_range(
         requested.start.saturating_sub(range.start)..requested.end.min(range.end) - range.start,

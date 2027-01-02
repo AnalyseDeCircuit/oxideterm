@@ -594,6 +594,125 @@ fn markdown_emphasis_highlights_paired_delimiters_symmetrically() {
 }
 
 #[test]
+fn markdown_math_highlights_inline_display_and_fenced_latex_safely() {
+    let source = "Inline $E = mc^2 + \\frac{1}{2}$ and\n\n$$\\sum_{i=1}^{n} \\alpha_i \\text{中文} % note\n$$\n\n```math\n\\int_0^1 x^2 dx\n```\n";
+    let session = SyntaxSession::parse(LanguageId::Markdown, source).unwrap();
+    let spans = session.highlight_spans(source);
+
+    for span in &spans {
+        assert!(span.range.start.0 < span.range.end.0);
+        assert!(span.range.end.0 <= source.len());
+        assert!(source.is_char_boundary(span.range.start.0));
+        assert!(source.is_char_boundary(span.range.end.0));
+    }
+
+    for needle in ["\\frac", "\\sum", "\\alpha", "\\int"] {
+        let start = source.find(needle).unwrap();
+        assert!(
+            spans.contains(&HighlightSpan {
+                range: TextRange::new(BufferOffset(start), BufferOffset(start + needle.len())),
+                scope: SyntaxScope::Keyword,
+            }),
+            "expected Keyword span for {needle}: {spans:?}"
+        );
+    }
+
+    let comment_start = source.find("% note").unwrap();
+    assert!(
+        spans.contains(&HighlightSpan {
+            range: TextRange::new(BufferOffset(comment_start), BufferOffset(comment_start + 6)),
+            scope: SyntaxScope::Comment,
+        }),
+        "expected Comment span for LaTeX comment: {spans:?}"
+    );
+}
+
+#[test]
+fn markdown_embedded_code_and_html_respect_installed_plugin_boundary() {
+    let source = concat!(
+        "<div class=\"hero\">Hello</div>\n\n",
+        "Key <kbd>Esc</kbd>\n\n",
+        "```bash\nif true; then echo \"ok\"; fi\n```\n\n",
+        "```rust\nfn main() { let x = 42; }\n```\n",
+    );
+    let mut session = SyntaxSession::parse(LanguageId::Markdown, source).unwrap();
+    let mut cache = HighlightCache::default();
+    cache.update(&session, source, None);
+    let without_plugins: Vec<_> = cache.spans_in_range(0..source.len()).collect();
+
+    // Built-in Bash grammar highlights inside fenced bash blocks without any plugin.
+    let bash_if = source.find("if true").unwrap();
+    assert!(
+        without_plugins.contains(&HighlightSpan {
+            range: TextRange::new(BufferOffset(bash_if), BufferOffset(bash_if + 2)),
+            scope: SyntaxScope::Keyword,
+        }),
+        "expected built-in Bash keyword highlight: {without_plugins:?}"
+    );
+
+    // Without the HTML plugin installed, raw HTML blocks and inline tags receive no highlight.
+    let div_end = source.find("</div>").unwrap() + "</div>".len();
+    assert!(
+        !without_plugins
+            .iter()
+            .any(|span| span.range.start.0 < div_end),
+        "HTML block must not be highlighted without an installed HTML plugin: {without_plugins:?}"
+    );
+
+    // Without the Rust plugin installed, fenced rust code receives no Rust keyword highlight.
+    let rust_fn = source.find("fn main").unwrap();
+    assert!(
+        !without_plugins.iter().any(|span| {
+            span.scope == SyntaxScope::Keyword
+                && span.range.start.0 == rust_fn
+                && span.range.end.0 == rust_fn + 2
+        }),
+        "Rust fence must not be highlighted without an installed Rust plugin: {without_plugins:?}"
+    );
+
+    // Installing the Rust WASM plugin grammar enables Rust highlighting inside Markdown fences.
+    let rust_source = crate::grammar_fixture::grammar(LanguageId::Rust)
+        .source()
+        .clone();
+    let mut installed = crate::EmbeddedGrammars::new();
+    installed.insert(
+        LanguageId::Rust,
+        std::sync::Arc::new(crate::PluginGrammar::new(rust_source)),
+    );
+    session.set_embedded_grammars(Some(std::sync::Arc::new(installed)));
+    cache.update(&session, source, None);
+    let with_rust: Vec<_> = cache.spans_in_range(0..source.len()).collect();
+    assert!(
+        with_rust.contains(&HighlightSpan {
+            range: TextRange::new(BufferOffset(rust_fn), BufferOffset(rust_fn + 2)),
+            scope: SyntaxScope::Keyword,
+        }),
+        "expected Rust Keyword highlight once Rust plugin is installed: {with_rust:?}"
+    );
+    let rust_num = source.find("42").unwrap();
+    assert!(
+        with_rust.contains(&HighlightSpan {
+            range: TextRange::new(BufferOffset(rust_num), BufferOffset(rust_num + 2)),
+            scope: SyntaxScope::Number,
+        }),
+        "expected Rust Number highlight once Rust plugin is installed: {with_rust:?}"
+    );
+
+    // Removing the plugin immediately reverts embedded Rust highlighting.
+    session.set_embedded_grammars(None);
+    cache.update(&session, source, None);
+    let after_uninstall: Vec<_> = cache.spans_in_range(0..source.len()).collect();
+    assert!(
+        !after_uninstall.iter().any(|span| {
+            span.scope == SyntaxScope::Keyword
+                && span.range.start.0 == rust_fn
+                && span.range.end.0 == rust_fn + 2
+        }),
+        "Rust highlight must disappear when plugin is removed"
+    );
+}
+
+#[test]
 fn indent_guides_ignore_shell_alignment_continuations() {
     let source = "CHOICE=$(whiptail --title \"Power\" \\\n                --menu \"Current\" 12 40 3 \\\n                \"1\" \"Show\")\n";
     let session = crate::grammar_fixture::parse(LanguageId::Bash, source).unwrap();
