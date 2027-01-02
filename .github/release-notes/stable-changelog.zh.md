@@ -9,6 +9,8 @@
 
 v2.7.0 是 OxideTerm 迄今体量最大的一次正式版更新（距 v2.6.0 累计 450+ 次提交），全面引入 Modern UI（OxideSens）现代外壳、74 款内置主题与跨平台毛玻璃体系、内置 SQLite 数据库工作台与插件声明式 UI 2.0、全新 AI 对话工作台及终端/对话大纲、多路复用器按用户 sudo 切换、远程桌面零拷贝 GPU 渲染管线、三层隐私与防录屏保护、快捷命令双建议栏与无 Shell 集成命令折叠、16 种界面语言及 CLDR 复数规则，以及覆盖渲染、终端、SFTP、AI 与主机运维的 100+ 项全栈性能与稳定性优化。
 
+![OxideTerm 2.7.0 Modern UI（OxideSens）浅色毛玻璃工作区](https://analysedecircuit.github.io/oxideterm-media/screenshots/2.7.0/modern-ui-light.png)
+
 #### ✨ 本版必看亮点
 
 - **Modern UI 现代外壳、74 款内置主题与跨平台毛玻璃**：新增与 Classic 并列的 Modern 视觉风格（新配置默认启用，可随时切回），内置主题扩充至 74 款并配备亮/暗双槽与 HSV 拾色器；macOS 切换为原生窗口模糊半径与跨页面统一毛玻璃透明度预算（PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076)、PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)），并向 Windows 与 Linux 扩展透明工作区及毛玻璃能力门控（PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)）。

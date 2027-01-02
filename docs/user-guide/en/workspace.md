@@ -6,16 +6,16 @@ This guide describes the native desktop app, the main OxideTerm product. The sep
 
 A tab scope filters what you see. It does not choose the server that receives your keystrokes. In a mixed tab, click the intended terminal pane before typing; for Host Tools, check the target in the tool itself.
 
-The **Active Sessions** sidebar supports multi-selection and bulk node removal. Read the confirmation against the selected nodes. Cleaning up inactive nodes preserves live subtrees; removing a saved profile in Connection Manager is a different operation.
+The **Active Sessions** sidebar supports multi-selection, bulk node removal, and a **Reconnect All** action in its header (especially helpful after startup layout restore). Read the confirmation against the selected nodes. Cleaning up inactive nodes preserves live subtrees; removing a saved profile in Connection Manager is a different operation.
 
 ## Choose a Tab Scope
 
-The searchable selector in the center of the top bar offers:
+The searchable Tab Scope selector in the top bar (an anchored bubble in Modern UI, centered in Classic UI) offers:
 
 | Scope | Tabs shown |
 | --- | --- |
 | All tabs | Every tab in this window; the default view. |
-| Global pages | Settings, Connection Manager, plugins, cloud sync, and other pages without a connection. |
+| Global pages | Settings, Connection Manager, plugins, cloud sync, SQLite workbenches without a remote host, and other pages without a host connection. |
 | Local terminals | Local shell tabs. |
 | A connection | That connection's terminal, SFTP, IDE, forwarding, and connection-bound plugin pages. |
 | A standalone file-transfer endpoint | Tabs that use that endpoint. A dual-endpoint tab appears in both scopes. |
@@ -32,13 +32,20 @@ Opening a page explicitly reveals its scope. For example, opening Settings switc
 
 Tab navigation, numeric shortcuts, and bulk-close actions use the visible tabs. Dragging changes the visible tabs' relative order without rearranging hidden tabs. Titles retain their full text; when they do not fit, scroll the tab strip horizontally. Closing or moving a page to another window updates the corresponding window's selection.
 
+- **Tab environment colors:** Right-click a tab to assign an environment color (`Default`, `Red · Production`, `Amber · Staging`, `Green · Testing`, `Blue · Development`, `Purple`, or `Cyan`) so production and staging sessions stand out immediately.
+- **Split layouts and pane zoom:** Dragging a split divider displays a live split-ratio HUD. Use **Enlarge pane** to temporarily zoom the focused pane to fill the tab, then restore the split without losing pane state. Inactive split panes dim softly across dark, OLED, and light themes so the focused pane stays obvious.
+- **Startup layout restore:** When **Restore previous workspace** is enabled under **Settings → General → Startup**, OxideTerm restores your last tab order, split trees, ratios, and tab colors from `workspaces/last_layout.json`. Local tabs and pure-local splits reopen immediately; remote tabs appear as wireframe placeholders showing their proportional split layout and auth cues until you reconnect them individually or click **Reconnect All** in **Active Sessions**.
+
 ## Top Bar and Sidebars
 
 - **Command palette:** use the search icon to find an action without remembering its shortcut.
-- **Zen mode:** hide the surrounding navigation to concentrate on the current page. Use the configured shortcut to leave it.
+- **Zen mode:** hide the surrounding navigation to concentrate on the current page (aligned cleanly with Modern UI top-bar chrome). Use the configured shortcut to leave it.
+- **Privacy pill:** when any privacy protection is active, click the titlebar **Privacy** pill to toggle Privacy Mode, Privacy Curtain, Screen Capture Protection, or **Turn off all protections** from one dropdown.
 - **Background tasks:** inspect the summary when background work is present.
 - **Appearance:** the sun or moon shows the current light or dark mode. Configure both schemes in Settings before switching between them.
-- **Right sidebar:** OxideSens and individual Host Tools open beside the current workspace. Tool groups separate frequently changing status from on-demand inspection. **More** appears only when the available height cannot fit every tool.
+- **Right sidebar:** OxideSens and 12 individual Host Tools open beside the current workspace, organized by default into **Monitor**, **Operations**, and **Tools** groups with hover-pinning. You can hide any tool or create and reorder custom groups in **Settings → Connections → Host Tool Defaults** (or right-click toolbars to customize visible controls). **More** appears only when the available height cannot fit every visible tool.
+- **Host Monitor and Quick Monitor:** the redesigned **System Monitor** panel presents arch/RTT badges, CPU/RAM sparklines, a per-core grid, dual-series network graphs, storage/GPU cards, and proportional process bars. Enable **Quick monitor** in **Settings → Connections → Host Tool Defaults** to show live resource metrics for the active SSH host in the terminal bottom bar; right-click its pulse icon to adjust the shared polling interval.
+- **Per-user `sudo` multiplexers:** inside **Terminal multiplexers** (tmux, Zellij, and Herdr), switch target users with `sudo` elevation (revalidating saved credentials or prompting securely) to inspect and manage another user's sessions.
 - **[App lock](desktop.md#app-lock):** use the lock at the bottom of the right sidebar to set up or lock the workspace while connections keep running.
 
 The top bar remains available in full screen and hides in Zen mode. The placement of title-bar actions depends on the platform and window-button layout. Shortcut hints follow your configured bindings.
@@ -143,7 +150,9 @@ Save a check you run often, such as tailing a development log, so you can review
 3. If a command belongs on certain hosts, use **Match by** with **Host address** or **Connection name**, and optionally restrict **Available protocols**. You can require confirmation for the command with **Always confirm before running**. The global setting is **Confirm Quick Command Run** under **Settings → Terminal → Command Bar**.
 4. Focus the target pane, open **Quick Commands**, and click **Run** for the command. Enter the file path and review **Target preview**. Quick Commands can include active broadcast targets, so pause sync first if you want to run on one pane. If the command is absent or a pane is unavailable in the preview, check the host pattern, protocol restriction, and active pane.
 
-In **Manage**, organize commands and their order, and set group icons and colors. Use the searchable group selector in **QuickBar** to keep frequently used commands together. The selection is remembered across restarts and is separate from filtering in **Manage**; deleting the selected group returns the bar to all commands. Hover over a command for its full name and a short preview. Group styles travel with supported exports and cloud sync.
+In **Manage**, organize commands and their order, and set group icons and colors. Searching in **Quick Commands** searches across all categories while prioritizing the active category. Use the searchable group selector in **QuickBar** to keep frequently used commands together. The selection is remembered across restarts and is separate from filtering in **Manage**; deleting the selected group returns the bar to all commands. Hover over a command for its full name and a short preview. Group styles travel with supported exports and cloud sync.
+
+Available Quick Commands also surface in both suggestion popups—the inline terminal autosuggest popup at the cursor and the bottom command bar auto-suggestions—matching by name and body. Selecting a single-line command fills the input without executing it immediately; selecting a parameterized or multi-line item opens the parameter modal or expands the command sender.
 
 ## Working in a Terminal
 
@@ -164,7 +173,7 @@ The inserted path goes to the original pane only; it is not broadcast and does n
 ### Edit Multiline Commands in the Command Bar
 
 1. In **Settings → Terminal → Command Bar**, turn on **Command Bar**. Then click **Show command sender** at the bottom of the terminal to open the single-line input.
-2. Focus the input and paste multiple lines, or press **Shift+Enter** to add a newline. The sender automatically expands and keeps the draft's line breaks.
+2. Focus the input and paste multiple lines, or press **Shift+Enter** to add a newline. The sender automatically expands (down to a compact `180px` minimum height) and keeps the draft's line breaks, displaying gutter line numbers, active-line highlighting, and a per-sender syntax highlighting language selector (defaulting to `Bash`).
 3. Edit the draft and select **Targets**. To send one line at a time, choose **By line** and set the **Interval**. Click **Start** when ready. To open the multiline editor manually, click **Expand command sender**.
 
 Try two harmless lines such as `pwd` and `printf 'ready\n'` with **Current** as the target. A **By line** interval controls when input is sent, not when the shell finishes each command. If the second command must wait for the first to succeed, combine them with `&&` in the shell instead.
@@ -178,6 +187,18 @@ Use interactive broadcast to type the same short check on two development hosts 
 1. Open **Broadcast targets** on the command bar. Use **Temporary sync group**, or click **New group** to name a group. Select the actual terminal panes and verify their labels. Newly opened terminals do not join automatically. If a pane already belongs to a different group, remove it there before moving it.
 2. Click **Enable sync**, focus a member, and type a harmless command such as `hostname`. Check the output in each selected pane. To arrange them together, see [Tile existing terminals](desktop.md#tile-existing-terminals).
 3. Choose **Isolate** for a pane that needs different input, then **Resume sync** when it should rejoin. Use **Pause sync** to stop broadcasting for the group. If a pane did not receive the command, check the group's sync state, the source and target membership, and whether either pane is isolated.
+
+### Command Boundaries, Outline, Gutters, and Bottom Bar
+
+- **Shell integration and boundary inference:** When shell integration (OSC 133/633) is active, OxideTerm tracks command ranges, exit status, and collapsible output blocks automatically. On hosts without shell integration, turn on **Infer command boundaries** in **Settings → Terminal → Display** to infer command ranges, folding guides, and verified command echoes from terminal input and output.
+- **Command outline rail:** Toggle **Command outline** from the terminal toolbar's **View & rules** menu (or **Settings → Terminal → Display → Show command outline**) to display a compact top-right outline rail and popover powered by `oxideterm-terminal-lens`. Jump directly to past commands and filter by **All**, **Failed**, or **Running**.
+- **Viewport-fit line numbers and write-time timestamps:** Toggle **Line numbers** and **Line timestamps** from **View & rules**. Line numbers highlight the active and selected lines and keep physical line numbers consistent across command folding and long-line views; timestamps are recorded when lines are written to the grid with selectable precision. Gutters fit within the terminal viewport width so horizontal scrolling stays reserved for **Long-line view**.
+- **Hideable terminal bottom bar:** Use **Hide Terminal Bottom Bar** (from the bar's context menu or Command Palette) to reclaim vertical space when you do not need the bottom bar, and restore it anytime.
+
+### Terminal OSC Surfaces and Advanced Search
+
+- **OSC status, links, context, and recovery:** OxideTerm renders OSC 8 hyperlink hover previews, OSC 133/633 command markers, OSC 7501 and OSC 9;4 semantic status pills with 2px progress bars (including opt-in OSC 7501 adapters for Gemini CLI, OpenCode 1, and Copilot CLI), OSC 3008 context pills, OSC 9/99/777 background tab attention highlights, and opt-in OSC 7577 recovery prompts for manually opened local terminals.
+- **Bounded advanced regex search:** Terminal search (in logical-line mode) and shared editor Find & Replace support advanced regular expressions—including lookaround and backreferences—through a linear-first engine (`oxideterm-user-regex`) with strict backtrack, input, and deadline limits so complex patterns cannot stall the interface. Live triggers, prompts, TOTP, highlights, and semantic coloring remain strictly linear.
 
 ## Work with Project Files in the IDE
 
@@ -219,3 +240,14 @@ When several folders have a `config.yaml`, include the folder in the query befor
 - **Edit repeated text:** Select the text, then press **Command+D** on macOS or **Ctrl+D** on Windows and Linux repeatedly to select the next occurrence. If nothing is selected, the first press selects the word at the cursor. Type the replacement to change the selections together.
 
 For a small rename within one file, select the full identifier and step through matches until the selections cover the intended lines. Type the replacement once and check the changed lines before saving. Press **Esc** to clear the extra cursors when finished. If highlighting is missing for a language, check its local [language plugin](plugins-and-secrets.md); remote file access by itself does not install a grammar.
+
+All Remote IDE access modes (Remote Agent 1.0.1, SSH Shell commands, Shell-IDE, and SFTP) also support full file previews—installed preview plugins, built-in images, font specimens (`TTF`/`OTF`/`WOFF`), archive directories (`ZIP`/`TAR`/`TAR.GZ`/`TAR.ZST`), streaming read-only previews for oversized text and log files, and built-in read-only SQLite handoff. Markdown source files highlight LaTeX math and plugin-backed embedded fenced-code/HTML blocks, and rendered previews open in a centered `1120px` reading layout.
+
+## Work with SQLite Databases
+
+Open a SQLite database in its own workspace tab from **New Connection → SQLite**, the Command Palette (**Open SQLite Database…** / **New SQLite Database**), or by previewing a `.sqlite`, `.sqlite3`, `.db`, or `.db3` file in Local File Manager, SFTP, or Remote IDE:
+
+1. **Choose access mode:** Local database tabs can switch between **Read-Only** and **Read-Write** from the toolbar; remote SFTP/IDE snapshots open strictly read-only.
+2. **Browse objects and tables:** Filter tables, views, indexes, and triggers in the resizable left object tree, then open multiple table, query, ER diagram, or Overview tabs side by side.
+3. **Inspect and edit safely:** Edit cells inline in the virtualized DataGrid with multi-step Undo/Redo, SQL preview, and atomic commits/rollbacks; filter with the visual `WHERE` builder or jump across foreign keys; inspect JSON, hex/ASCII, images, or Unix timestamps in the **Value Inspector** pane on the right.
+4. **Query, visualize, and maintain:** Run SQL with syntax highlighting, parameter placeholders, bookmarks, snippets, and destructive-SQL prompts; open the interactive ER diagram (Auto layout, minimap, SVG export), generate bar/line/pie BI charts, or run PRAGMA maintenance, Schema/Data Diff, imports, and exports. See [Built-In SQLite Database Workbench](app.md#built-in-sqlite-database-workbench) for the full feature summary.

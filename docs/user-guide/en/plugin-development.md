@@ -591,7 +591,7 @@ If UI does not appear:
 - `contributes.tabs` or `contributes.sidebarPanels` must declare the surface id.
 - Runtime registration must use the same `tabId` or `panelId`.
 - `registration.pluginId` must match the manifest `id`.
-- `metadata.schema.kind` should be `form`.
+- `metadata.schema.kind` should be `form` or `workbench`.
 - Interactive controls such as `button`, `text`, `password`, `number`, `checkbox`, and `select` need stable `id` values.
 
 If a standalone activity-bar action does not appear or run:
@@ -974,17 +974,21 @@ older hosts in `engines.oxideterm` and request `ui.write`.
 }
 ```
 
-Optional Active Session metadata fields:
+Optional Active Session and workbench metadata fields:
 
 - `badge`: short protocol chip shown in the Active Sessions sidebar (1–16 printable characters, e.g. `"PG"`, `"MySQL"`, `"MQTT"`).
+- `category`: optional placement category for the New Connection protocol rail (for example `"database"`).
+- `workbench`: `"declarative"` (default) or `"database"` (v2.7.0+) to mount OxideTerm's native Database Workbench instead of a custom declarative schema.
+- `supportsSshTunnel` (default `false`): enables host-managed ephemeral SSH tunneling for `"database"` workbenches.
+- `database`: optional database driver configuration `{ protocolVersion?: 1, defaultPort?: number, commandPrefix?: string }` used when `workbench: "database"`.
 - `supportsReconnect` (default `true`): exposes quick reconnect actions in the sidebar and workbench header when disconnected or failed.
 - `keepAliveInSidebar` (default `true`): closing a live workbench tab detaches the tab while keeping the session alive in Active Sessions (clicking reopens the tab; explicit Disconnect sends `connection.close`).
 
-Supply the usual eleven-locale dictionary in production. Forms reuse the native controls:
+Supply the usual 16-locale dictionary in production (`de`, `en`, `es-ES`, `fr-FR`, `id`, `it`, `ja`, `ko`, `pl`, `pt-BR`, `ru`, `tr`, `uk`, `vi`, `zh-CN`, `zh-TW`). Forms reuse the native controls:
 all host declarative Native UI controls except `textWorkbench`, `dataGrid` and `data-grid`—including `text`, `password`,
-`number`, `searchBar`, `textarea`, `codeEditor`, `checkbox`, `switch`, `select`, `radioGroup`,
+`number`, `searchBar`, `textarea`, `codeEditor`, `checkbox`, `switch`, `select` (with optional `optionsSource: "sshConnections"` to append the host's saved/active SSH connection catalog), `radioGroup`,
 `segmentedControl`, `slider`, `collapsible`, `card`, `tabs`, `split`, `stack`, `row`, `columns`,
-`divider`, `alert`, and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
+`grid`, `scroll`, `divider`, `alert`, and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
 `/`; `__profile` is a reserved host section. Values use `sectionId/controlId` keys,
 with `root` for top-level controls. Numeric text fields submit their text representation.
 
@@ -1060,6 +1064,61 @@ failed cleanup retires the provider process and its terminal consumers. Disablin
 updating a provider also stops its instances while retaining saved profiles. Late results
 and view updates cannot reopen closed instances.
 
+### Native Database Workbench (`workbench: "database"`)
+
+Starting in OxideTerm v2.7.0, a process connection provider can opt into OxideTerm's native Database Workbench (`oxideterm-db-core` / `oxideterm-gpui-database`) instead of assembling its own declarative schema. Declare `workbench: "database"` (and optionally `supportsSshTunnel: true` and `database`) on the connection type:
+
+```json
+{
+  "connections": [{
+    "id": "postgres",
+    "title": "PostgreSQL",
+    "icon": "database",
+    "badge": "PG",
+    "category": "database",
+    "workbench": "database",
+    "supportsSshTunnel": true,
+    "database": {
+      "protocolVersion": 1,
+      "defaultPort": 5432,
+      "commandPrefix": "db"
+    },
+    "form": {
+      "controls": [
+        {"kind": "text", "id": "host", "label": "@host"},
+        {"kind": "number", "id": "port", "label": "@port"},
+        {"kind": "select", "id": "sshNodeId", "label": "@sshTunnel", "optionsSource": "sshConnections"},
+        {"kind": "password", "id": "password", "label": "@password"}
+      ]
+    }
+  }]
+}
+```
+
+Setting `category: "database"` alone keeps legacy declarative behavior; only `workbench: "database"` opts into the native workbench.
+
+- **Host-managed SSH tunnel:** When `supportsSshTunnel` is `true` and non-secret form fields provide `sshNodeId` (or `parentNodeId`), `host`, and `port` (falling back to `database.defaultPort`), the host opens an ephemeral SSH port-forwarding tunnel on that connected SSH node before calling `<prefix>.connect`. The connect payload includes `"tunnel": { "localHost": "127.0.0.1", "localPort": <port> }`, and the host automatically releases the tunnel lease when the session closes or fails to connect.
+- **Credential zeroization:** The host passes non-secret fields and approved secret fields under `"fields"` in `<prefix>.connect` (`{ connectionTypeId, readOnly, tunnel?, fields }`), zeroizes the parameter buffer in memory on every exit path, and scrubs driver error messages returned by `<prefix>.connect` so echoed DSNs or passwords cannot leak into notifications or logs.
+- **Driver command protocol (`<prefix>.*`, default `db`):** Every command after `connect` includes `"sessionId"` (60-second driver timeout; 5-second lifecycle timeout for `query.cancel` and `disconnect`):
+
+| Command | Purpose |
+|---|---|
+| `<prefix>.connect` | Opens a driver session; returns `{ sessionId, capabilities, overview? }` where `capabilities` follows `DbCapabilities` (`engineId`, `engineName`, `readOnly`, `hasCatalogs`, `hasSchemas`, `lazySchemaTree`, `inlineEdit`, `insertRow`, `deleteRow`, `ddlEdit`, `sqlConsole`, `multiStatement`, `explain`, `cancelQuery`, `erDiagram`, `importExport`, `transactions`, `dialect`, `maintenanceActions`) |
+| `<prefix>.schema.list` | Lists catalogs, schemas, tables, views, indexes, or triggers (`{ sessionId, parent }`) |
+| `<prefix>.table.structure` | Returns columns, primary keys, foreign keys, indexes, and constraints (`{ sessionId, table }`) |
+| `<prefix>.table.browse` | Returns a paged `DbResultSet` with typed `DbValue` cells (`{ sessionId, ...DbTableBrowseRequest }`) |
+| `<prefix>.cell.read` | Fetches full content on demand for a `Deferred` large text/BLOB cell (`{ sessionId, table, identity, column, token }`) |
+| `<prefix>.query.execute` | Executes SQL with a host-generated `requestId` (`{ sessionId, requestId, ...DbQueryRequest }`); only one query runs at a time per session |
+| `<prefix>.query.cancel` | Cancels the active query by `requestId` (`{ sessionId, requestId }`) without queueing behind its execution |
+| `<prefix>.rows.mutate` | Applies a transactional batch of inserts, updates, or deletes (`{ sessionId, ...DbMutationBatch }`) |
+| `<prefix>.explain` | Returns structured query plan rows (`{ sessionId, sql }`) |
+| `<prefix>.action.run` | Runs a capability-declared maintenance action (`{ sessionId, actionId, params }`) |
+| `<prefix>.overview` | Returns key/value engine metrics for the Overview tab (`{ sessionId }`) |
+| `<prefix>.disconnect` | Closes the session and releases driver connections (`{ sessionId }`) |
+
+- **Typed values & `Deferred` cells:** Result cells use tagged `DbValue` objects (`null`, `bool`, `integer`, `real`, `decimal`, `text`, `json`, `temporal`, base64 `blob`, and `deferred`). Use `{"kind": "deferred", "value": {"bytes": 1048576, "blob": true, "preview": "...", "token": "..."}}` for oversized text or BLOB fields so grid paging stays fast and full values load only when inspected via `<prefix>.cell.read`.
+- **Structured error codes:** Return a `DbError` (`{ code, message, line?, column? }`) using `AUTH_FAILED`, `CONNECTION_LOST`, `CANCELLED`, `READ_ONLY`, `CONFLICT`, `UNSUPPORTED`, `SYNTAX_ERROR`, or `INTERNAL`. Returning `{ "error": { ... } }` as the command value preserves `line` and `column` syntax coordinates for the SQL editor.
+
 ## Declarative Native UI
 
 ### Live updates and message workbenches
@@ -1110,9 +1169,9 @@ This uses the native editor's IME, selection, undo, clipboard and scrolling beha
 Edits emit `ui.event` with `type: "input"` and the complete text as `value`. Unrelated view
 updates preserve the draft; explicitly changing `value` replaces it. `disabled` prevents
 editing. Closing the owning surface releases editor state. Labels and placeholders use
-the plugin's existing eleven-language translation dictionary.
+the plugin's existing 16-language translation dictionary.
 
-Native plugins select OxideTerm components through a versioned schema. The
+Native plugins select OxideTerm components through a versioned schema. Set `kind: "form"` (default) for scrollable form/section layouts, or `kind: "workbench"` (v2.7.0+) for a full-height adaptive declarative workbench that fills the available tab canvas without an outer form wrapper. The
 plugin supplies data and receives events; the host supplies the real shared
 components, theme tokens, density, typography, focus, IME behavior,
 accessibility semantics, and responsive layout. Plugin runtimes never receive
@@ -1157,15 +1216,18 @@ Supported control kinds:
 
 | Kind | Notes |
 |---|---|
-| `stack`, `row`, `card`, `toolbar` | Layout components; render nested `children` using host layouts; `card` renders built-in titles/descriptions inside its surface, and `row` / `toolbar` flex-size and bottom-align horizontal form fields |
-| `columns`, `split` | `columns` renders equal-width wrapping columns; `split` renders horizontal or vertical asymmetric panes (`direction`, `sidebarWidth`, or `ratio`) |
+| `stack`, `row`, `card`, `toolbar` | Layout components; render nested `children` using host layouts; `card` renders built-in titles/descriptions inside its surface (`variant`: `panel` \| `inset` \| `inspector`), and `row` / `toolbar` flex-size and bottom-align horizontal form fields. Controls also accept optional `width`, `maxWidth`, `flexGrow`, `align`, and `justify` sizing properties (v2.7.0+). |
+| `columns`, `grid`, `scroll`, `split` | `columns` renders equal-width wrapping columns; `grid` (v2.7.0+) renders a responsive multi-column grid (`minColWidth`, `colSpan`, `gap`); `scroll` (v2.7.0+) wraps overflowing children (`direction`: `horizontal` \| `vertical` \| `both`); `split` renders horizontal or vertical asymmetric panes (`direction`, `sidebarWidth`, or `ratio`, plus `resizable: true` with `minSize` / `maxSize` in v2.7.0+, emitting `resize` with `{ size }`). |
 | `collapsible`, `disclosure` | Collapsible group (`collapsed` initial state); emits `toggle` events and requires a stable `id` |
 | `tabs` | Shared in-workbench tab bar; requires a stable `id`, emits `change`, and optionally switches matching `children` client-side |
 | `actionRow` | Flexible first child with trailing actions aligned to the right; a leading button fills its slot |
 | `text`, `password`, `number`, `searchBar`, `search-bar`, `textarea`, `codeEditor`, `code-editor` | Shared text, search, and code editor controls; require stable `id` values; `codeEditor`/`textarea` support `language`, `lineNumbers`, and `size`/`height` |
-| `checkbox`, `switch`, `select` | Shared boolean and dropdown controls; require stable `id` values; `select` allows empty `options` (rendering disabled with a placeholder) |
+| `checkbox`, `switch`, `select` | Shared boolean and dropdown controls; require stable `id` values; `select` allows empty `options` (rendering disabled with a placeholder) and supports `optionsSource: "sshConnections"` in connection forms (v2.7.0+) |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | Shared choice/range controls; require stable `id` values |
 | `button`, `iconButton`, `icon-button` | Shared actions; actionable only with `id` and while enabled/not loading; icon buttons also require `icon` and `label` |
+| `menuButton`, `menu-button`, `contextMenu`, `context-menu` | Declarative UI 2.0 (v2.7.0+) host-rendered dropdown and context menus; require stable `id` and `menuItems` (`id`, `label`, `icon?`, `shortcut?`, `tone?`, `disabled?`, `divider?`); `contextMenu` wraps its `children` target; emit `menuAction` / `contextAction` with `{ itemId }` (plus `rowKey` when attached to a table row) |
+| `modal`, `drawer` | Declarative UI 2.0 (v2.7.0+) host-rendered overlays; require stable `id`, controlled via `open: true` (`drawer` also accepts `side: "left" \| "right"`, `width`, `maxWidth`); render nested `children` and emit `close` when dismissed |
+| `chart` | Declarative UI 2.0 (v2.7.0+) native chart control (`variant`: `line` \| `bar` \| `sparkline`); requires `series` (`[{ label, tone?, values }]`) and accepts optional `categories`, `unit`, and `height` |
 | `alert` | Semantic host notice with `tone`, optional icon, title, and description |
 | `markdown` | Parsed using OxideTerm's Markdown renderer; background images and local-file links are disabled |
 | `code`, `codeBlock`, `code-block` | Code block |
@@ -1196,7 +1258,7 @@ Component events are delivered only to the plugin that owns the surface:
 ```
 
 Buttons emit `click`, text fields emit `input`, choice/switch/tab/range controls emit
-`change`, and `collapsible`/`tree` nodes emit `toggle`. Password drafts are zeroized by the host. Without an explicitly
+`change`, `collapsible`/`tree` nodes emit `toggle`, `menuButton`/`contextMenu` items emit `menuAction`/`contextAction` with `{ itemId }`, `modal`/`drawer` overlays emit `close`, and `resizable` `split` panes emit `resize` with `{ size }`. Password drafts are zeroized by the host. Without an explicitly
 approved `credentials.raw.read` capability, password events contain only
 `{ "present": boolean, "redacted": true }`; raw text is sent only to the
 owning plugin after that sensitive-content approval. Password controls cannot
@@ -1266,7 +1328,7 @@ uses another native input. Selecting an unrelated parameter applies its declared
 `line`, `column` and its supported error codes. A schema can bundle
 `translations: { "en": { key: text }, "zh-CN": { key: text }, ... }`; strings prefixed
 with `@` resolve against that catalog, including the page header and tool options.
-Ship all 11 host locales with matching keys. This capability requires a host newer than 2.2.0.
+Ship all 16 host locales with matching keys. This capability requires a host newer than 2.2.0.
 
 The host owns input and read-only result editors, selection, clipboard writes and
 draft lifetime. Run snapshots the input and starts a fresh WASM instance, invoking
@@ -1308,7 +1370,7 @@ PDF providers return `{ pageCount, page, png }` with a base64 PNG. The host boun
 image to 8 million pixels and displays it through GPUI. Do not emit UI registrations
 or host calls from a preview renderer; this instance only returns a rendered page.
 
-SQLite providers register `application/vnd.sqlite3` (and optionally `application/x-sqlite3`).
+SQLite preview note (v2.7.0+): starting in OxideTerm v2.7.0, local, SFTP, and Remote IDE previews for `.sqlite`, `.sqlite3`, and header-verified `.db` / `.db3` files open directly in OxideTerm's built-in read-only SQLite workbench (reusing SFTP's secure `SnapshotDir` and pre/post-transfer WAL/journal consistency checks), superseding the official `SQLite Preview` plugin (capped to `<2.7.0`). For compatibility with older hosts, external SQLite providers register `application/vnd.sqlite3` (and optionally `application/x-sqlite3`).
 Requests also include `table: string | null` and `snapshot: boolean`. The latter is
 true only for host-owned temporary downloads; SQLite opens these immutable copies
 without creating WAL/SHM sidecars. Local files use ordinary read-only SQLite access.
@@ -1374,6 +1436,7 @@ Common namespaces include:
 | `sftp` | List/read/write remote files through node-owned SFTP |
 | `scp` | Transfer files through node-owned legacy SCP when SFTP is unavailable |
 | `forward` | List/create/stop forwards |
+| `sshStream` | Open, read, write, and close controlled direct-TCP streams through an existing SSH node (v2.7.0+) |
 | `transfers` | Observe transfer state |
 | `profiler` | Read node metrics |
 | `hostTools` | Read cached host state, capture typed datasets, and run validated actions |
@@ -1416,6 +1479,7 @@ Current capability names are:
 | `filesystem.delete` | Delete files or directory trees through approved host APIs |
 | `network.forward.read` | Read saved and active forwarding rules |
 | `network.forward` | Create or manage forwarding/network bridge behavior |
+| `network.ssh.stream` | Open and transfer bytes over controlled direct-TCP streams through an existing SSH node (`sshStream.*`, v2.7.0+) |
 | `app.settings.read` | Read host settings categories |
 | `app.sync.refresh` | Refresh host state after external synchronization |
 | `connections.read` | Read full saved-connection and endpoint projections |
@@ -1602,6 +1666,7 @@ interface NativePluginContributes {
   tabs?: NativePluginTabDef[];
   sidebarPanels?: NativePluginSidebarDef[];
   activityBarItems?: NativePluginActivityBarItemDef[];
+  connections?: NativePluginConnectionDef[];
   settings?: NativePluginSettingDef[];
   terminalHooks?: NativePluginTerminalHooksDef;
   terminalTransports?: string[];
@@ -1609,6 +1674,25 @@ interface NativePluginContributes {
   aiTools?: NativePluginAiToolDef[];
   apiCommands?: string[];
   hostMonitors?: NativePluginHostMonitorDef[];
+}
+
+interface NativePluginConnectionDef {
+  id: string;
+  title: string;
+  icon: string;
+  badge?: string;
+  category?: string;
+  workbench?: 'declarative' | 'database';
+  supportsSshTunnel?: boolean;
+  database?: {
+    protocolVersion?: number;
+    defaultPort?: number;
+    commandPrefix?: string;
+  };
+  supportsReconnect?: boolean;
+  keepAliveInSidebar?: boolean;
+  form: NativePluginDeclarativeUiSchema;
+  terminalEntry?: string;
 }
 
 interface NativePluginHostMonitorDef {
@@ -1786,7 +1870,7 @@ interface PluginRegistration {
 interface NativePluginDeclarativeUiSchema {
   translations?: Record<string, Record<string, string>>;
   componentVersion?: 1;
-  kind?: 'form';
+  kind?: 'form' | 'workbench';
   title?: string;
   description?: string;
   sections?: NativePluginDeclarativeUiSection[];
@@ -1823,9 +1907,17 @@ interface NativePluginDeclarativeUiControl {
     | 'button'
     | 'iconButton'
     | 'icon-button'
+    | 'menuButton'
+    | 'menu-button'
+    | 'contextMenu'
+    | 'context-menu'
+    | 'modal'
+    | 'drawer'
     | 'stack'
     | 'row'
     | 'columns'
+    | 'grid'
+    | 'scroll'
     | 'split'
     | 'actionRow'
     | 'card'
@@ -1841,6 +1933,7 @@ interface NativePluginDeclarativeUiControl {
     | 'status-badge'
     | 'badge'
     | 'progress'
+    | 'chart'
     | 'table'
     | 'dataGrid'
     | 'data-grid'
@@ -1861,7 +1954,7 @@ interface NativePluginDeclarativeUiControl {
   placeholder?: string;
   icon?: string;
   tooltip?: string;
-  variant?: 'default' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'link' | 'panel' | 'inset' | 'inspector';
+  variant?: 'default' | 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'danger' | 'link' | 'panel' | 'inset' | 'inspector' | 'line' | 'bar' | 'sparkline';
   tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
   size?: 'small' | 'compact' | 'default' | 'large' | 'fill' | 'icon';
   gap?: 'none' | 'compact' | 'normal' | 'spacious';
@@ -1869,6 +1962,7 @@ interface NativePluginDeclarativeUiControl {
   text?: string;
   language?: string;
   options?: Array<{ label: string; value: unknown }>;
+  optionsSource?: 'sshConnections';
   rows?: unknown[];
   nodes?: Array<{
     id: string;
@@ -1896,10 +1990,38 @@ interface NativePluginDeclarativeUiControl {
   sortDir?: 'asc' | 'desc';
   showRowNumbers?: boolean;
   children?: NativePluginDeclarativeUiControl[];
-  direction?: 'horizontal' | 'vertical';
+  direction?: 'horizontal' | 'vertical' | 'both';
   ratio?: number;
   sidebarWidth?: number;
   height?: number;
+  width?: number;
+  maxWidth?: number;
+  flexGrow?: number;
+  align?: string;
+  justify?: string;
+  resizable?: boolean;
+  minSize?: number;
+  maxSize?: number;
+  minColWidth?: number;
+  colSpan?: number;
+  open?: boolean;
+  side?: 'left' | 'right';
+  menuItems?: Array<{
+    id: string;
+    label: string;
+    icon?: string;
+    shortcut?: string;
+    tone?: string;
+    disabled?: boolean;
+    divider?: boolean;
+  }>;
+  series?: Array<{
+    label: string;
+    tone?: string;
+    values: number[];
+  }>;
+  categories?: string[];
+  unit?: string;
   lineNumbers?: boolean;
   collapsed?: boolean;
   min?: number;
@@ -1914,8 +2036,8 @@ interface NativePluginDeclarativeUiControl {
 
 Interactive controls require a stable `id`: `text`, `textarea`, `codeEditor`,
 `searchBar`, `password`, `number`, `checkbox`, `switch`, `select`, radio groups,
-segmented controls, `tabs`, `collapsible`, `tree`, `dataGrid`/`data-grid`, sliders, buttons, and icon
-buttons. Buttons are actionable only while `disabled` and `loading` are
+segmented controls, `tabs`, `collapsible`, `tree`, `dataGrid`/`data-grid`, sliders, buttons, icon
+buttons, `menuButton`/`menu-button`, `contextMenu`/`context-menu`, `modal`, and `drawer`. Buttons are actionable only while `disabled` and `loading` are
 both false. `componentVersion` defaults to `1` for compatibility, but plugins
 should declare it explicitly so future component changes can be negotiated.
 
@@ -2241,6 +2363,17 @@ SCP is a POSIX compatibility transport, not a browsing API. Use `sftp.listDir`, 
 | `forward.stopAll` | `network.forward` | `{ nodeId?: string }` | Stop-all result |
 | `forward.getStats` | read | `{}` | Forwarding stats |
 
+### Controlled SSH Streams (`sshStream`, v2.7.0+)
+
+Process plugins that need direct TCP access through an existing connected SSH node without opening an unmanaged SSH client or binding a local port can use `sshStream.*` (requires `network.ssh.stream`). Only opaque `streamId` handles cross stdio; the host owns the `direct-tcpip` channel and node lease, enforces a limit of 16 concurrent streams per plugin and 256 KiB per read/write chunk, zeroizes transient byte buffers, and closes all streams automatically when the plugin exits or is disabled.
+
+| Host API | Capability | Args | Result |
+|---|---|---|---|
+| `sshStream.open` | `network.ssh.stream` | `{ nodeId: string, host: string, port: number, timeoutMs?: number }` | `{ streamId }`; `timeoutMs` defaults to 10,000 ms (max 30,000 ms) |
+| `sshStream.write` | `network.ssh.stream` | `{ streamId: string, dataBase64: string }` | `{ streamId, bytesWritten }`; max 256 KiB decoded payload, 30 s write timeout |
+| `sshStream.read` | `network.ssh.stream` | `{ streamId: string, maxBytes?: number, timeoutMs?: number }` | `{ streamId, dataBase64, eof, timedOut }`; `maxBytes` defaults to 64 KiB (max 256 KiB), `timeoutMs` defaults to 5,000 ms (max 30,000 ms) |
+| `sshStream.close` | `network.ssh.stream` | `{ streamId: string }` | `{ streamId, closed }`; releases the SSH node lease and interrupts pending I/O |
+
 ### Sync, Storage, Secrets
 
 | Host API | Args | Result |
@@ -2362,7 +2495,7 @@ If a process plugin activates but no UI appears, verify both sides:
 
 - `contributes.tabs` or `contributes.sidebarPanels` declares the surface id.
 - The runtime registration uses the same `tabId` or `panelId`.
-- The schema `kind` is `form`.
+- The schema `kind` is `form` or `workbench`.
 - The schema contains at least one section or top-level control.
 - Required controls have `id`.
 

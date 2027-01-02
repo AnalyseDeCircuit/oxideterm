@@ -25,6 +25,16 @@
 
 更新 vendored 代码时，从注册表中八个未经修改的归档包开始，核对记录中的校验和、包元数据和许可证。逐一与上游实现核对已记录的补丁，分别检查 Direct3D、Metal、WGPU 和原生窗口路径。不要重新导入旧版 GPUI-CE 的完整目录结构，也不要移植无关的 Zed 应用源码。
 
+### 0.3.0 基线上的关键本地增强
+
+修改以下契约前，先查阅[补丁记录](../../../crates/gpui/gpui/OXIDETERM_PATCHES.md)了解完整细节和回归测试：
+
+- **图层回放、有界文本缓存与按需帧调度。** 从独立 GPUI 反向移植的改动在字体代次切换时限制光栅化条目和池化宽度表上限，完整回放扁平图层（避免场景绘制期间访问已刷新的图层索引），并控制 Windows 按需帧节奏，同时保留 OxideTerm 的双帧渲染器、常驻共享动态纹理上传和预构建字形批次。
+- **WGPU 非矩形批次深度排序。** [`gpui_renderer_wgpu`](../../../crates/gpui/gpui_wgpu/src/wgpu_renderer.rs) 在 `GreaterEqual` 深度测试下让阴影、路径和文本精灵位于后续及同序不透明矩形之后，同时保持内阴影绘制在自身不透明背景之上。
+- **macOS AccessKit Touch Bar 清理。** 所有 GPUI 平台 crate 保持在工作区统一的 AccessKit 版本（包含 AppKit Touch Bar KVO 监听修复的 `accesskit_macos` 0.27.3），[`MacWindow`](../../../crates/gpui/gpui_macos/src/window.rs) 在销毁时显式释放 `accesskit_adapter`，打破内容视图的循环引用。
+- **跨平台窗口透明与毛玻璃边界。** GPUI 后端负责 `WindowBackgroundAppearance`（`Opaque` / `Transparent` / `Blurred`）与原生 Alpha 表面配置——例如 [`MacWindow::set_background_appearance`](../../../crates/gpui/gpui_macos/src/window.rs) 在 `Transparent` 模式下将 `NSWindow` 设为非不透明并搭配近零 Alpha 的 `NSColor`（保留窗口阴影）且移除 `NSVisualEffectView`，Windows 需要 DirectComposition 交换链（`WS_EX_NOREDIRECTIONBITMAP`），Linux 处理 Wayland 模糊协议与 X11 ARGB 帧。[`oxideterm-gpui-platform::vibrancy`](../../../crates/ui/oxideterm-gpui-platform/src/vibrancy.rs) 在此之上叠加原生模糊策略：macOS 运行时解析 `CGSSetWindowBackgroundBlurRadius`（不可用时回退至 `NSVisualEffectView`），Windows 调用 `DwmSetWindowAttribute`（`DWMWA_SYSTEMBACKDROP_TYPE` 配置 Mica/Acrylic），Linux 探测 X11 `_KDE_NET_WM_BLUR_BEHIND_REGION` 合成器能力。
+- **远程桌面 GPU 表面与键盘路由。** 跨 Metal、D3D11 和 WGPU 的原生 GPU 表面呈现与有序拷贝/填充批次（关闭时从所属窗口释放帧纹理），统一的 Kitty / CSI-u / Win32 原生键位标识路由，以及锁屏密码输入在 macOS 安全输入模式下的即时重绘。
+
 ## 验证实际使用的后端
 
 在对应宿主上对受影响的后端做定向检查，例如在 Windows 上运行 `cargo check --locked -p gpui_platform_windows`，或在 macOS 上运行 `cargo check --locked -p gpui_platform_macos`。浏览器端使用 `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`。产品集成发生变化时才检查 `oxideterm-gpui-app`，底层修改不必一律检查主应用。[验证矩阵](verification.md#ci-对应关系)列出了 CI 覆盖范围；原生焦点、输入法、指针捕获和画面呈现仍须在对应宿主上实际验证。

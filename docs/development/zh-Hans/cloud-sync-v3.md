@@ -8,7 +8,7 @@
 
 | 边界 | 从这些代码入手 |
 | --- | --- |
-| 桌面端预览、冲突选择与操作生命周期 | [面板](../../../crates/settings/oxideterm-gpui-cloud-sync/src/panel/causal.rs)和[因果同步运行时](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/causal.rs)；主应用[挂载该功能](../../../crates/app/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)并提供当前使用的存储。 |
+| 桌面端预览、冲突选择与操作生命周期 | [面板界面](../../../crates/settings/oxideterm-gpui-cloud-sync/src/panel/surface.rs)、[因果面板](../../../crates/settings/oxideterm-gpui-cloud-sync/src/panel/causal.rs)、[共享同步控件](../../../crates/settings/oxideterm-gpui-settings-view/src/cloud_sync.rs)和[因果同步运行时](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/causal.rs)；主应用[挂载该功能](../../../crates/app/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)并提供当前使用的存储。面板通过 `tokens.is_modern_shell()` 同时适配 Classic 与 Modern（OxideSens）外壳样式。 |
 | CLI 命令与配置所有权 | [`cloud_sync_write.rs`](../../../crates/app/oxideterm-cli/src/cloud_sync_write.rs)在操作期间持有桌面发布渠道的锁；便携模式下还会持有便携包的锁。[基于缓存的预览和差异比较](../../../crates/app/oxideterm-cli/src/cloud_sync_preview.rs)与重新从远端准备操作的用途不同。 |
 | Public MCP | [`sync_protocol.rs`](../../../crates/ai/oxideterm-public-mcp-host/src/sync_protocol.rs)准备计划，并由桌面端的配置所有者应用。[计划和撤销句柄](../../../crates/ai/oxideterm-public-mcp-host/src/sync_handles.rs)数量有限，且会过期。应用前会检查当前设置与配置；只有检查点覆盖受影响范围时才可撤销。 |
 | 共享映射、合并与状态 | [`ConfigurationView`](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/mapping.rs)、[`SyncReplica`](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/replica.rs)和 [`ReplicaStore`](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/storage.rs)。 |
@@ -21,7 +21,14 @@ CLI 的 `cloud-sync sync`、`push`、`pull` 和面向远端的 `apply --strategy
 
 加密的本地副本保存上次实际写入各领域存储的基准状态。识别本地改动时使用这份基准，而非 Automerge 恰好最先显示的候选值。独立改动会合并；发生冲突时，现有本地值继续生效，直至明确解决冲突。若新记录存在冲突且本地没有完整记录，则不生成实际记录。将资源排除在同步范围之外不会产生删除写入。
 
-映射涵盖已保存的 SSH 连接、本地终端、串口、Telnet、Mosh、BLE、插件连接、容器、独立 SFTP 和 FTP、远程桌面、转发规则、快捷命令及其分组、TOTP 元数据、应用设置与插件设置。显示元数据与连接配置分别合并；应用设置按叶子字段合并。原生凭据引用和仅供本设备使用的使用记录元数据不会同步。凭据值和本地终端环境变量须单独选择是否纳入同步，接收设备也须分别选择是否应用。
+映射涵盖已保存的 SSH 连接、本地终端、串口、Telnet、Mosh、BLE、插件连接、容器、独立 SFTP 和 FTP、远程桌面、转发规则、快捷命令及其分组、TOTP 元数据、应用设置与插件设置。显示元数据与连接配置分别合并；应用设置通过 [`oxide_snapshot.rs`](../../../crates/settings/oxideterm-settings/src/oxide_snapshot.rs) 中的分组白名单（`general`、`terminalAppearance`、`terminalBehavior`、`appearance`、`connections`、`network`、`fileAndEditor`、`ai`、`localTerminal`、`nativePreferences`）按叶子字段合并。
+
+仅属于本设备的状态刻意不进入同步发布内容：
+
+- **原生凭据引用与运行时使用元数据**（`updatedAt`、`lastUsedAt`、钥匙串句柄）不会同步。凭据值与 `localTerminal.customEnvVars` 须单独选择是否纳入同步，接收设备也须分别选择是否应用。
+- **有序 SSH 登录动作**（`options.login_actions`）严格保留在本设备；[`store/sync.rs`](../../../crates/connection/oxideterm-connections/src/store/sync.rs) 会在导出时剥离该字段，并在合并远端连接更新时保留本设备的步骤。
+- **启动工作区布局元数据**（[`workspaces/last_layout.json`](../../../crates/foundation/oxideterm-workspace/src/layout_persistence.rs)）仅属本设备，从不进入 `ConfigurationView`。
+- **本地 Shell 路径覆盖与单设备 UI 状态**：`localTerminal.shellPaths`（[`oxide_snapshot.rs`](../../../crates/settings/oxideterm-settings/src/oxide_snapshot.rs)）、单设备主机工具可执行文件覆盖（[`model/misc.rs`](../../../crates/settings/oxideterm-settings/src/model/misc.rs)）、`windowUI` 分屏状态，以及本地 `sidebarUI` 几何尺寸与手动排序字段（[`model/ui_connection.rs`](../../../crates/settings/oxideterm-settings/src/model/ui_connection.rs) 中的 `catalog_manual_order`、`catalog_group_manual_order`、`session_manual_order`）均保留在本地；在 `connections` 下，`oxide_snapshot.rs` 仅放行 `sidebarUI.closedSessionRetentionSecs`。
 
 Automerge 保存对值对象的引用。经授权的凭据值可以出现在这些对象中，并随副本和发布快照一起加密；不得把它们写入日志或预览标签。[配置档案适配器](../../../crates/settings/oxideterm-cloud-sync/src/credentials.rs)和[辅助凭据适配器](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/auxiliary_secrets.rs)处理受管 SSH 密钥、主连接及各跳点密码、密钥口令、代理与提权凭据、AI 密钥和插件密钥。插件密钥账户通过插件所有者的读取、检查、写入和删除路径纳入可发现范围；原生存储并不提供任意历史账户的清单。新增资源时，按[映射流程](settings-data-and-migrations.md#让业务数据参与云同步)处理。
 

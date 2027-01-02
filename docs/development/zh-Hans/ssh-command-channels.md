@@ -2,7 +2,7 @@
 
 [English](../ssh-command-channels.md)
 
-**同一条物理 SSH 连接共享通道能力，每个调用方独占执行通道。** 新增远端操作时，通过 `SshConnectionHandle` 或所属模块的现有入口执行。调用方负责授权、取消、超时和输出上限，`oxideterm-ssh` 负责选择通道、登录和验证就绪。业务模块无需先跑探测命令或自行回退。
+**同一条物理 SSH 连接共享通道能力，每个调用方独占执行通道。** OxideTerm 基于 `russh 0.67.1` 和 `ssh-key 0.7.0` 构建。新增远端操作时，通过 `SshConnectionHandle` 或所属模块的现有入口执行。调用方负责授权、取消、超时和输出上限，`oxideterm-ssh` 负责选择通道、登录和验证就绪。业务模块无需先跑探测命令或自行回退。
 
 ## 按用途选择入口
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 系统识别 | [`ensure_remote_env`](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs) 合并并发识别请求。识别逻辑直接使用已选通道，避免递归调用依赖系统类型的执行入口。 |
 | 一次性命令 | [`execute_command`](../../../crates/connection/oxideterm-ssh/src/transport/command.rs) 返回通道类型、输出、退出码和截断状态。带 PTY 时标准错误并入标准输出，检查 `stderr_merged`。 |
-| 主机工具只读查询 | 通过[主机工具执行目标](../../../crates/connection/oxideterm-gpui-host-tools/src/exec.rs)调用 `capture_snapshot_observed`。每个工具实例用自己的 [`SshSnapshotShell`](../../../crates/connection/oxideterm-ssh/src/transport/command/snapshot.rs) 串行复用 Shell，完整读到结果边界后才能归还。 |
+| 主机工具只读查询 | 通过[主机工具执行目标](../../../crates/connection/oxideterm-gpui-host-tools/src/exec.rs)调用 `capture_snapshot_observed`。每个工具实例用自己的 [`SshSnapshotShell`](../../../crates/connection/oxideterm-ssh/src/transport/command/snapshot.rs) 串行复用 Shell，完整读到结果边界后才能归还。容器、日志、软件包、端口与服务等大规模远端清单使用[有界流式探测](../../../crates/connection/oxideterm-connection-monitor/src/bounded.rs)，将标准输出直接流式送入记录读取器，同时限制诊断输出与退出状态的内存上限。 |
 | 持续采样与转发页端口扫描 | [采样任务](../../../crates/connection/oxideterm-ssh/src/monitor.rs)和[端口扫描任务](../../../crates/connection/oxideterm-forwarding/src/profiler.rs)各自持有 `ResourceSampler::open_shell` 返回的采样器，任务结束时释放。 |
 | 敏感输入 | 使用 [`capture_host_input`](../../../crates/connection/oxideterm-ssh/src/transport/controlled_input.rs) 的独占通道。握手成功后才通过标准输入发送敏感数据。命令行中不得包含敏感值，通道用完即关闭。 |
 | 独立打开 SSH IDE | [`bind_node`](../../../crates/editor/oxideterm-ide-fs/src/agent/binding.rs) 通过 [`IdeChannel::open`](../../../crates/editor/oxideterm-ide-fs/src/agent/channel.rs) 申请独占双向流。首次使用时单独协商流协议，结果只影响 IDE 的 SSH 选项。 |
@@ -24,8 +24,14 @@
 [`initial_channel`](../../../crates/connection/oxideterm-ssh/src/transport/command/selection.rs) 合并并发请求，每条物理连接只探测一次。按 Exec、无 PTY Shell、带 PTY Shell 的顺序尝试，成功即停止。启用登录动作后跳过 Exec。
 
 - Exec 探测要求退出码为 0、输出未截断且包含独占一行的随机标记。
-- 每条[新 Shell](../../../crates/connection/oxideterm-ssh/src/transport/connection.rs)独立执行已配置的[登录动作](../../../crates/connection/oxideterm-ssh/src/login.rs)。后台仅发送文本和回车，遇到凭据确认或无效配置立即停止，禁止换通道绕过。
+- 每条[新 Shell](../../../crates/connection/oxideterm-ssh/src/transport/connection.rs)独立执行已配置的有序[登录动作](../../../crates/connection/oxideterm-ssh/src/login.rs)（最多 32 个 Expect/Send 步骤）。`ShellLogin::pool_suffix` 将通道选择共享限定在同一条 SSH 传输及完全相同的登录动作配置内。后台仅发送文本、模板和回车，遇到凭据确认或无效配置立即停止，禁止换通道绕过。各步骤可通过 [`PreviousMatch` 与 `OutputHistory`](../../../crates/terminal/oxideterm-terminal-triggers/src/previous.rs) 匹配并复用前序输出中的捕获组：SSH 登录的前序输出匹配经由 [`oxideterm-user-regex`](../../../crates/foundation/oxideterm-user-regex/src/lib.rs) 按需启用受限的 `fancy-regex` 环视与反向引用（线性优先，并施加严格的回溯、输入和资源上限），而实时终端提示、触发器、TOTP 与高亮匹配器仍严格保持线性时间。
 - 新 Shell 在登录动作结束后[等待末行稳定](../../../crates/connection/oxideterm-ssh/src/transport/readiness.rs)。未配置动作时先检查已有输出，静默时立即验证。每次重发验证会使用新标记，仅最新一次响应可以交接通道。
+
+## 传输认证、代理与凭据绑定
+
+- **OpenSSH 身份与代理策略：** [`transport/identities.rs`](../../../crates/connection/oxideterm-ssh/src/transport/identities.rs) 在导入与跳板跳转中遵循 OpenSSH 的 `IdentityFile`、`IdentitiesOnly` 与代理选择策略。已保存的主密钥口令仅用于主密钥，不会泄露到次级 `IdentityFile` 条目；服务端拒绝继续尝试公钥认证时，公钥探测会立即停止。
+- **上游代理与 TCP 保活：** [`upstream_proxy.rs`](../../../crates/connection/oxideterm-ssh/src/upstream_proxy.rs) 在拨号的 SSH 套接字上启用操作系统 TCP 保活，并将 SOCKS5 与 HTTP `CONNECT` 隧道交由 [`oxideterm-network-proxy`](../../../crates/connection/oxideterm-network-proxy/src/tcp/mod.rs) 处理；后者在校验状态行前会安全累积拆包或分块的 `CONNECT` 响应头，上限为 `HTTP_CONNECT_MAX_HEADER_BYTES`（16 KiB）。
+- **绑定传输尝试的凭据持久化：** [`runtime/transport.rs`](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime/transport.rs) 通过 `AuthReceipt` 将认证结果绑定到当前活动的传输尝试。由于一次成功登录可能会绕过或替换已配置的凭据，凭据持久化仅在确认对应尝试成功后执行，避免过期或已被替代的尝试覆盖已保存的密钥。
 
 ## 生命周期与功能可用性
 

@@ -4,7 +4,7 @@ Use **Connection Manager** to open a saved host, or run `oxideterm connections o
 
 Start with the address you want to reach, then describe the route separately. A saved profile can be edited while no session is running. An active SSH node, by contrast, may already serve several terminal, SFTP, IDE and forwarding consumers.
 
-New Connection groups the target, route and protocol settings in one editor. For standalone SFTP, check both endpoints on a server-to-server transfer. For SSH, open **SSH Algorithms** only if the server needs a different negotiation order: choose a category, reorder enabled algorithms, and leave at least one enabled. Other categories can continue to follow the preset. The connection progress display helps distinguish a route or authentication failure from a terminal that has already opened.
+New Connection groups the target, route and protocol settings in one editor across SSH, local terminals, SQLite databases, Serial, Telnet, FTP/FTPS, Mosh/ET, and Remote Desktop (RDP, VNC, SPICE). For standalone SFTP, check both endpoints on a server-to-server transfer. For SSH, open **SSH Algorithms** only if the server needs a different negotiation order: choose a category, reorder enabled algorithms, and leave at least one enabled. Other categories can continue to follow the preset. The underlying SSH stack (`russh 0.67.1` and `ssh-key 0.7.0`) honors OpenSSH `IdentityFile`, `IdentitiesOnly`, and agent policies across imports and jump hops. The connection progress display helps distinguish a route or authentication failure from a terminal that has already opened.
 
 Each jump host has its own authentication settings. Expand the hop's verification-code picker to bind its TOTP credential; editing the destination alone does not configure that hop.
 
@@ -17,6 +17,24 @@ To prepare the local machine first, for example by starting a VPN, use **Run bef
 Open **Connection Manager** in the sidebar or in a tab to create and edit saved connections. For a new host, fill in the profile, choose an authentication method, then save and open the connection.
 
 Use groups, colors, and tags for navigation. Do not put passwords, tokens, or environment secrets in names, groups, tags, notes, or post-connect labels.
+
+### Organizing, batch editing, and restoring sessions
+
+- **Custom manual ordering:** Switch the sort mode in Connection Manager or the sidebar host tree to **Custom Order**, or drag any connection or standalone tunnel directly onto another row to insert it before or after that item. Drag onto a group header to move between groups, or drag sibling group headers to reorder groups. Unordered items fall back to the previous field sort, and custom order is persisted locally in `settings.json`.
+- **Batch edit:** Select multiple saved connections in Connection Manager and choose **Batch edit** to update shared properties—such as group, tags, color, SSH options, or remote desktop display/keyboard presets—across the selected profiles in one pass.
+- **Local terminal profiles:** Saved local terminal profiles support an optional custom **Executable** (overriding the selected shell) and space-separated **Arguments**, alongside **Startup directory**. When command or rc-override flags are supplied, OxideTerm bypasses shell-integration hooks so the custom command runs cleanly.
+- **Active Sessions and Disconnect & Remove:** In the **Active Sessions** sidebar, click **Reconnect All** in the header to trigger reconnection across disconnected sessions, or use **Disconnect & Remove** on any live session (SSH, local terminal, Serial, Telnet, Mosh, Remote Desktop, or Database) to terminate it and clear it from the active list consistently.
+- **Restore previous workspace on startup:** Under **Settings → General → Startup**, set **Restore previous workspace** to **Off**, **Restore tabs (connect on demand)** (default), or **Restore tabs and reconnect**. OxideTerm persists lightweight, non-sensitive layout metadata (tab order, split trees and ratios, active tab, environment colors, local working directories, and connection references—never credentials) in `workspaces/last_layout.json`. On launch, local tabs and pure-local splits reopen automatically, while remote tabs appear as restored placeholders with proportional split previews and auth cues. In **Restore tabs and reconnect** mode, connections that require interactive password, passphrase, or verification-code prompts are skipped during automatic reconnect and wait for you to connect manually.
+
+### SSH Login actions (Expect / Send)
+
+For bastions, interactive menus, or multi-stage logins after SSH authentication completes, open **Login actions (Expect / Send)** on a saved SSH profile to configure up to 32 ordered steps (save the connection first):
+
+1. For each step, set **Wait for** to plain text or **Regular expression**, and choose **Send** as non-sensitive **Text** or a **Credential** (an enabled, password-only elevation credential saved for that connection), with optional **Press Enter**.
+2. Set **Step timeout (seconds)** from `1` to `300` (default `30`). Steps start matching once the interactive channel is ready, handle prompts split across packets, and wait for fresh output after each reply so repeated `Password:` prompts can receive distinct responses.
+3. Turn on **Also match previous lines** (with a **Look back (1–100 lines)** window) when a reply depends on earlier output lines, and reuse `${match}`, numbered groups, or named regex captures from the current or previous match in the sent text. Previous-output matching uses OxideTerm's bounded advanced regex engine (`oxideterm-user-regex`, supporting lookaround and backreferences within strict backtrack and deadline budgets), while live prompt matching, triggers, and TOTP matchers remain strictly linear-time.
+
+Configured login actions also run when Host Tools, port-forward probes, or IDE shells open fresh channels on the same transport. Credential steps require confirmation in the terminal, login echoes are redacted from probe diagnostics, and login actions stay local to this device. You can take over manually at any point if a step times out or a menu changes.
 
 ### Shared SSH login credentials
 
@@ -135,12 +153,14 @@ Supported sources and inputs:
 | Xshell | `.xsh` files, a Sessions folder, or an `.xts` archive |
 | Termius | Exported JSON |
 | MobaXterm | `.mxtsessions`, `.mobaconf`, or `MobaXterm.ini` |
-| WindTerm | `user.sessions` JSON |
+| WindTerm | `user.sessions` JSON or a WindTerm profile folder (with `user.config`) |
 | Electerm | Bookmarks JSON containing `bookmarkGroups` and `bookmarks`, or a legacy bookmark array |
 | FinalShell | The `conn` folder, or the FinalShell data folder that contains `conn` |
 | XTerminal | Text exported from the SSH list, with optional original private-key files |
 
-Imports carry connection metadata. MobaXterm and XTerminal can also import saved credentials into protected storage. For a MobaXterm export whose saved passwords are protected by a master password, enter it before previewing. Review warnings about credentials or unsupported proxy, jump-host, and forwarding settings before importing.
+Imports carry connection metadata. MobaXterm, WindTerm, and XTerminal can also import saved credentials into protected storage. For a MobaXterm export whose saved passwords are protected by a master password, enter it before previewing. Review warnings about credentials or unsupported proxy, jump-host, and forwarding settings before importing.
+
+For **WindTerm**, choose either the WindTerm profile folder or `user.sessions` alongside `user.config`. OxideTerm decrypts saved SSH usernames, passwords, and private-key passphrases using WindTerm's PBKDF2-HMAC-SHA3-512 + AES-256-CBC scheme—handling both master-password-protected and unprotected profiles. If a profile is protected by a master password, enter it and preview again to import credentials, or leave it blank to import hosts only. Decrypted secrets stay in zeroized short-lived buffers and move directly into protected credential storage; they are never written to previews or plaintext configuration.
 
 In the XTerminal **SSH** list, select the connections, use **Copy to Clipboard**, and save the result as a text file. Select **XTerminal (SSH)** in OxideTerm and choose that file. Passwords and key passphrases supplied in the export go to protected credential storage and are never displayed in the preview.
 
@@ -168,6 +188,7 @@ Saved profiles and live runtime nodes are different things:
 - SFTP session: a file browsing or transfer surface attached to an SSH node.
 - Host Tools snapshot: a resource view sampled through the owning SSH node.
 - Remote desktop session: a viewer for an RDP, VNC, or SPICE connection.
+- Database session: a built-in SQLite workbench tab or a plugin-backed database workbench session.
 
 Use **Connection Pool** and **Connection Monitor** to check the SSH node when the terminal or a tool using the same node stops responding.
 
@@ -189,11 +210,38 @@ For unstable hosts, keep Connection Monitor open while testing. It shows whether
 
 Open a tool from the right-side activity bar and choose its host in the panel. Alongside processes, services, terminal multiplexers, packages, logs, ports, filesystems, scheduled tasks, and metrics, Host Tools include [Containers](workspace.md#manage-containers) and [Redis](workspace.md#browse-and-edit-redis-keys). If the results are out of date, refresh the tool; if the host is disconnected, reconnect it first.
 
+## SQLite and Database Connections
+
+SQLite is a first-class connection and active session type alongside SSH, Serial, Telnet, FTP/FTPS, Mosh/ET, and Remote Desktop.
+
+1. Open **New Connection → SQLite Database** (or run **Open SQLite Database…** / **New SQLite Database** from the Command Palette) and choose or create a local SQLite 3 file. OxideTerm verifies the SQLite file header before opening or saving the connection.
+2. Open the saved connection from **Connection Manager** or the **Databases** quick menu to launch the built-in **Database Workbench**.
+3. Browse tables, views, indexes, and triggers in the object tree; inspect and edit rows in the virtualized DataGrid (inline editing, multi-step undo/redo with SQL preview, atomic commits, visual `WHERE` filter builder, PK/FK badges with foreign-key jumps, multi-cell copy as values / JSON / `INSERT` SQL, and custom page sizes `1–5000`); write SQL with syntax highlighting, contextual completion, formatting, parameter placeholders, bookmarks, and destructive-SQL confirmation; or use the Cell Inspector (formatted JSON, hex/ASCII dump, inline image preview, Unix timestamp to UTC conversion, binary export), interactive ER Diagram (auto-layout, minimap, SVG export), BI charts, and DBA tools (visual DDL, Overview & PRAGMA tools with read-only guards, global search, schema/data diff, table transfer, mock data, codegen, and CSV/JSON/XLSX/SQL import/export).
+
+Previewing `.sqlite`, `.sqlite3`, or header-verified `.db` / `.db3` files in the Local File Manager or SFTP opens directly in the built-in read-only workbench (reusing SFTP's secure snapshot directory and WAL/journal consistency checks) without needing a separate SQLite Preview plugin.
+
+External database engines (such as PostgreSQL or MySQL) can also plug into the same native Database Workbench through marketplace database plugins using the open `db.*` protocol. When a plugin declares `supportsSshTunnel`, OxideTerm manages the ephemeral SSH jump-host tunnel automatically while keeping database credentials zeroized and isolated from plaintext configuration.
+
 ## Remote Desktop
 
 In **Plugin Manager → Plugin Marketplace**, install and enable the **RDP**, **VNC**, or **SPICE** plugin. Open **New Connection** and choose that protocol to set up a connection. Use **Connection Manager** to open a saved profile. Install the corresponding plugin on each device where you use that profile, including profiles received through cloud sync.
 
-See [Remote Desktop](desktop.md#remote-desktop) for protocol setup, `.rdp` and `.vv` import, file and device sharing, audio, and viewer controls. Windows WSL Graphics uses a separate built-in viewer.
+See [Remote Desktop](desktop.md#remote-desktop) for protocol setup, `.rdp` and `.vv` import, file and device sharing, audio, video decode policies, startup resolution presets, and viewer controls. Windows WSL Graphics uses a separate built-in viewer.
+
+## FTP and FTPS Connections
+
+Choose **New Connection → FTP / FTPS** to browse and transfer files over FTP or explicit FTPS (**Use FTPS (explicit TLS)**).
+
+- **Passive mode:** Set **Passive mode** to **Auto** (default), **EPSV**, or **PASV** when a server or firewall requires a specific passive data-channel mode.
+- **Unsaved passwords:** If you leave the password unsaved in a profile, OxideTerm prompts for it when connecting rather than failing immediately. Passwords saved to the profile live in protected credential storage.
+
+## X11 Forwarding
+
+Enable X11 forwarding on an SSH connection when remote GUI tools need a local X server. OxideTerm bounds X11 forwarding handshake timeouts and hardens frame handling on the X11 channel bridge.
+
+- **macOS:** OxideTerm detects XQuartz status directly in the connection form and attempts to start an installed XQuartz instance on demand when you connect. If XQuartz is not installed, use the form's download link or copy the Homebrew install command.
+- **Windows:** Use the VcXsrv runtime plugin or a locally installed VcXsrv / Xming server.
+- **Linux:** Ensure a local X server is running with `DISPLAY` and `XAUTHORITY` available before launching OxideTerm.
 
 ## Telnet Line Endings
 
@@ -241,7 +289,7 @@ Forward types:
 - Remote: a remote port connects back to a local target.
 - Dynamic: a SOCKS-style tunnel.
 
-Attach forwards to the owning connection so their lifecycle is clear. Enable auto-start only for forwards that should start whenever the connection opens. When testing a new forward, confirm both the forwarding row and the owning connection are healthy.
+Attach forwards to the owning connection so their lifecycle is clear. Enable auto-start only for forwards that should start whenever the connection opens. When testing a new forward, confirm both the forwarding row and the owning connection are healthy. Both the **Port Forwarding** rules table and the **Remote Listening Ports** table use tabular metrics and responsive column layout so addresses, ports, status badges, and traffic counters remain legible in narrow panes.
 
 ## Standalone SSH Tunnels
 

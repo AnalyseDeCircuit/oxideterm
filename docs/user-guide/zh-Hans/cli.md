@@ -46,7 +46,7 @@ oxideterm open 'vnc://desktop.example.com:5901'
 oxideterm open 'spice://vm.example.com:5900'
 ```
 
-`ssh --name` 只设置临时 SSH 连接的显示名称，不改变用户名、主机、端口或认证方式。未提供名称、名称为空白、按 UTF-8 编码超过 512 字节或含有控制字符时，仍显示 `用户名@主机`。通过检查后才会去掉首尾空格。名称会显示在侧栏和命令行输出中，请勿填写敏感信息。
+`ssh --name` 只设置临时 SSH 连接的显示名称（同时适用于 `user@host` 和 `ssh://` 目标），不改变用户名、主机、端口或认证方式。未提供名称、名称为空白、按 UTF-8 编码超过 512 字节或含有控制字符时，仍显示 `用户名@主机`。通过检查后才会去掉首尾空格。名称会显示在侧栏和命令行输出中，请勿填写敏感信息。
 
 省略 `--cwd` 时，本地终端从发起命令的 Shell 当前目录打开。要在新标签页运行程序，把程序及其参数放在 `--` 后。需要管道等 Shell 语法时，显式启动 Shell，例如 `-- /bin/sh -lc 'git log --oneline | head'`。
 
@@ -93,7 +93,7 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-连接和凭据优先按准确 ID 匹配，再按完整名称匹配（忽略 ASCII 大小写）。重名时用 ID。`connections open` 在桌面应用中按已保存的配置打开连接。
+连接和凭据优先按准确 ID 匹配，再按完整名称匹配（忽略 ASCII 大小写）。重名时用 ID。`connections open` 在桌面应用中按已保存的配置打开连接。`connections edit` 会在写入前校验已保存配置的修订版本，避免并发修改被静默覆盖，同时保留远端环境检测和 OpenSSH 身份限制等逐配置选项。
 
 省略 `--auth` 时，`create` 默认使用 `agent`，`edit` 保留原认证，即使更改主机、端口或用户名也会保留共享凭据绑定。切换到 `--auth agent` 等其他方式即可解绑。空密码登录用 `--auth empty-password`。
 

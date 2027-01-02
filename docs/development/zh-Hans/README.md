@@ -9,8 +9,9 @@
 | 改动范围 | 参阅 |
 | --- | --- |
 | Crate 依赖、宿主桥接或功能归属 | [Crate 地图](crate-map.md) |
-| 页面、对话框或共用控件 | [GPUI 产品界面](gpui-product-ui.md) |
-| IDE 文件操作或插件提供的能力 | [IDE 文件工作流](gpui-product-ui.md#ide-文件工作流) · [插件发现与已安装插件的生命周期](gpui-product-ui.md#插件发现与已安装插件的生命周期) |
+| 页面、对话框、共用控件、Modern/Classic 外壳或 DataGrid | [GPUI 产品界面](gpui-product-ui.md) |
+| 内置 SQLite 工作台、虚拟化 DataGrid 或 `db.*` 插件驱动 | [Crate 地图](crate-map.md#从视图追到所属服务) · [数据库工作台与 DataGrid](gpui-product-ui.md#数据库工作台与-datagrid) |
+| IDE 文件操作、统一文件预览或插件提供的能力 | [IDE 文件工作流](gpui-product-ui.md#ide-文件工作流) · [插件发现与已安装插件的生命周期](gpui-product-ui.md#插件发现与已安装插件的生命周期) |
 | SSH 节点复用、跳板、重连、SFTP 或转发的使用方，以及标签页与窗格的生命周期 | [运行时所有权](runtime-ownership.md) · [页面与窗格挂载](runtime-ownership.md#页面窗格与窗口挂载) |
 | 远端命令执行、登录动作、通道回退或 Shell 复用 | [SSH 命令通道](ssh-command-channels.md) |
 | RDP、VNC、SPICE、已安装的辅助程序、输入、剪贴板或 PCM 音频 | [远程桌面](remote-desktop.md) |
@@ -43,7 +44,7 @@
 | 运行桌面端或浏览器宿主 | [本地开发](local-development.md) |
 | 定位故障所在层并收集可用于复现的信息 | [调试与复现](debugging.md) |
 | 编写回归测试或选择测试夹具 | [测试与夹具](testing-and-fixtures.md) |
-| 选择包级检查、语言包审计或测试审计 | [验证矩阵](verification.md) |
+| 选择包级检查、界面审计（`audit_ui.py`）、语言包审计或测试审计 | [验证矩阵](verification.md) |
 | 测量性能关键路径或解读已有实验 | [性能与基准测试](performance-and-benchmarking.md) |
 | 准备应用发布、修复发布产物，或区分应用与插件的发布流程 | [发布流程](release-process.md) · [Nix 打包](../../../nix/README.md) |
 

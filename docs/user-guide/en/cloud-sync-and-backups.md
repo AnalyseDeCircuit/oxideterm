@@ -13,7 +13,7 @@ Choose the operation by what you want to recover:
 
 ## Cloud Sync Status
 
-Open Cloud Sync to see whether sync is configured, when it last ran, and whether local or remote state needs attention. Before changing sync direction, inspect the status and any warnings in the app.
+Open Cloud Sync to see whether sync is configured, when it last ran, and whether local or remote state needs attention. The Cloud Sync **Overview**, **Configure**, **History**, and **Sync preview** views are available in both Classic and Modern UI shells. Before changing sync direction, inspect the status and any warnings in the app.
 
 Synchronize to merge independent changes from both sides. When the same item has conflicting changes, choose the version to keep in the preview.
 
@@ -60,7 +60,14 @@ Upgrade every device in the namespace before syncing a reusable SSH login creden
 
 You can enable auto upload after a successful manual sync. Auto upload waits for local changes and pauses on unresolved conflicts. Independent edits merge; conflicting edits stay available for review. Turning off a category excludes it from this device's sync selection and does not delete its remote data.
 
-The scope selector covers SSH and standalone tunnels, file-transfer profiles, local terminals, Serial, Telnet, Mosh, BLE, container profiles, RDP/VNC/SPICE profiles, plugin connections, and other supported data such as quick commands. Sync restores profiles. Open sessions and containers and install any required plugins on the destination device. Web Bluetooth permissions for the separate Web/WASM target are granted in the web runtime and stay on that device, as do local shell executable overrides and the selected tab scope.
+The scope selector covers SSH and standalone tunnels, file-transfer profiles, local terminals, Serial, Telnet, Mosh, BLE, container profiles, RDP/VNC/SPICE profiles, database/plugin connections, and other supported data such as quick commands. Sync restores profiles; open sessions and containers and install any required plugins on the destination device, and update any device-specific local file paths (such as local SQLite database files or SSH key-file paths) where machines differ.
+
+Some state intentionally stays local to each device and is not synchronized:
+
+- **SSH Login actions (Expect / Send)** and their local elevation credential bindings.
+- **Startup workspace layout metadata** (`workspaces/last_layout.json`—tab order, split trees, active tab, and local working directories).
+- **Protected credential stores** (system keychain entries and portable `keystore.vault` references) unless **Sync sensitive credentials** is explicitly enabled for supported records.
+- **Local device overrides and UI layout state**, including local shell executable overrides, per-device host-tool executable paths, window split geometry, sidebar geometry and **Custom Order** drag-and-drop lists, the selected tab scope, and Web Bluetooth permissions for the separate Web/WASM target.
 
 ## Conflicts and interrupted sync
 

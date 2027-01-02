@@ -12,7 +12,7 @@
 | --- | --- |
 | `app/`、`ui/` | 桌面、浏览器和 CLI 入口；共用外壳、控件、主题和渲染策略 |
 | `terminal/`、`connection/`、`transfer/`、`desktop/` | 终端内核与工具、连接与转发、文件与传输、远程桌面 |
-| `editor/`、`ai/`、`plugin/` | 编辑器与 IDE、AI 与 MCP、插件运行时与管理 |
+| `editor/`、`database/`、`ai/`、`plugin/` | 编辑器与 IDE、SQLite 与插件数据库工作台、AI 与 MCP、插件运行时与管理 |
 | `security/`、`settings/`、`media/`、`foundation/` | 凭据与审计、设置与同步、媒体、公共基础设施 |
 | `vendor/`、`gpui/`、`fernomade/` | 自行维护的 Alacritty、VTE 和 russh-sftp 分支；GPUI 和 Fernomade 保留各自的目录结构 |
 
@@ -45,7 +45,8 @@
 | SSH、跳板机和重连 | [运行时实体](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs)、[终端创建](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/create.rs) | [SSH](../../../crates/connection/oxideterm-ssh/src)管理节点路由、会话注册表、已认证连接和通道。[SSH 启动](../../../crates/connection/oxideterm-ssh-launch/src)、[连接](../../../crates/connection/oxideterm-connections/src)和[网络代理](../../../crates/connection/oxideterm-network-proxy/src)分别负责启动、目录和路由契约。 |
 | SFTP、文件管理器和转发 | [SFTP 视图](../../../crates/transfer/oxideterm-gpui-sftp/src)、[文件管理器](../../../crates/transfer/oxideterm-gpui-file-manager/src)、[转发界面](../../../crates/connection/oxideterm-gpui-forwards/src) | [SFTP](../../../crates/transfer/oxideterm-sftp/src)、[本地文件](../../../crates/transfer/oxideterm-local-files/src)、[FTP](../../../crates/transfer/oxideterm-ftp/src)和[转发](../../../crates/connection/oxideterm-forwarding/src)负责文件和传输行为。[`ForwardingRuntimeService`](../../../crates/connection/oxideterm-forwarding/src/service.rs)独立于页面挂载，持续持有监听器和 SSH 消费者绑定。 |
 | IDE 和共享编辑器 | [IDE 界面](../../../crates/editor/oxideterm-gpui-ide/src/surface.rs)、[桌面 IDE 适配器](../../../crates/app/oxideterm-gpui-app/src/workspace/ide.rs)、[共享编辑器](../../../crates/editor/oxideterm-gpui-editor/src) | [IDE 核心](../../../crates/editor/oxideterm-ide-core/src)负责项目状态和文件系统契约，[IDE 文件系统](../../../crates/editor/oxideterm-ide-fs/src)绑定本地和远端后端。[编辑器核心](../../../crates/editor/oxideterm-editor-core/src)管理文本和光标，[编辑器语法](../../../crates/editor/oxideterm-editor-syntax/src)负责语法处理。 |
-| 远程桌面 | [桌面工作区适配器](../../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop.rs)、[查看器和会话实体](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session.rs) | [远程桌面](../../../crates/desktop/oxideterm-remote-desktop/src)负责配置、提供方与辅助进程的契约和帧接收规则；[PCM 音频](../../../crates/media/oxideterm-pcm-audio/src)负责原生音频 I/O。协议实现以 RDP、VNC 和 SPICE 插件在主仓库之外发布。 |
+| 数据库工作台与 `db.*` 插件驱动 | [数据库工作台界面](../../../crates/database/oxideterm-gpui-database/src/lib.rs)、[虚拟化 DataGrid](../../../crates/ui/oxideterm-gpui-datagrid/src/lib.rs)、[SQLite 工作区桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/sqlite.rs)、[插件数据库桥接](../../../crates/plugin/oxideterm-gpui-plugins/src/database_backend.rs) | [数据库核心](../../../crates/database/oxideterm-db-core/src/lib.rs)定义引擎无关的 `DatabaseBackend` 契约、值类型、查询、变更和能力；[SQLite 引擎](../../../crates/database/oxideterm-sqlite/src/lib.rs)负责 `rusqlite` 连接、结构自省、暂存事务编辑、ER 图布局、图表以及导入导出。外部驱动在[连接清单](../../../crates/plugin/oxideterm-plugin-manifest/src/connection.rs)中选择 `workbench: "database"`，通过 `PluginDatabaseBackend` 经 `db.*` 协议接入，并由宿主管理临时 SSH 隧道和凭据清零。 |
+| 远程桌面 | [桌面工作区适配器](../../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop.rs)、[查看器和会话实体](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session.rs) | [远程桌面](../../../crates/desktop/oxideterm-remote-desktop/src)负责配置、提供方与辅助进程的契约和帧接收规则；[远程表面](../../../crates/desktop/oxideterm-remote-surface/src/lib.rs)负责宿主创建的共享内存映射和原生 GPU 表面传输；[PCM 音频](../../../crates/media/oxideterm-pcm-audio/src)负责原生音频 I/O。协议实现以 RDP、VNC 和 SPICE 插件在主仓库之外发布。 |
 | 主机工具 | [主机工具实体](../../../crates/connection/oxideterm-gpui-host-tools/src/entity.rs)、[宿主采集和命令边界](../../../crates/connection/oxideterm-gpui-host-tools/src/bridge.rs) | [连接监控](../../../crates/connection/oxideterm-connection-monitor/src)负责 Docker、Podman、nerdctl、WSL 容器 CLI（`wslc`）和 Redis 的命令、发现与解析。[`oxideterm-docker`](../../../crates/connection/oxideterm-docker/src)服务于单独的[独立容器连接路径](../../../crates/app/oxideterm-gpui-app/src/workspace/standalone_connections.rs)。 |
 | 插件安装和发现 | [桌面插件生命周期](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_lifecycle)、[发现功能的工作区适配器](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs) | [清单](../../../crates/plugin/oxideterm-plugin-manifest/src)、[注册表](../../../crates/plugin/oxideterm-plugin-registry/src)、[宿主 API](../../../crates/plugin/oxideterm-plugin-host-api/src)、[进程协议](../../../crates/plugin/oxideterm-plugin-protocol/src)和 [WASM 运行时](../../../crates/plugin/oxideterm-plugin-wasm-runtime/src)各有分工。[发现](../../../crates/connection/oxideterm-discovery/src)管理发现结果目录及其来源模型，不会把发现结果自动保存为连接配置。 |
 | AI、ACP 和 Public MCP | [AI 功能界面](../../../crates/ai/oxideterm-gpui-ai/src)、[Public MCP 工作区分派](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs) | [AI](../../../crates/ai/oxideterm-ai/src)和 [AI 任务](../../../crates/ai/oxideterm-ai-tasks/src)协调模型和任务运行；[ACP 宿主工具](../../../crates/ai/oxideterm-acp-host-tools/src)和 [Public MCP 宿主](../../../crates/ai/oxideterm-public-mcp-host/src)是不同的适配器。[Public MCP](../../../crates/ai/oxideterm-public-mcp/src)负责公共服务、授权、代理和不透明句柄。 |
@@ -76,6 +77,8 @@
 | [`oxideterm-terminal-unicode`](../../../crates/terminal/oxideterm-terminal-unicode/src/lib.rs) | 将终端单元格归为字素簇，在逻辑列与双向文本显示顺序之间进行双向映射。 |
 | [`oxideterm-terminal-semantic`](../../../crates/terminal/oxideterm-terminal-semantic/src/lib.rs) | 校验并编译语义方案，为终端文本划分字节区间并标注角色。颜色由渲染器决定。 |
 | [`oxideterm-terminal-triggers`](../../../crates/terminal/oxideterm-terminal-triggers/src/lib.rs) | 存储带版本的触发规则，在有界缓冲中扫描已解码输出，并展开匹配的操作模板。运行时负责分派操作。 |
+| [`oxideterm-terminal-lens`](../../../crates/terminal/oxideterm-terminal-lens/src/lib.rs) | 将命令输出解析为结构化 Lens 文档和终端命令大纲，不执行命令也不访问宿主。 |
+| [`oxideterm-user-regex`](../../../crates/foundation/oxideterm-user-regex/src/lib.rs) | 提供线性优先的用户正则匹配，支持按需启用有界 `fancy-regex` 环视/反向引用、严格的回溯/输入/捕获预算和取消控制，供 SSH 登录前序输出匹配、终端搜索和编辑器查找替换使用。 |
 | [`oxideterm-environment`](../../../crates/foundation/oxideterm-environment/src/lib.rs) | 提供工作目录推断，以及对 Git、项目元数据和归档工具的本地和 SSH 探测逻辑。调用方负责执行命令。 |
 | [`oxideterm-tmux`](../../../crates/terminal/oxideterm-tmux/src/lib.rs) | 解析 tmux 控制模式的事件、输出和布局，传输仍由现有 PTY 或 SSH 通道负责。 |
 | [`oxideterm-modem-transfer`](../../../crates/transfer/oxideterm-modem-transfer/src/lib.rs) | 在原始终端字节流中检测并处理 X/Y/ZMODEM 传输，不直接执行文件系统 I/O。 |
@@ -87,6 +90,9 @@
 | --- | --- |
 | [`oxideterm-desktop-presence`](../../../crates/app/oxideterm-desktop-presence/src/lib.rs) | 管理 Windows 通知区域图标和 macOS 菜单栏状态项。应用分派窗口和菜单操作。 |
 | [`oxideterm-gpui-background`](../../../crates/media/oxideterm-gpui-background/src/lib.rs) | 管理 GPUI 背景布局、静态图片缓存、预览和原生窗口内的播放。 |
+| [`oxideterm-gpui-datagrid`](../../../crates/ui/oxideterm-gpui-datagrid/src/lib.rs) | 负责虚拟化数据网格、单元格选择、剪贴板顺序（`GridCopyTicket`）和列宽调整，供数据库工作台和声明式插件界面共用；排序和编辑作为类型化请求发往快照所有者。 |
+| [`oxideterm-pixels`](../../../crates/media/oxideterm-pixels/src/lib.rs) | 为远程桌面和媒体管线提供跨 NEON 与 x86_64 的 SIMD 加速 4 字节打包像素转换（`SwapRedBlue`、`RgbaToOpaqueBgra`、`ForceOpaque`）。 |
+| [`oxideterm-remote-surface`](../../../crates/desktop/oxideterm-remote-surface/src/lib.rs) | 负责辅助进程与桌面查看器之间由宿主创建的共享内存像素映射和原生 GPU 表面传输（Metal、D3D11、Vulkan/DMA-BUF）；帧排序、代次和像素格式仍由 `oxideterm-remote-desktop` 管理。 |
 | [`oxideterm-gpui-onboarding`](../../../crates/ui/oxideterm-gpui-onboarding/src/lib.rs) | 管理首次运行视图、步骤布局与过渡，以及语言切换后的刷新。 |
 | [`oxideterm-gpui-quick-commands`](../../../crates/terminal/oxideterm-gpui-quick-commands/src/lib.rs) | 管理快捷命令栏、管理器和编辑器。宿主处理终端命令执行和原生输入。 |
 | [`oxideterm-render-policy`](../../../crates/ui/oxideterm-render-policy/src/lib.rs) | 根据检测到的图形能力解析渲染配置，确定画面效果、图像预算以及每次处理终端输出的上限。 |
@@ -98,6 +104,9 @@
 | --- | --- |
 | [`oxideterm-app-lock`](../../../crates/security/oxideterm-app-lock/src/lib.rs) | 保存并检查工作区锁定密码的验证值，并提供平台生物识别认证。 |
 | [`oxideterm-atomic-file`](../../../crates/foundation/oxideterm-atomic-file/src/lib.rs) | 提供持久的原子写入和替换，以及持久删除和目录同步。数据格式由调用方负责。 |
+| [`oxideterm-db-core`](../../../crates/database/oxideterm-db-core/src/lib.rs) | 定义本地 SQLite 与插件驱动共用的引擎无关数据库工作台契约（`DatabaseBackend`、值类型、结构元数据、查询请求、变更批次和结构化错误码）。 |
+| [`oxideterm-sqlite`](../../../crates/database/oxideterm-sqlite/src/lib.rs) | 不依赖 GPUI 的纯领域 SQLite 引擎，负责 `rusqlite` 连接、SQL 执行、暂存编辑、可视化 DDL、ER 图自动布局、BI 图表、搜索与对比、代码生成、片段和导入导出。 |
+| [`oxideterm-gpui-database`](../../../crates/database/oxideterm-gpui-database/src/lib.rs) | 原生数据库工作台界面，负责按标签页划分的会话（`SqliteWorkbenchEntity` / `DatabaseWorkbenchEntity`）、对象树、SQL 编辑器集成、检查器、ER 图和 DBA 视图，覆盖 SQLite 和 `db.*` 插件。 |
 | [`oxideterm-preview`](../../../crates/transfer/oxideterm-preview/src/lib.rs) | 管理 SFTP 与本地文件管理器共用的文件预览分类、资源生命周期和媒体后端状态。 |
 | [`oxideterm-skills`](../../../crates/ai/oxideterm-skills/src/lib.rs) | 解析 Agent Skills，负责原生端技能的发现、编目和有界内容加载。 |
 

@@ -8,7 +8,7 @@ Click **Plugins** in the activity bar or choose **Open Plugin Manager** from the
 
 ### Install from the Marketplace
 
-1. Open **Plugin Marketplace**. Search by plugin name or narrow the list by category. For example, use **Remote connections** to find the provider for VNC.
+1. Open **Plugin Marketplace**. Browse the two-column card grid, search by plugin name, or narrow the list by category. For example, use **Remote connections** to find the provider for VNC.
 2. Check the description, platform availability, and OxideTerm version requirement. Click **Install** on the matching entry. Marketplace packages are checked against the catalog's plugin ID and checksum.
 3. Switch to **Installed → Details**. Check the version, author, contributions, and requested permissions. If the plugin is disabled, review the request before using the power button to enable it.
 4. Open the feature that uses the plugin. For example, open a VNC connection form, or reopen an IDE file after enabling its language support. Test the feature with a known host or file before using it for your normal work.
@@ -22,9 +22,9 @@ Use this route for a trusted publisher's release that is not in the Marketplace,
 3. If the publisher supplies a digest, paste it into **Optional SHA-256 Checksum** and click **Install**. If verification fails, get the asset and digest for the same version and platform. A checksum compares the downloaded bytes with the publisher's digest; still verify who published it before enabling native code.
 4. If prompted about an existing plugin ID, use **Overwrite** only after checking the replacement version and closing any sessions that depend on the old one. Otherwise choose **Cancel**. Check the resulting version in **Installed**.
 
-### Load a Local Plugin Folder
+### Load a Local Plugin Folder or ZIP
 
-1. In **Installed**, click **Open Directory** to find the active profile's plugin directory. Use this path rather than guessing the directory of an installed or portable copy.
+1. To install a local plugin ZIP directly, use the Plugin Manager's local package import flow; confirm replacement if an existing plugin ID is detected. For unpacked development folders, open **Installed** and click **Open Directory** to find the active profile's plugin directory rather than guessing the directory of an installed or portable copy.
 2. Copy the unpacked plugin folder directly under that directory. The folder must contain its own `plugin.json` alongside the other files that the manifest references. For example, `plugins/com.example.demo/plugin.json` is in the right place; a ZIP left in `plugins/` or an extra wrapper directory is not.
 3. Click **Refresh**, look for the plugin and any diagnostics, then review **Details** before enabling it. If a duplicate ID is reported, check which copy the manager loaded. The managed installation under the canonical ID directory takes precedence over an extra manual copy.
 
@@ -35,7 +35,7 @@ Open **Installed → Details → Requested permissions**. Match the request to t
 | Package type | What enabling means |
 | --- | --- |
 | Manifest-only | Loads declarations without starting a plugin process. For example, a package can contribute resources for the host to load. |
-| WASM (Wasmtime) | Runs inside the WASM runtime. Access to sensitive host data or actions, such as reading file contents, sending terminal input, or using plugin secrets, goes through OxideTerm's capability checks. Plugins can receive baseline redacted metadata even when they request no sensitive permissions. |
+| WASM (Wasmtime) | Runs inside the WASM runtime with isolated module caching and permission checks. Access to sensitive host data or actions, such as reading file contents, sending terminal input, or using plugin secrets, goes through OxideTerm's capability checks. Plugins can receive baseline redacted metadata even when they request no sensitive permissions. |
 | Trusted process or protocol helper | The **runtime.process.trusted** permission means the executable runs as a local program with your account's OS permissions. OxideTerm still checks its own host APIs, but those checks do not restrict what the program itself can access on disk or over the network. Check the publisher, package, and startup command before enabling it. |
 
 The permission warning is shown in **Details**. Clicking the power button to enable the plugin approves the whole current request; there is no per-capability picker. Leave the plugin disabled if you do not want to grant the request. When an update adds a sensitive capability or changes the runtime boundary for such a request, review the new list and enable it again. A version change alone does not require a new approval.
@@ -44,9 +44,11 @@ The permission warning is shown in **Details**. Clicking the power button to ena
 
 1. Close sessions that use the provider before updating, disabling, or uninstalling it. Finish file transfers and save work in the remote application first.
 2. In **Plugin Marketplace**, click **Refresh** if the release is missing, then look for **Update**. The catalog offers the highest version that matches both your OxideTerm version and platform and is newer than your installed plugin. An app requirement next to a higher version tells you why that version is not offered.
-3. After updating, check **Installed** for the new version and status. Complete any permission review and reopen the affected feature. Disabling or replacing a provider can stop active instances without removing the saved profiles.
+3. Updates to helper and protocol plugins are staged in the background and verified for readiness before OxideTerm retires and replaces the previous helper process, reducing the risk of a broken half-upgrade. After updating, check **Installed** for the new version and status. Complete any permission review and reopen the affected feature. Disabling or replacing a provider can stop active instances without removing the saved profiles.
 
 An app upgrade or downgrade can make a previously working plugin incompatible. Its files, settings, and enable preference are retained while activation is blocked. Check **Details → Requires** and the row's diagnostic, then use a supported app version or install a compatible package. If an old OxideTerm build still reads the frozen v1 catalog, update OxideTerm to discover later marketplace releases. Offline, the app can use its last valid catalog.
+
+> **SQLite Preview plugin (v2.7.0+):** Starting in OxideTerm v2.7.0, local, SFTP, and Remote IDE previews for `.sqlite`, `.sqlite3`, and header-verified `.db` / `.db3` files are handled natively by the built-in read-only SQLite workbench. The official `SQLite Preview` plugin is capped to `<2.7.0` and can be safely uninstalled.
 
 Use the power button to stop using a plugin while keeping it installed. The trash button removes the package while retaining its preferences. If you also need to revoke a plugin's access to an external service, revoke the token with that service.
 
@@ -88,7 +90,11 @@ For manifest formats and supported capabilities, see [Native Plugin Development]
 
 An installed profile uses the operating system's credential store for protected secrets: Keychain on macOS, Credential Manager on Windows, and Secret Service on Linux. A portable profile uses its encrypted `keystore.vault`. Connection records keep credential references. Managed private keys normally use the protected store; a managed key kept in an encrypted local file still depends on a protected configuration key.
 
-Use the field that owns the credential. Enter a connection password or key passphrase in its connection form, an API key in the provider's settings, and a plugin token through the plugin's credential flow if it offers one. Do not place credential values in ordinary preferences, prompt text, command arguments, or diagnostics.
+Use the field that owns the credential. Enter a connection password or key passphrase in its connection form, an API key or custom HTTP header value in the AI provider's settings (only header names are saved in settings while header values stay encrypted in the credential store), and a plugin token through the plugin's credential flow if it offers one. Do not place credential values in ordinary preferences, prompt text, command arguments, or diagnostics.
+
+- **Verified SSH credential persistence:** Saving a newly entered SSH password or passphrase is bound to the matching verified transport attempt so credentials are not persisted prematurely across unrelated or failed connections.
+- **WindTerm profile imports:** When importing WindTerm profiles or `user.sessions` + `user.config` (`Settings → Connections → Import`), decrypted SSH usernames, passwords, and private-key passphrases are held in zeroized buffers and written directly to the active credential store rather than plaintext configuration (you can also skip unlocking for a host-only import).
+- **Three-layer privacy & redaction:** OxideTerm protects sensitive data on screen and in output through three layers—OS-level screen-capture protection (macOS and Windows), hover-to-peek frosted privacy curtains (controllable from the titlebar privacy pill dropdown), and real-time terminal secret/token/IP redaction plus **Redacted Copy**. Privacy masking also extends across dynamic OSC titles, notifications, audit previews, Host Tools, Remote Desktop, Known Hosts, AI Runbooks/approval cards, SQLite views, and SFTP/Local File Manager paths, and log records are redacted before queueing.
 
 | Task | Where to start |
 | --- | --- |
@@ -113,7 +119,7 @@ To rotate a key, authorize the replacement public key on the server, import the 
 
 If a credential is unavailable or fails to save, first confirm the active OxideTerm profile and OS account:
 
-1. In an installed profile, unlock the system credential store in the same desktop session. On macOS, respond to the OS Keychain prompt for the OxideTerm operation you started; on Windows, check that you are in the intended Windows account; on Linux, make sure the desktop session has a running, unlocked Secret Service collection. Then retry the operation.
+1. In an installed profile, unlock the system credential store in the same desktop session. On macOS, respond to the OS Keychain prompt for the OxideTerm operation you started (OxideTerm bounds macOS Keychain waits so an unanswered or blocked prompt times out cleanly rather than freezing the app); on Windows, check that you are in the intended Windows account (multi-chunk Credential Manager writes roll back automatically if a write fails mid-way so partial records are not left behind); on Linux, make sure the desktop session has a running, unlocked Secret Service collection. Then retry the operation.
 2. If only one connection, provider, or plugin is affected, reopen its own credential field. On a new device, restore the needed credential from an encrypted export or enter it again. If a managed-key reference exists but its private material is unavailable, restore the key from a backup. If you have the original private-key file and must reimport it, detach the stale entry from every profile and delete it first if its fingerprint blocks the import, then rebind the profiles.
 3. If an SSH key import reports an invalid private key, check that you selected the private-key file or pasted the full multiline text. If it reports an invalid or required passphrase, use the key's passphrase, not the server password. If the import succeeds but the server rejects authentication, check the selected user and the public key authorized on that server.
 

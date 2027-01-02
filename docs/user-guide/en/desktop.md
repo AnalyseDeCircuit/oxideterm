@@ -135,15 +135,23 @@ OxideTerm also accepts `OSC 633` markers `A`–`D` for the same boundaries. Its 
 
 Working Directory Awareness is on by default for local terminals. With shell integration, the tab shows when a command is running, finishes successfully or fails. A missing exit code does not imply success or failure.
 
-Versions of Claude Code, Codex, Pi and OpenCode 2 that support OSC 7501 report status directly. No hooks are needed. The tab can distinguish permission requests, questions and sign-in prompts. Return to the terminal to respond. For Gemini CLI, OpenCode 1 or older GitHub Copilot CLI versions, see the optional [status adapters](../../../scripts/agent-status/README.md). Remove the adapter when upgrading to native support.
+Versions of Claude Code, Codex, Pi and OpenCode 2 that support OSC 7501 report status directly. No hooks are needed. The tab can distinguish permission requests, questions and sign-in prompts, and renders OSC 7501 / `OSC 9;4` semantic status pills with a 2 px progress bar. Return to the terminal to respond. For Gemini CLI, OpenCode 1 or older GitHub Copilot CLI versions, see the optional [status adapters](../../../scripts/agent-status/README.md). Remove the adapter when upgrading to native support.
+
+OxideTerm also surfaces additional OSC protocol cues directly in the workspace UI:
+
+- **`OSC 7577`:** Opens a recovery dialog when a remote tool or wrapper signals a recoverable session interruption.
+- **`OSC 8`:** Shows a link hover preview before clicking explicit terminal hyperlinks.
+- **`OSC 3008`:** Displays a compact context pill for shell-reported context metadata.
+- **`OSC 9` / `OSC 99` / `OSC 777`:** Highlights background tabs when an application emits a terminal notification.
 
 #### Navigate, Copy, and Fold Command Output
 
 - In **Settings → Terminal → Display**, turn on **Command Marks** to highlight a command block on hover or selection. In the terminal context menu, use **Previous command** or **Next command** to scroll to a marked command's prompt or input in the current pane. From within a command's output, **Previous command** can take you back to that command's own input. Use **Select command** to highlight the current block, or **Copy command** when the command text is available. If right-click pastes, use **Shift+right-click** to open the menu.
-- Turn on **Hover Actions** to show **Copy** for the selected command's output and, where available, a fold control beside it.
-- Turn on **Command folding** separately. Click the button in the left gutter or choose **Collapse output** or **Expand output** in the context menu. A collapsed summary shows the number of hidden lines and, if the shell reported a nonzero exit code, the code in the error color. Zero or unknown codes have no exit-code label.
+- Turn on **Hover Actions** (**Show command toolbar**) to show **Copy** for the selected command's output and, where available, a fold control beside it.
+- Turn on **Command folding** (**Show command guides**) separately. Click the button in the left gutter or choose **Collapse output** or **Expand output** in the context menu. A collapsed summary shows the number of hidden lines and, if the shell reported a nonzero exit code, the code in the error color. Zero or unknown codes have no exit-code label.
+- **No-integration boundary inference and Command outline:** If a remote host cannot install shell integration, turn on **Infer command boundaries** under **Settings → Terminal → Display** to infer command boundaries from terminal input and echoed prompts (best-effort; results may be less exact than explicit OSC 133/633 markers). Turn on **Show command outline** to display a toggleable top-right **Command outline** rail/popover for jumping across commands; even without shell integration, verified command echoes are surfaced in the outline.
 
-Folding needs reliable command-start, output-start, and completion boundaries and output still retained in scrollback. It cannot fold a running command or recover missing boundaries from old output. It changes the view without removing output from the terminal or its recording. The gutter uses one character column even with zero terminal padding, and commands stay folded when you resize the window.
+Folding needs reliable command-start, output-start, and completion boundaries (from shell integration or boundary inference) and output still retained in scrollback. It cannot fold a running command or recover missing boundaries from old output. It changes the view without removing output from the terminal or its recording. The gutter fits inside the viewport width (even with zero terminal padding) so horizontal scrolling stays reserved for Long-Line View, physical line numbers stay preserved across folded blocks, and commands stay folded when you resize the window.
 
 ### Terminal Triggers
 
@@ -152,8 +160,9 @@ Use a trigger to react to new terminal output or make matching text interactive.
 #### Create a Rule
 
 1. Enter a **Name** and **Pattern**. Choose **Plain text** for an exact text fragment or **Regular expression** for a pattern. Use **Case sensitive** and **Whole word** as needed. Rules match within a logical line, even if it wraps on screen, and regular expressions cannot match an empty string.
-2. Choose an action from the table below. For automatic actions, select **Immediately** or **After the next line break**. You can add a **Delay (ms)** after that point and set a **Minimum interval (ms)** to limit repeated matches in the same session. If a prompt does not end with a newline, choose **Immediately** to react while it waits for input.
-3. Set **Scope** to **All terminals**, **Local terminals**, or **Selected saved connections**. For the last option, choose the saved profiles in the picker and click **Done**. It supports saved SSH, Mosh, Telnet, serial, and Bluetooth LE profiles. Click **Save** and make sure the rule is **Enabled** in the global list.
+2. When a trigger should only fire after a preceding context line, enable **Also match previous lines**, set **Look back (1–100 lines)**, and enter a **Previous pattern**. You can reuse `${match}`, numbered capture groups, or named captures from both the current match and the previous match in sent text, quick-command parameters, arguments, links, menus, and hints.
+3. Choose an action from the table below. For automatic actions, select **Immediately** or **After the next line break**. You can add a **Delay (ms)** after that point and set a **Minimum interval (ms)** to limit repeated matches in the same session. If a prompt does not end with a newline, choose **Immediately** to react while it waits for input.
+4. Set **Scope** to **All terminals**, **Local terminals**, or **Selected saved connections**. For the last option, choose the saved profiles in the picker and click **Done**. It supports saved SSH, Mosh, Telnet, serial, and Bluetooth LE profiles. Click **Save** and make sure the rule is **Enabled** in the global list.
 
 | Action | What happens |
 | --- | --- |
@@ -164,7 +173,9 @@ Use a trigger to react to new terminal output or make matching text interactive.
 | **Custom menu** | Clicking the match opens a menu; name each item and assign one of the same actions offered by custom links. |
 | **Hover hint** | Shows your hint when you point at matching text. |
 
-Use `${match}` for the entire match or `${name}` for a named regular-expression capture in fields such as sent text, process arguments, addresses, menu labels, and hints. A process's executable and working directory are fixed. Keep credentials out of trigger rules. Prefer **Direct program**, which passes each argument separately; use an explicit shell only with trusted rules and output.
+Use `${match}` for the entire match or `${name}` for a named regular-expression capture in fields such as sent text, process arguments, addresses, menu labels, and hints (or use **Insert variable** to insert current and previous match captures). A process's executable and working directory are fixed. Keep credentials out of trigger rules. Prefer **Direct program**, which passes each argument separately; use an explicit shell only with trusted rules and output.
+
+Live terminal triggers, highlights, prompts, semantic coloring, and TOTP matchers use strictly linear-time regular expressions so streaming output cannot stall the terminal. Interactive desktop terminal search (in logical-line mode without auto-refresh) and shared editor Find & Replace support lookaround and backreferences via OxideTerm's bounded advanced regex engine (`oxideterm-user-regex`), which enforces strict backtrack and deadline limits.
 
 #### Try a Rule and Control It per Session
 
@@ -234,6 +245,12 @@ In terminal settings, **Right-Click Action** can open the menu, paste in the she
 
 In the paste editor, enable line-by-line sending to space lines about 100 ms apart. If the last line has no terminator, OxideTerm does not add Enter. Choose **Stop sending**, press **Esc**, or type in the terminal to stop the remaining lines.
 
+### Tmux control mode and multiplexer user switching
+
+When connecting to `tmux -CC` control mode, OxideTerm isolates pane context per pane, routes nested client sessions cleanly, restores outer focus after closing or detaching nested views, recovers copy-mode state, defers captures for hidden panes, and records incremental tmux layout and graphics updates in terminal recordings.
+
+In **Host Tools → Terminal Multiplexers**, you can inspect and manage **Tmux**, **Zellij**, and **Herdr** sessions across users on an SSH host using per-user `sudo` elevation (**Access as …**). OxideTerm revalidates saved privilege credentials, isolates sudo password prompts when needed, and keeps AI queries scoped to the login account.
+
 ## Saved Connections
 
 Use saved connections for hosts you expect to reuse. Set the host, user, port, group, color, tags, auth method, and optional post-connect command. Prefer SSH agent or key-based auth where possible.
@@ -267,13 +284,16 @@ For RDP, VNC, or SPICE behind a bastion, open **SSH gateway** and select a saved
 
 On Windows, use **New Connection → WSL Graphics** for the separate built-in viewer.
 
-### Viewer size, pointer, and audio
+### Viewer size, pointer, decoding, and audio
 
-- **Size:** In the viewer footer, the monitor button **Fit current window** asks the remote system to change its resolution. Use the arrow beside it for **Follow window size**, resolution presets, or **Stretch to fill window**. Stretch fills the viewer even when the server has a fixed resolution. It scales the image without changing the remote resolution and may change the image's proportions.
-- **Pointer:** In the same menu, turn on **Use local pointer** to show the system pointer instead of the guest cursor. When the session negotiates relative-pointer mode, click the remote image with **Use local pointer** off to capture the pointer. To release it, press **Esc**, click the footer's **Press Esc to release the pointer** control, or switch to another window, tab, or pane. Click the image again to capture it. Turning on **Use local pointer** releases capture.
+In the **Modern UI** shell, viewer controls dock cleanly at the top of the remote desktop canvas; in **Classic**, they sit in the viewer footer. Across RDP, VNC, and SPICE, OxideTerm negotiates zero-copy shared-memory frame transport (falling back transparently to framed stdio for older helpers), composites frames off the UI paint path, renders onto native Metal (macOS), Direct3D 11 (Windows), or WGPU (Linux) GPU surfaces, and suspends frame delivery while the tab is hidden to save CPU and GPU work.
+
+- **Launch resolution and live sizing:** In the connection form, choose a per-connection **Default resolution** — either **Auto (fit window)** or one of five presets from `1280×720` up to `3840×2160` (ignored when **Use all local displays** is active). While connected, the monitor button **Fit current window** asks the remote system to change its resolution. Use the arrow beside it for **Follow window size**, **Common resolutions** presets, or **Stretch to fill window**. Stretch fills the viewer even when the server has a fixed resolution. It scales the image without changing the remote resolution and may change the image's proportions.
+- **Video decoding policy:** Choose **Remote desktop decoding** as **Automatic**, **Prefer hardware**, or **Software only** — globally in **Settings**, per connection (**Use global setting** or an explicit override), or live from the session display menu (**Use connection setting** or an immediate override). The display menu also shows live decoding status, active backend, and hardware-fallback diagnostics (such as **Hardware unavailable**, **Decoder limit reached**, or **Fallbacks**).
+- **Pointer:** In the same menu, turn on **Use local pointer** to show the system pointer instead of the guest cursor. When the session negotiates relative-pointer mode, click the remote image with **Use local pointer** off to capture the pointer. To release it, press **Esc**, click the bar's **Press Esc to release the pointer** control, or switch to another window, tab, or pane. Click the image again to capture it. Turning on **Use local pointer** releases capture.
 - **Audio:** Under **Session features → Audio** in the connection form, keep **Play remote audio** on to hear the remote system through the local output device. When the protocol and plugin expose **Use microphone**, enable it before connecting and grant local microphone permission if prompted. Playback is on by default; microphone access is off by default. On macOS, active remote playback participates in system audio routing, including AirPods automatic switching. OxideTerm releases the route after playback stops in the last playing session or that session disconnects. If sound plays through the wrong device, check the output selected in macOS.
 
-If the viewer disconnects, use **Reconnect** in its footer.
+If the viewer disconnects, use **Reconnect** in the viewer control bar.
 
 ### RDP: displays, shared folders, and .rdp files
 
@@ -360,11 +380,11 @@ Use SFTP when you want to browse directories and manage a transfer queue. See [t
 
 ## Session logs
 
-To save terminal output as text, open **Terminal recording** on the command bar and choose **Start Session Log**. Choose a folder if prompted. For automatic logging, turn on **Log New Sessions Automatically** under **Settings → Terminal → Transfer & Logging → Session Logging**.
+To save terminal output as text, open **Terminal recording** on the command bar and choose **Start Session Log**. Choose a folder if prompted. For automatic logging, turn on **Log New Sessions Automatically** under **Settings → Terminal → Transfer & Logging → Session Logging**. To export the current terminal buffer as a one-off snapshot without running a continuous log, choose **Save output to file...** from the same menu.
 
-You can follow the file while the session stays connected. OxideTerm writes buffered output to the file about every 500 ms, even if the last line has no newline. For example, on macOS or Linux, run `tail -f "/path/to/session.log"` in another terminal, using the actual log path.
+You can follow the file while the session stays connected. OxideTerm writes buffered output to the file about every 500 ms, even if the last line has no newline. For example, on macOS or Linux, run `tail -f "/path/to/session.log"` in another terminal, using the actual log path. Under **Settings → Terminal → Transfer & Logging → Session Logging**, set **Maximum File Size (MiB)** and choose **When Maximum File Size Is Reached** to either **Stop Logging** or **Split Into New File** for automatic numbered size-based rotation.
 
-Choose **Open Current Log** in the **Session log** menu to write any pending output before opening the file. **Pause Session Log** also writes pending output and skips new output until you resume. **Stop Session Log** closes the file and leaves the terminal connected. Logs are plain text and may contain sensitive output. Review them before sharing.
+Choose **Browse Logs...** in the **Session log** menu to open the built-in read-only **Terminal Logs** browser, switch between **Terminal** (ANSI-rendered) and **Plain Text** views, navigate large files in chunks (**Start** / **Prev** / **Next** / **End**), copy selections, or **Open Externally**. Choose **Open Current Log** to flush any pending output before opening the file. **Pause Session Log** also writes pending output and skips new output until you resume. **Stop Session Log** closes the file and leaves the terminal connected. OxideTerm redacts sensitive patterns before enqueueing log writes and safely drops oversized lines, but logs remain plain text and may still contain sensitive output—review them before sharing.
 
 ## Audit and session recordings
 
@@ -437,6 +457,14 @@ Enter your app-lock password in the main window and click **Unlock** or press **
 
 Locking hides the workspace in all its windows, blocks workspace input, and suspends external MCP access. Active SSH, SFTP, forwarding, and other background sessions keep running. The lock protects access through the app; it does not encrypt the workspace or replace the operating system's screen lock. OxideTerm saves a password verifier, not the password itself, in the system credential store or, in portable mode, the portable encrypted credential store.
 
+### Privacy Protections
+
+Alongside App Lock, OxideTerm provides three-layer privacy protection under **Settings → General → Privacy**, the Command Palette, and the persistent titlebar **Privacy** pill (shown whenever any protection is active):
+
+1. **OS screen-capture protection:** Turn on **Prevent screen capture** (or run **Toggle Screen Capture Protection**) to hide OxideTerm windows from OS screenshots and screen-sharing tools using native platform APIs (`NSWindowSharingType` on macOS and `SetWindowDisplayAffinity` on Windows).
+2. **Hover-to-peek Privacy Curtain & titlebar pill:** Run **Toggle Privacy Curtain** (or toggle **Curtain** from the titlebar **Privacy** pill dropdown) to cover the workspace behind a frosted curtain that peeks through only on hover. Clicking the titlebar **Privacy** pill opens a one-click menu to toggle **Privacy Mode**, **Curtain**, **Capture Protected**, or **Turn off all protections** at once. You can also enable **Blur inactive panes in Privacy Mode** to obscure unfocused splits.
+3. **Real-time terminal redaction & workspace-wide masking:** Enable **Redact secrets in terminal output** and **Redact IPs and emails in terminal output** to mask tokens, keys, passwords, IP addresses, and emails live in the terminal display, and use **Copy Redacted** from the terminal context menu to copy already-redacted text for bug reports or screenshots. When **Privacy Mode** is active, OxideTerm extends presentation masking across the workspace: dynamic OSC titles, toasts and notifications, Security Audit views, Host Tools, Remote Desktop headers, Known Hosts, AI Runbooks and approval cards, SQLite data grids/paths/inspector, Dashboard host names (**Mask host names in Dashboard**), and SFTP / Local File Manager paths (**Mask file names and paths in SFTP** and **Mask file names and paths in Local File Manager**). Masking alters display only and does not mutate your saved profiles or files.
+
 ### Light, Dark, and Motion
 
 Under **Appearance**, select fixed light, fixed dark, or system appearance. Configure application and terminal themes separately for both schemes, or save the current appearance into a scheme. The top-bar icon shows the current mode; clicking switches to the other configured scheme. Missing configuration produces a prompt rather than an arbitrary theme choice.
@@ -445,9 +473,9 @@ Motion offers **Normal**, **Fast**, **Reduced**, and **Off**. Reduced retains fa
 
 ### Local Shell Paths and Fonts
 
-Under **Terminal → Local**, edit or browse for the selected shell's executable path and open a new terminal. Enter a program path, not a command with arguments. Reset returns to automatic detection. This override is device-local and excluded from cross-device export and sync.
+Under **Settings → Terminal → Local**, edit or browse for the selected shell's executable path and open a new terminal. Enter a program path, not a command with arguments. Reset returns to automatic detection. This override is device-local and excluded from cross-device export and sync. To launch a specific program with startup arguments, save a local terminal profile in **New Connection** and fill in its **Executable** and **Arguments** fields instead.
 
-Terminal font stacks are tried in order. Unavailable fonts produce a notice and use a monospace fallback. Check the preview when selecting a custom font; an installed bitmap font may not be usable by the application.
+Terminal and **UI Font** pickers group bundled and system fonts with instant search and support custom font stacks. Bundled JetBrains Mono ships as `JetBrainsMono NF` (Meslo is no longer bundled; install it on your system and re-select it if needed). Terminal font stacks are tried in order. Unavailable fonts produce a notice and use a monospace fallback. Check the preview when selecting a custom font; an installed bitmap font may not be usable by the application.
 
 ## Command Palette and Navigation
 

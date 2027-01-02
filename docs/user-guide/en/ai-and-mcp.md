@@ -24,10 +24,15 @@ For example: “`#selection` Explain why the earlier command failed. Use the sel
 - Click an image thumbnail in the draft or conversation to open the lightbox, which displays the image and its dimensions. Click the **×** or outside the preview to close it. Use **Remove** on a draft thumbnail if it should not be sent.
 - If you switch to a text-only model and the conversation contains images, select **Continue with text only** to keep them in the history while omitting them from the request, or switch back to an image-capable model.
 - Use **Show more** / **Show less** on a long message. This only changes the display. To reduce what must fit in the next request, check **Context Window** below the composer. Its **Prompt Cache** section distinguishes the last request from the session total. When available for a provider chat, use **Compress Dialog** or `/compact` to summarize older messages; start a new chat if an ACP session is near its limit.
+- **Conversation outline, unified Work Log, and reading ergonomics:** Multi-turn agent thinking and tool steps are coalesced into a single unified Work Log per turn instead of scattering separate cards across the transcript. Markdown tables render in a lightweight hairline layout suited to narrow sidebar widths, a sticky single-line question bar (**Back to question**) keeps the active prompt in view while scrolling long replies, and the composer expands up to a bounded `180px` scrollable box. Turn on **Show conversation outline** in **Settings → OxideSens → General** to display a toggleable **Conversation outline** rail/popover for jumping between turns, and adjust **Chat Font Size** on the same page (or reset it to **Follow UI font size**).
 
 ### Manage chat history
 
-Click the conversation title in the header to reopen a previous chat. Double-click a title in the list to rename it. Use **Archive conversation** to remove it from the active list without deleting it. Open **More options → Archived conversations** and use **Restore conversation** to bring it back. **Delete conversation** affects one conversation; **More options → Clear all** deletes the chat history after confirmation.
+Click the conversation title in the header to open the integrated **AI Conversation Workbench** and manage previous chats:
+
+- **Search and filter:** Search across both conversation titles and full message bodies (**Search titles & messages...**), and filter by **All**, **Current host**, **Active** (running or pending), or **Archived**.
+- **Rename, pin, export, and delete:** Double-click a title (or choose **Rename conversation**) for full-width single-row inline renaming. Pin important chats to the top (**Pin conversation**), export a transcript with **Export Markdown**, or archive/restore conversations (**Archive conversation** / **Restore conversation**). Single-conversation **Delete conversation** prompts for confirmation before deleting.
+- **Bulk actions:** Choose **Select multiple** to multi-select conversations and **Archive**, **Restore**, or **Delete** them in one batch. **More options → Clear all** deletes the chat history after confirmation.
 
 Use a new chat when switching to a different host or task that should not inherit the old transcript. While a reply is running, **Queue** sends a follow-up after the current turn; **Steer**, when available, adds instructions to the running turn; **Interrupt and send** stops it and submits the new message. If the history database is locked by another instance, close the other instance and retry instead of deleting the database.
 
@@ -36,8 +41,8 @@ Use a new chat when switching to a different host or task that should not inheri
 ### Add a provider and choose a model
 
 1. Open **Settings → OxideSens → Providers**, choose a **Provider Protocol** matching the service, and click **Add Provider**. For an OpenAI-style relay or gateway, choose **OpenAI-compatible / Relay** and give it a recognizable **Display Name**. Keep multiple entries if you use different credentials or endpoints for the same service.
-2. Expand the provider entry and set **Base URL** to the service’s API base, not its web app page or an address ending in a request path such as `/chat/completions`. For example, an OpenAI-compatible gateway with an API rooted at `https://models.example.com/v1` uses that base. If **API protocol** is shown, select **Chat Completions** or **Responses** according to what the gateway actually serves.
-3. Enter the key in **API Key** and click **Save**. Native desktop stores it in the operating system’s secret store, or the encrypted portable vault when the portable keystore is enabled. If saving or fetching a key fails, unlock that store and retry. A keyless local endpoint does not need a fabricated key. See [Plugins and Secrets](plugins-and-secrets.md).
+2. Expand the provider entry and set **Base URL** to the service’s API base, not its web app page or an address ending in a request path such as `/chat/completions`. For example, an OpenAI-compatible gateway with an API rooted at `https://models.example.com/v1` uses that base. Use the segmented **API protocol** selector (**Chat Completions** or **Responses**) according to what the gateway actually serves, and configure **Network proxy** with its segmented protocol selector if this provider should route through a dedicated proxy.
+3. Enter the key in **API Key** and click **Save**. Native desktop stores it in the operating system’s secret store, or the encrypted portable vault when the portable keystore is enabled. If saving or fetching a key fails, unlock that store and retry. A keyless local endpoint does not need a fabricated key. If a relay or corporate gateway requires custom request headers, add them under the provider's custom HTTP headers section: header values are stored encrypted in the local keystore (only header names appear in settings) and stay isolated per provider across chat, subagents, embeddings, and model discovery. See [Plugins and Secrets](plugins-and-secrets.md).
 4. Click **Refresh Models**. If discovery is unavailable but the endpoint serves a known model ID, enter that exact ID under **Available Models** and choose **Add Model**. In the OxideSens sidebar, open the model picker, search the provider or model name, and choose the model. To switch providers, pick a model under the other provider. If an entry is disabled, re-enable it in **Providers** first.
 5. Send a short text-only request before testing context, images, or tools. If it fails, check the key and model access for an authentication error, the URL and protocol for a missing endpoint, and provider quota or balance for limits. Desktop provider requests use the application route under **Settings → Network & Access → Application Network**.
 
@@ -49,7 +54,7 @@ Use a new chat when switching to a different host or task that should not inheri
 
 ## Safety Modes and Approvals
 
-Open **Safety mode** in the bar next to the model picker. Select a mode for the current conversation before asking OxideSens to use tools:
+Open **Safety mode** in the bar next to the model picker. Select a mode for the current conversation before asking OxideSens to use tools—or switch modes while a turn is running; changes take effect immediately for active and queued turns:
 
 | Mode | What runs |
 | --- | --- |
@@ -102,15 +107,15 @@ ACP lets OxideSens converse with a local agent process. Use this path when you w
 
 1. Open **Knowledge** from the activity bar. Choose **More → New notebook**, name it after the task or service, and set its scope when creating it. Use **Global** for material useful across hosts, or pick a saved connection for a connection-specific runbook.
 2. Select the notebook, then choose **New Document** in its document list or **More → Import Files** for existing Markdown or text files. Search the notebook by title and text. Use **Rename note** or **Move note** when reorganizing a notebook.
-3. Edit in **Source**, or view the same draft in **Preview** or **Source | Preview**. Switching modes preserves the draft and undo history. Click **Save**; wait for **AI search ready**. If the note changed elsewhere, retain your edits, reload the latest version, and reconcile the two before saving. The app asks you to save or discard dirty drafts when switching away, closing, or quitting.
+3. Edit in **Source**, or view the same draft in **Preview** or **Source | Preview**. Switching modes preserves the draft and undo history. Click **Save**; wait for **AI search ready**. If the note changed elsewhere, retain your edits, reload the latest version, and reconcile the two before saving. The app asks you to save or discard dirty drafts when switching away, closing, or quitting. In Preview mode, clicking a runbook code block reveals an inline execution bar directly below the block: choose **Local Shell** or a connected SSH host, click **Run** (or **Stop** to cancel, or **Open in Terminal** to run interactively), and inspect results in the collapsible output card directly beneath the snippet (commands time out after 30s).
 4. In chat, enable tool use and start your question with `@knowledge`. Name the notebook or host so the assistant knows which runbook to look for: “In the staging runbook, find the health-check instructions and tell me which note they came from.”
 
-Keyword search works without an embedding provider. For semantic matching, open **Settings → Knowledge Base → Embedding Configuration**, choose a supported **Embedding Provider** and **Embedding Model**, then run **Generate Embeddings** from the notebook menu. The embedding model is separate from the chat model; the configured endpoint receives document chunks for embedding. If keyword indexing fails, use **Rebuild Index**. If embeddings fail, check the selected model, provider key, and provider access, then generate them again.
+Knowledge Base settings are consolidated under **Settings → OxideSens**. Keyword search works without an embedding provider. For semantic matching, open **Settings → OxideSens → Providers → Embedding Configuration**, choose a supported **Embedding Provider** and **Embedding Model**, then run **Generate Embeddings** from the notebook menu. The embedding model is separate from the chat model; the configured endpoint receives document chunks for embedding. If keyword indexing fails, use **Rebuild Index**. If embeddings fail, check the selected model, provider key, and provider access, then generate them again.
 
 ### Use a repeatable workflow from Agent Skills
 
 1. Put the workflow in a directory with a `SKILL.md` whose frontmatter includes matching `name` and a `description`. For a project skill, use `<workspace>/.agents/skills/<name>/SKILL.md`; for an OxideTerm data-directory skill, use `<data directory>/skills/<name>/SKILL.md`.
-2. Open **Settings → OxideSens → Tools → Agent Skills**. Turn on **Enable Agent Skills**, click **Refresh**, and check that the desired skill is enabled. If the catalog reports an invalid skill or one overridden by another with the same name, inspect its source and fix the file or the naming conflict. Changing the shell’s current directory does not change the window’s skill-discovery root.
+2. Open **Settings → OxideSens → Tools → Agent Skills**. Turn on **Enable Agent Skills**, click **Refresh**, use the segmented scope filter to narrow the catalog by source when needed, and check that the desired skill is enabled. If the catalog reports an invalid skill or one overridden by another with the same name, inspect its source and fix the file or the naming conflict. Changing the shell’s current directory does not change the window’s skill-discovery root.
 3. Type `/` and select the skill, or describe a task that matches its description. `oxideterm-skills` discovers the catalog; the initial prompt advertises metadata, and the model can call `load_skill` on demand when tool use is enabled. An explicit slash selection loads the instructions for that request. `read_skill_resource` reads bounded text resources relative to the skill directory. If the skill changed, reload it before asking for its resources.
 4. Review any resulting tool action as usual. A skill supplies instructions, not permissions. OxideTerm exposes its catalog to ACP through the host-tools bridge when available; an agent’s own skill discovery is separate.
 
@@ -128,6 +133,13 @@ List the observation, the impact, and one next check.
 If the excerpt does not identify a cause, say what evidence is missing.
 ```
 
+## External MCP Servers (OxideSens as MCP Client)
+
+To let OxideSens call tools from external stdio or HTTP MCP servers, configure them under **Settings → OxideSens → MCP**:
+
+- Set a per-server **Request Timeout (s)** between `5` and `300` seconds (default `30` seconds) for slow tools or long-running queries.
+- When an individual request times out against a healthy stdio MCP server, OxideTerm fails only that request and keeps the server process alive for subsequent calls instead of tearing it down.
+
 ## Public MCP
 
 ### Authorize a client and choose tool groups
@@ -141,7 +153,7 @@ The desktop app starts a loopback MCP endpoint when you enable your first client
 
 Tool groups distinguish reading from changing terminal, files, IDE workspaces, Host Tools, and other resources. Grant only the reading groups for diagnosis. **Credential management** tools can report presence, set a new value, or forget a saved slot; they cannot return the stored secret. A client in on-demand mode can request additional groups through `mcp_request_access`; in automatic mode, add groups in the app. Use `mcp_revoke_access` to drop groups immediately, or **Disable** / **Revoke** in the app to stop access for the whole client and release its capabilities.
 
-Under **Manage permissions**, **Rename** changes only the display name. To set up another agent, choose **Copy permissions**. Review the approval mode, tool groups, access to manually opened terminals and enabled status before creating the client. It gets its own credential and inherits no sessions or approvals.
+Under **Manage permissions**, **Rename** changes only the display name (with full IME input support for CJK and other composed scripts). To set up another agent, choose **Copy permissions**. Review the approval mode, tool groups, access to manually opened terminals and enabled status before creating the client. It gets its own credential and inherits no sessions or approvals.
 
 If you lose a credential, choose **Regenerate credential**. Confirming immediately invalidates the old credential and revokes that client's sessions and pending approvals. Copy the new credential and update the agent's configuration. Other clients are unaffected.
 

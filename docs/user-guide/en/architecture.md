@@ -18,24 +18,25 @@ This document describes the native system's components, data and control paths, 
 9. [SFTP Architecture](#sftp-architecture)
 10. [IDE Architecture](#ide-architecture)
 11. [Port Forwarding Architecture](#port-forwarding-architecture)
-12. [Remote Desktop and WSL Graphics](#remote-desktop-and-wsl-graphics)
-13. [Reconnect And Recovery](#reconnect-and-recovery)
-14. [Settings And Persistence](#settings-and-persistence)
-15. [Cloud Sync, Backups, And Portable Bundles](#cloud-sync-backups-and-portable-bundles)
-16. [OxideSens AI Architecture](#oxidesens-ai-architecture)
-17. [Plugin Architecture](#plugin-architecture)
+12. [Built-In Database Workbench Architecture](#built-in-database-workbench-architecture)
+13. [Remote Desktop and WSL Graphics](#remote-desktop-and-wsl-graphics)
+14. [Reconnect And Recovery](#reconnect-and-recovery)
+15. [Settings And Persistence](#settings-and-persistence)
+16. [Cloud Sync, Backups, And Portable Bundles](#cloud-sync-backups-and-portable-bundles)
+17. [OxideSens AI Architecture](#oxidesens-ai-architecture)
+18. [Plugin Architecture](#plugin-architecture)
     - [Dynamic Plugin Discovery Data Flow](#dynamic-plugin-discovery-data-flow)
-18. [CLI Companion Boundary](#cli-companion-boundary)
+19. [CLI Companion Boundary](#cli-companion-boundary)
     - [Public MCP Host, Approval, and Local Takeover](#public-mcp-host-approval-and-local-takeover)
-19. [Security Design](#security-design)
-20. [Performance Design](#performance-design)
-21. [Detailed Module Structure](#detailed-module-structure)
-22. [Data Flow Walkthroughs](#data-flow-walkthroughs)
-23. [State Machines And Lifecycles](#state-machines-and-lifecycles)
-24. [Ownership And Persistence Matrix](#ownership-and-persistence-matrix)
-25. [Event And Notification Model](#event-and-notification-model)
-26. [Failure Model](#failure-model)
-27. [Native Crate Map](#native-crate-map)
+20. [Security Design](#security-design)
+21. [Performance Design](#performance-design)
+22. [Detailed Module Structure](#detailed-module-structure)
+23. [Data Flow Walkthroughs](#data-flow-walkthroughs)
+24. [State Machines And Lifecycles](#state-machines-and-lifecycles)
+25. [Ownership And Persistence Matrix](#ownership-and-persistence-matrix)
+26. [Event And Notification Model](#event-and-notification-model)
+27. [Failure Model](#failure-model)
+28. [Native Crate Map](#native-crate-map)
 
 ---
 
@@ -659,17 +660,23 @@ Implementation: [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/ta
 
 ### Workspace Shell
 
-The workspace shell owns visible layout:
+The workspace shell (`oxideterm-gpui-shell` composed by `oxideterm-gpui-app`) owns visible layout and supports both the **Modern** (OxideSens, default for new profiles) and **Classic** chrome styles, switchable anytime in **Settings → Appearance**:
 
-- Tabs.
+- Tabs (including merged active titlebar tabs and concentric rounded radii in Modern).
 - Pane tree.
 - Activity bar.
-- Sidebar.
+- Sidebar (pinned or floating drawers).
 - Command palette.
 - Dialog stack.
 - Notifications.
+- Window vibrancy and frosted-glass budget: macOS uses a transparent `NSWindow` with native `CGSSetWindowBackgroundBlurRadius` scaled by the blur strength slider; Windows and Linux support translucent workspaces gated by platform glass capability and wallpaper priority, sharing a unified cross-page frosted-glass opacity budget across terminal panes, Dashboard, Database, IDE, and Welcome without redundant full-canvas blur passes.
 
 It should not own low-level SSH transport or secret material.
+
+### Localization And Startup Workspace Persistence
+
+- **Localization (`oxideterm-i18n`):** The UI ships 16 languages (`de`, `en`, `es-ES`, `fr-FR`, `id`, `it`, `ja`, `ko`, `pl`, `pt-BR`, `ru`, `tr`, `uk`, `vi`, `zh-CN`, `zh-TW`) backed by a zero-dependency CLDR cardinal plural engine and zero-copy label borrowing.
+- **Startup workspace layout (`oxideterm-workspace`):** Lightweight, non-sensitive workspace layout metadata—tab order, split trees and ratios, active tab, tab environment colors, local working directories, and connection references (never credentials)—persists to `workspaces/last_layout.json`. Depending on **Settings → General → Startup → Restore previous workspace**, OxideTerm leaves tabs closed, restores local tabs immediately with remote placeholders, or initiates non-interactive reconnects while skipping interactive credential prompts.
 
 ### Tabs
 
@@ -685,6 +692,7 @@ Tabs are visible surfaces. A tab can represent:
 - Connection monitor.
 - Cloud sync.
 - Knowledge workspace.
+- Database workbench (SQLite or plugin-backed database sessions).
 
 Tabs are closeable views. They are not the durable source of truth for saved connections or secrets.
 
@@ -706,7 +714,7 @@ Knowledge is a first-class central tab with its own internal split layout. Its l
 
 Source and read-only Preview share one Markdown draft. `TextEditorView` owns editing and undo; `oxideterm-gpui-markdown` renders the preview. The [knowledge workspace](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace.rs) coordinates selection, asynchronous loads, autosave, conflicts and background indexing. When the user tries to leave an unsaved document, the feature handles the save or discard decision and the app handles the tab or window action. The RAG store persists collections, document revisions, chunks and search indexes.
 
-Knowledge settings configure embedding and retrieval; document navigation and editing stay in the Knowledge workspace.
+Knowledge embedding and retrieval settings live inside **Settings → OxideSens** (under **Providers → Embedding Configuration**); document navigation, editing, and inline Runbook execution stay in the Knowledge workspace.
 
 ### Notifications
 
@@ -753,7 +761,7 @@ Implementation: [knowledge](../../../crates/app/oxideterm-gpui-app/src/workspace
 
 ## Terminal Architecture
 
-`oxideterm-terminal-triggers` matches rules against streaming terminal output; `oxideterm-terminal` parses OSC 133/633 shell-integration markers for prompt and command boundaries, and the terminal view uses those boundaries alongside text classification from `oxideterm-terminal-semantic`.
+`oxideterm-terminal-triggers` matches strictly linear-time rules against streaming terminal output; `oxideterm-terminal` parses OSC 133/633 shell-integration markers (and optional shell-free boundary inference) for prompt and command boundaries, `oxideterm-terminal-lens` powers command parsing and the toggleable command outline without executing commands or accessing the host, and the terminal view combines those boundaries with text classification from `oxideterm-terminal-semantic`. Interactive desktop terminal search, shared editor Find & Replace, and SSH login-action previous-output matching opt into bounded lookaround and backreference regex support through `oxideterm-user-regex` (linear-first with strict backtrack, input, and deadline budgets), while streaming triggers, live prompts, TOTP, and highlights stay strictly linear-time.
 
 ### Local Terminal
 
@@ -810,7 +818,7 @@ flowchart TB
         Transport["oxideterm-terminal<br/>local PTY and SSH terminal backends"]
         Ingress["GraphicsIngress in oxideterm-terminal-graphics<br/>ordered terminal bytes and graphics events"]
         ShellMarks["Decode text and scan shell-integration markers<br/>private OSC excluded from recordings"]
-        Parser["vte byte parser<br/>ANSI interpretation in Engine Core"]
+        Parser["Self-hosted batched byte parser<br/>ANSI interpretation in Engine Core"]
         TextGrid["oxideterm-terminal-engine-core<br/>screen grid and compact history"]
         Snapshot["TerminalPane stamps terminal-model snapshots<br/>shared cells, stable line IDs and row signatures"]
         Roles["Logical lines and semantic roles<br/>command-mark snapshot version"]
@@ -855,7 +863,7 @@ Terminal drawing passes through these boundaries:
 
 | Stage | Owner | Reuse and invalidation |
 |---|---|---|
-| Transport output and protocol parsing | `oxideterm-terminal`, `oxideterm-terminal-graphics`, `oxideterm-terminal-engine` and `vte` | Ordered graphics/control parsing feeds the text grid and graphics events. OSC payload scanning stops at BEL or ESC and preserves the storage limit and partial-input state. |
+| Transport output and protocol parsing | `oxideterm-terminal`, `oxideterm-terminal-graphics`, `oxideterm-terminal-engine` and `oxideterm-terminal-engine-core` | Ordered graphics/control parsing and OxideTerm's self-hosted batched byte parser feed the text grid and graphics events. OSC payload scanning stops at BEL or ESC and preserves the storage limit and partial-input state. |
 | Grid and history | `oxideterm-terminal-engine-core` | Writable rows use dense cells. History can use repeated-tail or packed storage when beneficial; read-only iteration does not expand compact rows. |
 | Display snapshots | `oxideterm-terminal-model` defines the data; `oxideterm-terminal-emulator` builds snapshots from the grid | Rows share cell data through `Arc`, with stable line identities and paint-relevant signatures. |
 | Row layout and text shaping | `TerminalLayoutCache` in `oxideterm-gpui-terminal-view` | Row keys include content, selection, cursor, theme and highlight state. When a row changes, unchanged text runs can retain shaping and paint caches if text, column, cell count and complete style match. Font size, cell width and line height changes invalidate run reuse. |
@@ -1279,7 +1287,7 @@ File-tree upload and download use the [same transfer entry point](../../../crate
 | Node + Commands or Agent | Opens an IDE-owned channel through the node. Commands provide Shell-based file operations; Agent provides RPC file operations and symbol services. |
 | Terminal + Commands or Agent | Binds to the current Shell, retaining its user, container and working directory. It cannot substitute the node's SFTP or default exec environment. |
 
-Pure Shell operations have bounded search execution and result sizes; writes retain version-conflict checks and restricted temporary-file permissions. Agent symbol-definition requests can locate and open a file at the returned line and column. Directory watching additionally depends on backend capability and is disabled for terminal-bound IDEs. Tree-sitter syntax metadata and Agent symbol lookup are separate paths; they do not constitute a general LSP client.
+Pure Shell operations have bounded search execution and result sizes; writes retain version-conflict checks and restricted temporary-file permissions. Remote Agent 1.0.1 (protocol 7) provides RPC file operations, directory watching, single-file transfer, and symbol-definition lookup (locating and opening a file at the returned line and column). Across all Remote IDE access modes (Remote Agent, SSH Commands, Shell-IDE, and SFTP), read-only previews share the same file-preview plugins, image/font/archive renderers, chunked streaming text/log preview for oversized files, and built-in read-only SQLite workbench handoff (with private temp-directory permissions, certificate-only PEM extraction stripping private keys, and WAL-checked SQLite snapshots). Directory watching additionally depends on backend capability and is disabled for terminal-bound IDEs. Tree-sitter syntax metadata and Agent symbol lookup are separate paths; they do not constitute a general LSP client.
 
 ### Save, Close, And Recovery
 
@@ -1405,6 +1413,18 @@ Use auto-start only for forwards that should start whenever the owning connectio
 
 ---
 
+## Built-In Database Workbench Architecture
+
+Database sessions are first-class workspace tabs owned separately from terminals and SFTP. The architecture separates engine-agnostic contracts, local SQLite execution, virtualized grid rendering, and plugin-provided drivers:
+
+- **`oxideterm-db-core`**: Defines the engine-independent `DatabaseBackend` trait, schema/query/mutation DTOs, capability flags, `Deferred` cell handles for oversized text/BLOB values (`db.cell.read`), and structured database error codes.
+- **`oxideterm-sqlite`**: Pure domain engine wrapping `rusqlite` on dedicated worker threads with interrupt handles, schema introspection, paginated browsing, transactional staged edits, visual DDL, ER graph construction, BI charts, mock data, codegen, and SIMD-accelerated CSV/JSON/XLSX/SQL import/export.
+- **`oxideterm-gpui-database` & `oxideterm-gpui-datagrid`**: Native workbench UI owning tab-scoped sessions, object trees, SQL editors (`TextEditorView`), Cell Inspector, ER diagram canvas, DBA panels, and virtualized multi-cell DataGrid rendering/copying.
+- **Local and SFTP SQLite preview handoff**: Opening a `.sqlite`, `.sqlite3`, or header-verified `.db` / `.db3` preview in Local File Manager or SFTP routes directly into a read-only built-in workbench tab, reusing SFTP's secure snapshot directory and pre/post-transfer WAL/journal consistency checks.
+- **Open `db.*` plugin protocol**: Marketplace database plugins declare `workbench: "database"` (and optionally `supportsSshTunnel`) in their manifest and serve `db.connect`, `db.schema.list`, `db.table.browse`, `db.cell.read`, `db.query.execute`, `db.query.cancel`, `db.rows.mutate`, and `db.disconnect` through `PluginDatabaseBackend` in `oxideterm-gpui-plugins`. When SSH tunneling is requested, the host manages an ephemeral SSH jump-host tunnel through `ForwardingRuntimeService` and `NodeRouter` while keeping database credentials zeroized and outside plaintext settings.
+
+---
+
 ## Remote Desktop and WSL Graphics
 
 For application setup and viewer controls, see [RDP, VNC, and SPICE](desktop.md#remote-desktop).
@@ -1418,7 +1438,7 @@ flowchart TB
     Provider["Compatible, enabled marketplace helper<br/>resolved by the trusted plugin registry"]
     Gateway["Optional SSH gateway<br/>ForwardingRuntimeService opens a loopback listener"]
     Owner["RemoteDesktopSessionEntity in oxideterm-gpui-remote-desktop<br/>owns the gateway lease, input and framebuffer"]
-    Worker["oxideterm-remote-desktop<br/>child process and framed stdio"]
+    Worker["oxideterm-remote-desktop / oxideterm-remote-surface<br/>child process, shared-memory frames or stdio fallback"]
     Helper["External RDP, VNC or SPICE helper"]
     Spice["OxideSpice inside the SPICE helper<br/>Main, Display, Inputs and Cursor<br/>optional Playback, Record, USB, Smartcard and Port channels"]
     Playback["Helper PCM playback<br/>PcmS16LePlayback"]
@@ -1453,7 +1473,7 @@ Graphics sessions are visual runtime surfaces. They are separate from terminal b
 Visual remoting has three related but separate ownership paths:
 
 - **WSL Graphics**: `oxideterm-wsl-graphics` owns WSL distro probing, VNC server startup, desktop/app child processes, and cleanup.
-- **Remote Desktop**: `oxideterm-gpui-remote-desktop` owns viewer state; `oxideterm-remote-desktop` owns the helper worker and binary protocol. The worker starts the separately installed RDP, VNC or SPICE executable selected by the trusted plugin registry. Supported helpers use `oxideterm-pcm-audio` for playback or capture; on macOS the GUI process separately coordinates system routing for active playback.
+- **Remote Desktop**: `oxideterm-gpui-remote-desktop` owns viewer state, background frame composition, and video decode policies (`Automatic` / `Prefer hardware` / `Software only`); `oxideterm-remote-desktop` owns the helper worker and binary protocol; `oxideterm-remote-surface` manages host-created zero-copy shared-memory pixel mappings across macOS, Windows, and Linux (falling back transparently to framed stdio for older helpers); and `oxideterm-pixels` provides SIMD-accelerated pixel transforms feeding native Metal, Direct3D 11, or WGPU GPU surfaces. The worker starts the separately installed RDP, VNC or SPICE executable selected by the trusted plugin registry. Supported helpers use `oxideterm-pcm-audio` for playback or capture; on macOS the GUI process separately coordinates system routing for active playback. Hidden desktop tabs without active Public MCP observers suspend frame presentation while keeping the helper session alive.
 - **SSH X11 forwarding**: `oxideterm-x11-forwarding` owns DISPLAY, xauth, fake-cookie, setup rewrite, and SSH X11 channel bridge semantics; it is not a full desktop viewer.
 
 ### Responsibilities
@@ -2272,6 +2292,14 @@ flowchart TB
 Cloud Sync v3 encrypts the entire publication. Credentials appear as separately scoped records only when sensitive credential sync is enabled. The Public MCP client registry also has its own boundary: it stores a digest of each bearer credential rather than a reusable token.
 
 [`oxideterm-security-key`](../../../crates/security/oxideterm-security-key/src/lib.rs) delegates SSH signing to a FIDO2 hardware key through a signing helper: the private key stays on the device, and the PIN is held in short-lived zeroizing buffers and never written to disk. [`oxideterm-app-lock`](../../../crates/security/oxideterm-app-lock/src/lib.rs) stores an Argon2id verifier rather than the unlock password and supports unlocking through the system's biometric prompt where available.
+
+### Three-Layer Privacy And Masking Boundary
+
+OxideTerm enforces presentation privacy across three independent layers without mutating durable profiles, files, or underlying terminal scrollback:
+
+1. **OS capture protection**: [`oxideterm-gpui-platform::screen_capture`](../../../crates/ui/oxideterm-gpui-platform/src/screen_capture.rs) applies window-level capture exclusion (`NSWindowSharingType` on macOS, `SetWindowDisplayAffinity` on Windows) tracked per native window shell.
+2. **Privacy Curtain**: `WorkspaceApp` overlays a hover-to-peek frosted curtain across active workspace content and exposes a persistent titlebar Privacy pill for one-click toggling across Privacy Mode, Curtain, and Capture Protection.
+3. **Real-time redaction and workspace masking**: Streaming terminal display redaction and **Copy Redacted** mask secrets, tokens, IP addresses, and emails at the render/copy boundary, while Privacy Mode applies consistent masking across dynamic OSC titles, notifications, Security Audit views, Host Tools, Remote Desktop headers, Known Hosts, AI Runbooks/approval cards, SQLite views, and SFTP/Local File Manager paths. Session logging separately redacts sensitive patterns before enqueueing log lines.
 
 Implementation: [connection credential storage](../../../crates/connection/oxideterm-connections/src/keychain.rs), [v3 publication](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs), [Public MCP client authentication](../../../crates/ai/oxideterm-public-mcp/src/auth.rs).
 
@@ -3210,6 +3238,7 @@ flowchart TB
 | Host Tools snapshot | `HostToolsEntity` in `oxideterm-gpui-host-tools` | Live sample is not saved | SSH auth for node-backed tools; Redis has its own authentication | No | Refresh against the current target | Refresh, rerun action, or reconnect the node |
 | Discovered target | `DiscoveryService` and the plugin provider | Settings store saves source configuration; the service holds discovered results in memory | Credential bindings of the discovery source | Source configuration only | Reopen against the current discovery catalog | Refresh the discovery source or reopen the target |
 | Desktop session | RDP/VNC/SPICE helper or WSL Graphics runtime | Profile metadata may persist; live viewer does not | Protocol credentials and optional SSH gateway for RDP/VNC/SPICE; WSL distribution for WSL Graphics | No live viewer | Gateway can reconnect independently of the viewer | Reconnect the viewer or relaunch WSL Graphics |
+| Database session | `SqliteWorkbenchEntity` / `PluginDatabaseBackend` | Saved SQLite or plugin database profile metadata | Zeroized plugin DB credentials & optional ephemeral SSH tunnel | Saved connection yes; live tab no | Reopen local file or reconnect plugin database | Reopen connection or rerun query |
 | IDE workspace | IDE surface/runtime | Recent workspace/settings | SSH auth layer for remote side | Recent entry yes | Reopen or refresh after reconnect | Save, reload, resolve conflict |
 | Editor buffer | IDE/editor state | The project file changes only on save | None by default | Unsaved content depends on recovery policy | Node IDE recovery can restore editor state without writing the project file | Save, reload, discard |
 | AI conversation | AI sidebar/runtime | AI persistence | Provider key store | Yes when enabled | Not node-dependent unless tools target nodes | Continue, compact, delete |
@@ -3434,7 +3463,7 @@ flowchart TB
 
 ## Native Crate Map
 
-The map groups responsibilities and shows how the native desktop host connects them. Short crate names omit the `oxideterm-` prefix except for `vte`; the protocol helpers are packages in the plugin marketplace, outside the native app.
+The map groups responsibilities and shows how the native desktop host connects them. Short crate names omit the `oxideterm-` prefix; the protocol helpers are packages in the plugin marketplace, outside the native app.
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -3443,7 +3472,7 @@ flowchart TB
     SharedUI["gpui-shell / gpui-ui / gpui-platform<br/>workspace / theme"]
     FeatureViews["gpui-connections / gpui-settings-view / gpui-cloud-sync"]
     TerminalUI["gpui-terminal / gpui-terminal-view"]
-    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / vte"]
+    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / terminal-lens"]
     Remote["ssh / topology / session-adapter<br/>sftp / ftp / forwarding"]
     FileViews["gpui-sftp / gpui-file-manager / gpui-forwards"]
     HostTools["gpui-host-tools / connection-monitor<br/>containers and Redis"]
@@ -3487,11 +3516,12 @@ flowchart TB
 
 | Area | Crates |
 |---|---|
-| Desktop shell and workspace glue | `oxideterm-gpui-app`, `oxideterm-gpui-shell`, `oxideterm-workspace` |
-| Shared GPUI components and platform helpers | `oxideterm-gpui-ui`, `oxideterm-gpui-platform`, `oxideterm-theme` |
-| Terminal rendering and terminal domain | `oxideterm-gpui-terminal`, `oxideterm-gpui-terminal-view`, `oxideterm-terminal`, `oxideterm-terminal-*` |
+| Desktop shell and workspace glue | `oxideterm-gpui-app`, `oxideterm-gpui-shell`, `oxideterm-workspace` (including `workspaces/last_layout.json` persistence) |
+| Shared GPUI components, localization and platform helpers | `oxideterm-gpui-ui`, `oxideterm-gpui-datagrid`, `oxideterm-gpui-platform` (including OS screen-capture protection), `oxideterm-theme`, `oxideterm-i18n` (16 locales + CLDR plurals), `oxideterm-user-regex` |
+| Terminal rendering and terminal domain | `oxideterm-gpui-terminal`, `oxideterm-gpui-terminal-view`, `oxideterm-terminal`, `oxideterm-terminal-lens`, `oxideterm-terminal-*` |
 | Command delivery and reusable quick commands | `oxideterm-gpui-command-sender`, `oxideterm-gpui-quick-commands`, `oxideterm-quick-commands` |
-| Terminal parsing, grid and history | `oxideterm-terminal-engine` orders text and graphics; `vte` parses bytes and `oxideterm-terminal-engine-core` owns ANSI, the grid and history; `oxideterm-terminal-emulator` builds snapshots from `oxideterm-terminal-model` rows and cells |
+| Terminal parsing, grid and history | `oxideterm-terminal-engine` orders text and graphics; `oxideterm-terminal-engine-core` owns OxideTerm's self-hosted batched byte parser, ANSI state, grid and history; `oxideterm-terminal-emulator` builds snapshots from `oxideterm-terminal-model` rows and cells |
+| Built-in database workbench and open `db.*` protocol | `oxideterm-db-core`, `oxideterm-sqlite`, `oxideterm-gpui-database`, `oxideterm-gpui-datagrid`, and `PluginDatabaseBackend` in `oxideterm-gpui-plugins` |
 | BLE terminal transport | `oxideterm-ble`, `oxideterm-terminal/src/session/ble.rs` |
 | Terminal modem transfers | `oxideterm-modem-transfer`, terminal modem worker integration |
 | SSH, node routing, reconnect | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter`, `oxideterm-gpui-ssh-runtime` |
@@ -3500,13 +3530,13 @@ flowchart TB
 | Saved connections | `oxideterm-connections`, `oxideterm-gpui-connections` |
 | Dynamic discovery | `oxideterm-discovery` runs the provider catalog; desktop bridges results to `oxideterm-gpui-connections`, `oxideterm-gpui-settings-view` and the command palette |
 | Forwarding | `oxideterm-forwarding`, `oxideterm-gpui-forwards` |
-| Graphics and remote desktop sessions | `oxideterm-gpui-remote-desktop` is the viewer, `oxideterm-remote-desktop` manages protocol workers and marketplace helpers, `oxideterm-pcm-audio` handles local PCM playback and capture, and `oxideterm-wsl-graphics` owns WSL graphics |
+| Graphics and remote desktop sessions | `oxideterm-gpui-remote-desktop` is the viewer, `oxideterm-remote-desktop` manages protocol workers and marketplace helpers, `oxideterm-remote-surface` manages zero-copy shared-memory pixel transport, `oxideterm-pixels` provides SIMD pixel transforms, `oxideterm-pcm-audio` handles local PCM playback and capture, and `oxideterm-wsl-graphics` owns WSL graphics |
 | IDE and editor | `oxideterm-gpui-ide` owns the surface and file transfer controls; `oxideterm-ide-fs` supplies file operations. Editor crates: `oxideterm-gpui-editor`, `oxideterm-ide-core`, `oxideterm-editor-*` |
 | Knowledge workspace and Markdown | `oxideterm-ai` (RAG storage and search), `oxideterm-gpui-ai/src/knowledge` (workspace view), `oxideterm-gpui-markdown`, `oxideterm-gpui-editor` |
 | Settings and privilege credentials | `oxideterm-settings`, `oxideterm-settings-model`, `oxideterm-gpui-settings-view`, secret-aware app boundary |
 | AI, RAG, MCP clients, reasoning, and tool policy | `oxideterm-ai`, `oxideterm-ai-tasks`, `oxideterm-skills`, `oxideterm-gpui-ai` sidebar |
 | ACP agent sessions and host tools | `oxideterm-acp-host-tools`, `workspace/acp_workspace.rs`, `workspace/acp_plugins.rs`; Codex and Claude Code adapters are independent packages in the plugin repository |
-| Public MCP for external clients | `oxideterm-public-mcp` provides transport, client authorization and approval policy; `oxideterm-public-mcp-host` dispatches domain work and forwards window requests to the desktop bridge |
+| Public MCP for external clients | `oxideterm-public-mcp` provides transport, client authorization and approval policy; `oxideterm-public-mcp-host` dispatches domain work and forwards window requests to the desktop bridge; `oxideterm-gpui-public-mcp` renders client management and approval views |
 | Plugins | `oxideterm-plugin-manifest`, `oxideterm-plugin-registry`, `oxideterm-plugin-protocol`, `oxideterm-plugin-host-api`, `oxideterm-plugin-wasm-runtime`, app plugin entities |
 | Cloud Sync v3 and portable runtime | `oxideterm-cloud-sync/src/sync_v3/`, `oxideterm-gpui-cloud-sync`, `oxideterm-portable-runtime` |
 | Audit, notifications and update | `oxideterm-audit`, `oxideterm-gpui-audit`, `oxideterm-notification-center`, `oxideterm-update` |

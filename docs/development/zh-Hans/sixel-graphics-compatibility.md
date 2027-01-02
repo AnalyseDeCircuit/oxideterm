@@ -12,7 +12,7 @@ Sixel 解析、VT 光标行为和 GPU 绘制分属不同模块。排查图像异
 | 前置检查、像素与调色板 | [Sixel 解码路径](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/sixel.rs)在分配像素前校验画布、重复次数和光栅尺寸。它保留原生尺寸和宏定义或光栅属性给出的宽高比，支持 RGB/HLS 和私有或共享颜色寄存器，并区分透明像素与通过调色板取色的不透明背景。共享调色板按需创建，最多 256 项。 |
 | 模式查询与光标 | [VT 模式和网格操作](../../../crates/terminal/oxideterm-terminal-engine/core/src/screen/handler.rs)与[图形状态](../../../crates/terminal/oxideterm-terminal-engine/core/src/screen/graphics.rs)处理主设备属性查询（DA）、DECRQM 和 XTSMGRAPHICS，仅在 Sixel 启用时报告支持，并通过网格操作移动光标，不额外插入文本。 |
 | 滚动、编辑与历史 | [Sixel 网格放置](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/sixel_grid.rs)随全域或局部滚动、裁切、备用屏幕、重排、裁减、清屏和重置更新。文本覆盖和擦除会从可见区域切去矩形；ICH/DCH 与插入模式移动剩余片段，但不改变源坐标。 |
-| 合成与绘制 | [Tmux 合成](../../../crates/terminal/oxideterm-terminal/src/tmux.rs)把每个片段裁切到各自的窗格内。[GPUI 终端绘制](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint.rs)裁切不完整的单元格，并仅做一次从协议设备像素到 GPUI 逻辑坐标的转换。 |
+| 合成与绘制 | [Tmux 合成](../../../crates/terminal/oxideterm-terminal/src/tmux.rs)把每个片段裁切到各自的窗格内，[Tmux cast 录制](../../../crates/terminal/oxideterm-terminal/src/tmux/recording.rs)将合成后的布局与图形变化增量捕获为普通 cast 输出，而非原始 tmux 控制协议流量。[GPUI 终端绘制](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint.rs)通过 `ContentMask` 对 Sixel 与 Kitty 图像裁切不完整的单元格和分屏窗格视口，并仅做一次从协议设备像素到 GPUI 逻辑坐标的转换。 |
 
 基础格式遵循 [DEC VT330/VT340 图形手册](https://vt100.net/docs/vt3xx-gp/chapter14.html)，能力查询和扩展遵循 [XTerm 控制序列](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)。模式 80 有意沿用 XTerm 的语义：置位表示固定显示，复位表示随内容滚动。模式 1070 控制私有颜色寄存器，模式 8452 将光标移到图像右侧。
 

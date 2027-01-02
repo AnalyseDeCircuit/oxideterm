@@ -12,7 +12,7 @@ Run commands from the repository root. [`rust-toolchain.toml`](../../rust-toolch
 cargo run -p oxideterm-gpui-app --bin oxideterm-native
 ```
 
-Use that launch for a manual desktop check, not as a compile check. Rerun the existing `target/debug/oxideterm-native` (or `.exe` on Windows) for repeated observations under the same build. Use `cargo check -p <owning-crate>` when compilation alone answers the question; for instance, editing a component in `oxideterm-gpui-ui` does not require linking the desktop app. The shared dev profile in the workspace manifest already uses incremental builds, line-table debug info and higher optimization for selected rendering and parsing dependencies. Keep the same target/profile across related work; `cargo clean` discards reusable artifacts.
+Use that launch for a manual desktop check, not as a compile check. Rerun the existing `target/debug/oxideterm-native` (or `.exe` on Windows) for repeated observations under the same build. Use `cargo check -p <owning-crate>` when compilation alone answers the question; for instance, editing a component in `oxideterm-gpui-ui`, the database workbench (`oxideterm-db-core`, `oxideterm-gpui-database`, `oxideterm-gpui-datagrid`), remote-desktop shared surfaces (`oxideterm-remote-surface`), bounded regex matching (`oxideterm-user-regex`), or terminal lens parsing (`oxideterm-terminal-lens`) does not require linking the desktop app. The shared dev profile in the workspace manifest already uses incremental builds, line-table debug info and higher optimization for selected rendering and parsing dependencies, and internal `oxideterm-*` crates stay pinned at `0.1.0` (verified by [`audit_crate_versions.py`](../../scripts/quality/audit_crate_versions.py)) so release version bumps do not invalidate the local compile cache. Keep the same target/profile across related work; `cargo clean` discards reusable artifacts.
 
 The CLI binary is named `oxideterm` and is owned by [`oxideterm-cli`](../../crates/app/oxideterm-cli/Cargo.toml). To check an isolated fixture with the companion:
 
@@ -45,6 +45,8 @@ To run the browser demo, use [`crates/app/oxideterm-gpui-web/dev.sh`](../../crat
 
 If startup or rendering fails under the normal profile, compare the same binary with `OXIDETERM_RENDER_PROFILE=compatibility`. Record which symptom changes; the workaround helps locate the rendering boundary. Follow [debugging and reproduction](debugging.md) to capture the exact environment and sequence.
 
+The desktop app embeds the subsetted `JetBrainsMono NF` font family via [`bundled_fonts.rs`](../../crates/app/oxideterm-gpui-app/src/bundled_fonts.rs) (`crates/app/oxideterm-gpui-app/resources/fonts/JetBrainsMono/`). Meslo is no longer bundled; install it on the host OS if you need to test against it.
+
 ### Stage ConPTY On Windows
 
 The [PTY loader](../../crates/terminal/oxideterm-pty/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
@@ -61,4 +63,4 @@ For Git sources in [`Cargo.lock`](../../Cargo.lock), Nix's sandbox needs fixed-o
 
 ## Keep Development Data Isolated
 
-Use temporary fixture directories and synthetic credentials. Do not copy live connection catalogs, secret stores, or terminal transcripts into the repository. For a local change without code or dependency changes, validate the changed documentation, locale, or script directly instead of rebuilding Rust.
+Use temporary fixture directories and synthetic credentials. Do not copy live connection catalogs, secret stores, or terminal transcripts into the repository. For a local change without code or dependency changes—or for zero-compile static checks like [`audit_ui.py`](../../scripts/quality/audit_ui.py), [`audit_i18n.py`](../../scripts/quality/audit_i18n.py), and [`audit_tests.py`](../../scripts/quality/audit_tests.py)—validate the changed documentation, locale, UI rules, or script directly instead of rebuilding Rust.

@@ -18,24 +18,25 @@
 9. [SFTP 架构](#sftp-架构)
 10. [IDE 架构](#ide-架构)
 11. [端口转发架构](#端口转发架构)
-12. [远程桌面与 WSL 图形](#远程桌面与-wsl-图形)
-13. [重连与恢复](#重连与恢复)
-14. [设置与持久化](#设置与持久化)
-15. [云同步、备份与便携包](#云同步备份与便携包)
-16. [OxideSens AI 架构](#oxidesens-ai-架构)
-17. [插件架构](#插件架构)
+12. [内置数据库工作台架构](#内置数据库工作台架构)
+13. [远程桌面与 WSL 图形](#远程桌面与-wsl-图形)
+14. [重连与恢复](#重连与恢复)
+15. [设置与持久化](#设置与持久化)
+16. [云同步、备份与便携包](#云同步备份与便携包)
+17. [OxideSens AI 架构](#oxidesens-ai-架构)
+18. [插件架构](#插件架构)
     - [插件动态发现数据流](#插件动态发现数据流)
-18. [CLI 伴侣工具边界](#cli-伴侣工具边界)
+19. [CLI 伴侣工具边界](#cli-伴侣工具边界)
     - [Public MCP 宿主与审批接管流](#public-mcp-宿主与审批接管流)
-19. [安全设计](#安全设计)
-20. [性能设计](#性能设计)
-21. [详细模块结构](#详细模块结构)
-22. [数据流详解](#数据流详解)
-23. [状态机与生命周期](#状态机与生命周期)
-24. [所有权与持久化矩阵](#所有权与持久化矩阵)
-25. [事件与通知模型](#事件与通知模型)
-26. [故障模型](#故障模型)
-27. [Native Crate 对照](#native-crate-对照)
+20. [安全设计](#安全设计)
+21. [性能设计](#性能设计)
+22. [详细模块结构](#详细模块结构)
+23. [数据流详解](#数据流详解)
+24. [状态机与生命周期](#状态机与生命周期)
+25. [所有权与持久化矩阵](#所有权与持久化矩阵)
+26. [事件与通知模型](#事件与通知模型)
+27. [故障模型](#故障模型)
+28. [Native Crate 对照](#native-crate-对照)
 
 ---
 
@@ -654,17 +655,23 @@ flowchart TB
 
 ### 工作区外壳
 
-工作区外壳拥有可见布局：
+工作区外壳（由 `oxideterm-gpui-app` 组合装配的 `oxideterm-gpui-shell`）拥有可见布局，同时支持 **Modern**（OxideSens，新配置默认）与 **Classic** 两种外观风格，可随时在**设置 → 外观**中切换：
 
-- 标签页。
+- 标签页（含 Modern 模式下的合并活跃标题栏标签与同心圆角层级）。
 - 面板树。
 - 活动栏。
-- 侧边栏。
+- 侧边栏（固定停靠或浮动抽屉）。
 - 命令面板。
 - 对话框栈。
 - 通知。
+- 窗口毛玻璃与透明度预算：macOS 使用透明 `NSWindow` 配合随模糊强度滑块映射的原生 `CGSSetWindowBackgroundBlurRadius`；Windows 与 Linux 支持按平台毛玻璃能力与壁纸优先级门控的透明工作区，并在终端窗格、Dashboard、数据库、IDE 与首页间共享统一的跨页面毛玻璃不透明度预算，避免冗余的全画布模糊开销。
 
 它不应拥有低层 SSH 传输或凭据。
+
+### 本地化与启动工作区持久化
+
+- **本地化（`oxideterm-i18n`）：**界面内置 16 种语言（`de`、`en`、`es-ES`、`fr-FR`、`id`、`it`、`ja`、`ko`、`pl`、`pt-BR`、`ru`、`tr`、`uk`、`vi`、`zh-CN`、`zh-TW`），由零依赖的 CLDR 基数复数引擎与零拷贝标签借用支撑。
+- **启动工作区布局（`oxideterm-workspace`）：**轻量且不含敏感信息的工作区布局元数据——标签顺序、分屏树与比例、活动标签、标签环境色、本地工作目录与连接引用（绝不含凭据）——持久化到 `workspaces/last_layout.json`。依据**设置 → 常规 → 启动 → 启动时恢复工作区**，OxideTerm 会保持标签关闭、立即恢复本地标签并显示远端占位页，或在跳过交互式凭据提示的前提下发起非交互式重连。
 
 ### 标签页
 
@@ -680,6 +687,7 @@ flowchart TB
 - 连接监控。
 - 云同步。
 - 知识库工作区。
+- 数据库工作台（SQLite 或插件驱动的数据库会话）。
 
 标签页是可关闭视图，不是保存连接或凭据的长期真源。
 
@@ -701,7 +709,7 @@ flowchart TB
 
 源码模式和只读预览共享一份 Markdown 草稿。`TextEditorView` 负责编辑和撤销，`oxideterm-gpui-markdown` 渲染预览。[知识库工作区](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace.rs)管理文档选择、异步加载、自动保存、冲突和后台索引。离开未保存的文档时，由知识库处理保存或放弃的选择，主包执行相应的标签页或窗口操作。集合、文档版本、分块和搜索索引由 RAG 存储持久保存。
 
-知识库设置负责配置嵌入和检索；文档导航与编辑留在知识库工作区。
+知识库的嵌入与检索设置位于**设置 → OxideSens**（**提供商 → 嵌入配置**下）；文档导航、编辑与行内 Runbook 执行留在知识库工作区。
 
 ### 通知
 
@@ -748,7 +756,7 @@ flowchart TB
 
 ## 终端架构
 
-`oxideterm-terminal-triggers` 在流式终端输出中匹配触发规则；`oxideterm-terminal` 解析 OSC 133/633 的 shell 集成标记，识别提示符和命令边界，终端视图结合这些边界与 `oxideterm-terminal-semantic` 提供的文本语义分类来展示输出。
+`oxideterm-terminal-triggers` 在流式终端输出中按严格线性时间匹配触发规则；`oxideterm-terminal` 解析 OSC 133/633 的 shell 集成标记（以及可选的无 Shell 集成边界推断），识别提示符和命令边界，`oxideterm-terminal-lens` 在不执行命令也不访问主机的前提下驱动命令解析与可开关的命令大纲，终端视图结合这些边界与 `oxideterm-terminal-semantic` 提供的文本语义分类来展示输出。桌面端交互式终端搜索、共享编辑器查找替换以及 SSH 登录动作前文匹配通过 `oxideterm-user-regex` 按需启用有界的环视断言与反向引用支持（线性优先，并施加严格的回溯、输入与耗时预算），而流式触发器、实时提示符、TOTP 与高亮仍保持严格线性时间。
 
 ### 本地终端
 
@@ -805,7 +813,7 @@ flowchart TB
         Transport["oxideterm-terminal<br/>本地 PTY 与 SSH 终端后端"]
         Ingress["oxideterm-terminal-graphics 中的 GraphicsIngress<br/>按序输出终端字节与图像事件"]
         ShellMarks["解码文本并扫描 Shell 集成标记<br/>录制过滤私有 OSC"]
-        Parser["vte 字节解析器<br/>Engine Core 解释 ANSI 控制序列"]
+        Parser["自研批量字节解析器<br/>Engine Core 解释 ANSI 控制序列"]
         TextGrid["oxideterm-terminal-engine-core<br/>屏幕网格与紧凑历史存储"]
         Snapshot["TerminalPane 为 terminal-model 快照标记代次<br/>共享单元格、稳定行 ID 与内容签名"]
         Roles["逻辑行与语义角色<br/>命令标记快照版本"]
@@ -850,7 +858,7 @@ flowchart TB
 
 | 阶段 | 负责模块 | 复用与失效规则 |
 |---|---|---|
-| 传输输出与协议解析 | `oxideterm-terminal`、`oxideterm-terminal-graphics`、`oxideterm-terminal-engine` 和 `vte` | 图像与控制序列按顺序解析，更新文本网格并产生图像事件。OSC 载荷批量扫描在 BEL 或 ESC 处停止，保留存储上限和分块输入状态。 |
+| 传输输出与协议解析 | `oxideterm-terminal`、`oxideterm-terminal-graphics`、`oxideterm-terminal-engine` 和 `oxideterm-terminal-engine-core` | 图像与控制序列按顺序解析，配合 OxideTerm 自研批量字节解析器更新文本网格并产生图像事件。OSC 载荷批量扫描在 BEL 或 ESC 处停止，保留存储上限和分块输入状态。 |
 | 网格与历史 | `oxideterm-terminal-engine-core` | 可写行使用完整单元格数组。历史行在有收益时采用重复尾部或打包存储；只读遍历不展开压缩行。 |
 | 显示快照 | `oxideterm-terminal-model` 定义数据；`oxideterm-terminal-emulator` 从网格生成快照 | 行通过 `Arc` 共享单元格数据，并使用稳定行标识及绘制相关签名识别变化。 |
 | 行布局与文字排版 | `oxideterm-gpui-terminal-view` 中的 `TerminalLayoutCache` | 行缓存键包含内容、选择区、光标、主题和高亮状态。行变化后，文本、列位置、单元格数和完整样式一致的片段仍可复用排版与绘制缓存；字号、单元格宽度或行高变化会使片段复用失效。 |
@@ -1274,7 +1282,7 @@ flowchart TB
 | 节点 + Commands 或 Agent | 通过节点打开 IDE 自己的通道。Commands 提供 Shell 文件操作；Agent 提供 RPC 文件操作与符号服务。 |
 | 终端 + Commands 或 Agent | 绑定当前 Shell，保留用户、容器和工作目录，不能替换成节点的 SFTP 或默认 exec 环境。 |
 
-纯 Shell 搜索有执行与结果数量边界，写入保留版本冲突检查和临时文件权限限制。Agent 符号定义请求可以定位文件并打开返回的行列位置。目录监控还取决于后端能力，终端绑定 IDE 不启用此能力。Tree-sitter 语法元数据和 Agent 符号查找是两条独立路径，不构成通用 LSP 客户端。
+纯 Shell 搜索有执行与结果数量边界，写入保留版本冲突检查和临时文件权限限制。Remote Agent 1.0.1（协议 7）提供 RPC 文件操作、目录监控、单文件传输以及符号定义查找（定位文件并打开返回的行列位置）。在全部 Remote IDE 访问模式（Remote Agent、SSH Commands、Shell-IDE 与 SFTP）中，只读预览共用同一套文件预览插件、图片/字体/压缩包渲染器、超大文件分块流式文本/日志预览，以及内置只读 SQLite 工作台交接（具备私有临时目录权限、仅提取证书并剔除私钥的 PEM 处理，以及经过 WAL 一致性检查的 SQLite 快照）。目录监控还取决于后端能力，终端绑定 IDE 不启用此能力。Tree-sitter 语法元数据和 Agent 符号查找是两条独立路径，不构成通用 LSP 客户端。
 
 ### 保存、关闭与恢复
 
@@ -1400,6 +1408,18 @@ flowchart TB
 
 ---
 
+## 内置数据库工作台架构
+
+数据库会话是独立于终端和 SFTP 的一等工作区标签页。该架构将引擎无关合同、本地 SQLite 执行、虚拟化网格渲染与插件提供的驱动清晰分离：
+
+- **`oxideterm-db-core`：**定义引擎无关的 `DatabaseBackend` trait、Schema/查询/变更 DTO、能力标记、用于超大文本/BLOB 值的 `Deferred` 单元格句柄（`db.cell.read`），以及结构化数据库错误码。
+- **`oxideterm-sqlite`：**纯领域引擎，在独立工作线程中封装 `rusqlite` 并提供中断句柄、Schema 自省、分页浏览、事务化暂存编辑、可视化 DDL、ER 图构建、BI 图表、Mock 数据、代码生成，以及基于 SIMD 加速的 CSV/JSON/XLSX/SQL 导入导出。
+- **`oxideterm-gpui-database` 与 `oxideterm-gpui-datagrid`：**原生工作台界面，负责标签级会话、对象树、SQL 编辑器（`TextEditorView`）、单元格检查器、ER 图画布、DBA 面板，以及虚拟化多单元格 DataGrid 渲染与复制。
+- **本地与 SFTP SQLite 预览交接：**在本地文件管理器或 SFTP 中预览 `.sqlite`、`.sqlite3` 或经文件头校验的 `.db` / `.db3` 文件时，直接路由至内置只读工作台标签页，复用 SFTP 的安全临时快照目录及传输前后的 WAL/日志一致性检查。
+- **开放 `db.*` 插件协议：**插件市场中的数据库插件在清单中声明 `workbench: "database"`（以及可选的 `supportsSshTunnel`），并通过 `oxideterm-gpui-plugins` 中的 `PluginDatabaseBackend` 实现 `db.connect`、`db.schema.list`、`db.table.browse`、`db.cell.read`、`db.query.execute`、`db.query.cancel`、`db.rows.mutate` 与 `db.disconnect`。当请求 SSH 隧道时，宿主通过 `ForwardingRuntimeService` 与 `NodeRouter` 托管临时 SSH 跳板隧道，同时保持数据库凭据清零且不进入明文设置。
+
+---
+
 ## 远程桌面与 WSL 图形
 
 应用设置和查看器操作见 [RDP、VNC 与 SPICE](desktop.md#远程桌面)。
@@ -1413,7 +1433,7 @@ flowchart TB
     Provider["已启用且兼容的市场插件<br/>由受信任的插件注册表选出"]
     Gateway["可选 SSH 跳板隧道<br/>ForwardingRuntimeService 启动回环监听器"]
     Owner["oxideterm-gpui-remote-desktop 的 RemoteDesktopSessionEntity<br/>持有隧道租约、输入和帧缓冲"]
-    Worker["oxideterm-remote-desktop<br/>子进程和按帧传输的标准输入输出"]
+    Worker["oxideterm-remote-desktop / oxideterm-remote-surface<br/>子进程、共享内存帧或标准输入输出回退"]
     Helper["外部 RDP、VNC 或 SPICE 辅助进程"]
     Spice["SPICE 辅助进程内的 OxideSpice<br/>主通道、显示、输入和光标<br/>可选的播放、录音、USB、智能卡和端口通道"]
     Playback["辅助进程播放 PCM<br/>PcmS16LePlayback"]
@@ -1448,7 +1468,7 @@ flowchart TB
 图形远程功能分为三条相关但独立的路径：
 
 - **WSL 图形**：`oxideterm-wsl-graphics` 拥有 WSL 发行版探测、VNC server 启动、桌面/应用子进程和清理。
-- **远程桌面**：`oxideterm-gpui-remote-desktop` 管理查看器状态，`oxideterm-remote-desktop` 管理辅助进程及其二进制协议。工作任务启动受信任插件注册表选出的 RDP、VNC 或 SPICE 可执行文件，这些文件由插件分别安装。支持音频的辅助进程用 `oxideterm-pcm-audio` 播放或采集；在 macOS 上，由 GUI 进程单独协调播放时的系统音频路由。
+- **远程桌面**：`oxideterm-gpui-remote-desktop` 管理查看器状态、后台帧合成与视频解码策略（**自动** / **优先硬解** / **仅用软解**）；`oxideterm-remote-desktop` 管理辅助进程及其二进制协议；`oxideterm-remote-surface` 负责跨 macOS、Windows 与 Linux 由宿主创建的零拷贝共享内存像素映射（对旧版辅助进程透明回退至按帧传输的标准输入输出）；`oxideterm-pixels` 提供面向原生 Metal、Direct3D 11 或 WGPU GPU 表面的 SIMD 加速像素变换。工作任务启动受信任插件注册表选出的 RDP、VNC 或 SPICE 可执行文件，这些文件由插件分别安装。支持音频的辅助进程用 `oxideterm-pcm-audio` 播放或采集；在 macOS 上，由 GUI 进程单独协调播放时的系统音频路由。当隐藏的远程桌面标签页没有活跃的 Public MCP 观察者时，会暂停帧呈现以节省开销，同时保持辅助进程会话存活。
 - **SSH X11 转发**：`oxideterm-x11-forwarding` 拥有 DISPLAY、xauth、假 cookie、setup rewrite 和 SSH X11 channel 桥接语义；它不是完整桌面查看器。
 
 ### 职责
@@ -2258,6 +2278,14 @@ flowchart TB
 云同步 v3 加密整份发布快照。只有开启敏感凭据同步，才会按范围加入单独的凭据记录。Public MCP 客户端注册表只存储访问凭据的摘要。
 
 [`oxideterm-security-key`](../../../crates/security/oxideterm-security-key/src/lib.rs) 通过签名辅助进程将 SSH 签名交给 FIDO2 硬件密钥：私钥不离开设备，PIN 只在短生命周期的缓冲区内使用，释放时清零，不写入磁盘。[`oxideterm-app-lock`](../../../crates/security/oxideterm-app-lock/src/lib.rs) 保存 Argon2id 校验器而非解锁密码，并在系统支持时通过系统的生物识别提示解锁。
+
+### 三层隐私与遮罩边界
+
+OxideTerm 通过三层相互独立的机制保障界面展示隐私，且不修改持久化的配置、文件或底层终端回滚缓冲：
+
+1. **系统级防截屏保护：**[`oxideterm-gpui-platform::screen_capture`](../../../crates/ui/oxideterm-gpui-platform/src/screen_capture.rs) 按原生窗口外壳应用系统级截屏排除（macOS 使用 `NSWindowSharingType`，Windows 使用 `SetWindowDisplayAffinity`）。
+2. **隐私幕布：**`WorkspaceApp` 在活动工作区内容之上叠加悬停窥视磨砂幕布，并通过标题栏常驻的隐私胶囊提供一键切换隐私模式、隐私幕布与防截屏的能力。
+3. **实时脱敏与全工作区遮罩：**流式终端显示脱敏与**脱敏复制**在渲染和复制边界打码密钥、令牌、IP 地址与邮箱；隐私模式则在动态 OSC 标题、通知、安全审计视图、主机工具、远程桌面顶栏、Known Hosts、AI Runbook/审批卡片、SQLite 视图以及 SFTP/本地文件管理器路径上施加一致遮罩。会话日志另在日志行入队写入前对敏感模式执行脱敏。
 
 实现参考：[连接凭据存储](../../../crates/connection/oxideterm-connections/src/keychain.rs)、[v3 发布](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs)、[Public MCP 客户端认证](../../../crates/ai/oxideterm-public-mcp/src/auth.rs)。
 
@@ -3196,6 +3224,7 @@ flowchart TB
 | 主机工具快照 | `oxideterm-gpui-host-tools` 的 `HostToolsEntity` | 在线采样不持久化 | 节点工具使用 SSH 认证；Redis 另有自身认证 | 否 | 针对当前目标刷新 | 刷新、重新执行操作或重连节点 |
 | 动态发现目标 | `DiscoveryService` 和插件提供方 | 设置存储保存来源配置；发现结果由服务保留在内存中 | 动态发现来源的凭据绑定 | 仅来源配置 | 根据当前发现目录重新打开 | 刷新动态发现来源或重新打开目标 |
 | 桌面会话 | RDP/VNC/SPICE 辅助进程或 WSL 图形转发运行时 | 可保存配置；不保存在线查看器 | 协议凭据、RDP/VNC/SPICE 可选的 SSH 跳板或 WSL 发行版 | 不恢复在线查看器 | 跳板可独立于查看器重连 | 重连查看器或重新启动 WSL 图形转发 |
+| 数据库会话 | `SqliteWorkbenchEntity` / `PluginDatabaseBackend` | 保存的 SQLite 或插件数据库配置元数据 | 已清零的插件数据库凭据及可选临时 SSH 隧道 | 已保存连接保留；在线标签页不保留 | 重新打开本地文件或重连插件数据库 | 重新打开连接或重跑查询 |
 | IDE 工作区 | IDE 页面 / 运行时 | 最近工作区和设置 | 远端侧使用 SSH 认证层 | 最近记录保留 | 重连后重新打开或刷新 | 保存、重新加载、解决冲突 |
 | 编辑器缓冲区 | IDE / 编辑器状态 | 只有保存后才写入项目文件 | 默认无 | 未保存内容取决于恢复策略 | 节点 IDE 恢复可还原编辑器状态，不写入项目文件 | 保存、重新加载、丢弃 |
 | AI 对话 | AI 侧边栏 / 运行时 | AI 持久化 | 供应商密钥存储 | 启用时保留 | 除非工具目标是节点，否则不依赖连接 | 继续、压缩、删除 |
@@ -3420,7 +3449,7 @@ flowchart TB
 
 ## Native Crate 对照
 
-此图按职责归类，展示原生桌面端如何衔接各功能。除 `vte` 外，crate 简写省略 `oxideterm-` 前缀；协议辅助进程由插件市场单独分发，不随原生应用内置。
+此图按职责归类，展示原生桌面端如何衔接各功能。crate 简写省略 `oxideterm-` 前缀；协议辅助进程由插件市场单独分发，不随原生应用内置。
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -3429,7 +3458,7 @@ flowchart TB
     SharedUI["gpui-shell / gpui-ui / gpui-platform<br/>workspace / theme"]
     FeatureViews["gpui-connections / gpui-settings-view / gpui-cloud-sync"]
     TerminalUI["gpui-terminal / gpui-terminal-view"]
-    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / vte"]
+    Terminal["terminal / terminal-emulator / terminal-model<br/>terminal-engine / terminal-engine-core / terminal-lens"]
     Remote["ssh / topology / session-adapter<br/>sftp / ftp / forwarding"]
     FileViews["gpui-sftp / gpui-file-manager / gpui-forwards"]
     HostTools["gpui-host-tools / connection-monitor<br/>容器和 Redis"]
@@ -3473,11 +3502,12 @@ flowchart TB
 
 | 区域 | Crates |
 |---|---|
-| 桌面外壳和工作区衔接 | `oxideterm-gpui-app`, `oxideterm-gpui-shell`, `oxideterm-workspace` |
-| 共享 GPUI 组件和平台辅助 | `oxideterm-gpui-ui`, `oxideterm-gpui-platform`, `oxideterm-theme` |
-| 终端渲染和终端领域 | `oxideterm-gpui-terminal`、`oxideterm-gpui-terminal-view`、`oxideterm-terminal`、`oxideterm-terminal-*` |
+| 桌面外壳和工作区衔接 | `oxideterm-gpui-app`、`oxideterm-gpui-shell`、`oxideterm-workspace`（含 `workspaces/last_layout.json` 持久化） |
+| 共享 GPUI 组件、本地化与平台辅助 | `oxideterm-gpui-ui`、`oxideterm-gpui-datagrid`、`oxideterm-gpui-platform`（含系统级防截屏保护）、`oxideterm-theme`、`oxideterm-i18n`（16 种语言 + CLDR 复数）、`oxideterm-user-regex` |
+| 终端渲染和终端领域 | `oxideterm-gpui-terminal`、`oxideterm-gpui-terminal-view`、`oxideterm-terminal`、`oxideterm-terminal-lens`、`oxideterm-terminal-*` |
 | 命令发送与快捷命令 | `oxideterm-gpui-command-sender`、`oxideterm-gpui-quick-commands`、`oxideterm-quick-commands` |
-| 终端解析、网格与历史 | `oxideterm-terminal-engine` 按序分派图文，`vte` 解析字节，`oxideterm-terminal-engine-core` 负责 ANSI、网格与历史；`oxideterm-terminal-emulator` 使用 `oxideterm-terminal-model` 的行和单元格生成快照 |
+| 终端解析、网格与历史 | `oxideterm-terminal-engine` 按序分派图文，`oxideterm-terminal-engine-core` 负责 OxideTerm 自研批量字节解析器、ANSI 状态、网格与历史；`oxideterm-terminal-emulator` 使用 `oxideterm-terminal-model` 的行和单元格生成快照 |
+| 内置数据库工作台与开放 `db.*` 协议 | `oxideterm-db-core`、`oxideterm-sqlite`、`oxideterm-gpui-database`、`oxideterm-gpui-datagrid`，以及 `oxideterm-gpui-plugins` 中的 `PluginDatabaseBackend` |
 | BLE 终端传输 | `oxideterm-ble`、`oxideterm-terminal/src/session/ble.rs` |
 | 终端 modem 传输 | `oxideterm-modem-transfer`, 终端 modem worker 集成 |
 | SSH、节点路由、重连 | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter`, `oxideterm-gpui-ssh-runtime` |
@@ -3486,13 +3516,13 @@ flowchart TB
 | 保存连接 | `oxideterm-connections`、`oxideterm-gpui-connections` |
 | 动态发现 | `oxideterm-discovery` 管理提供方目录；桌面端将结果传给 `oxideterm-gpui-connections`、`oxideterm-gpui-settings-view` 和命令面板 |
 | 转发 | `oxideterm-forwarding`, `oxideterm-gpui-forwards` |
-| 图形和远程桌面会话 | `oxideterm-gpui-remote-desktop` 提供查看器，`oxideterm-remote-desktop` 管理协议任务和插件市场的辅助进程，`oxideterm-pcm-audio` 负责本机 PCM 播放和采集，`oxideterm-wsl-graphics` 管理 WSL 图形 |
+| 图形和远程桌面会话 | `oxideterm-gpui-remote-desktop` 提供查看器，`oxideterm-remote-desktop` 管理协议任务和插件市场的辅助进程，`oxideterm-remote-surface` 管理零拷贝共享内存像素传输，`oxideterm-pixels` 提供 SIMD 像素变换，`oxideterm-pcm-audio` 负责本机 PCM 播放和采集，`oxideterm-wsl-graphics` 管理 WSL 图形 |
 | IDE 和编辑器 | `oxideterm-gpui-ide` 管理界面和文件传输控件，`oxideterm-ide-fs` 提供文件操作；编辑相关 crate 包括 `oxideterm-gpui-editor`、`oxideterm-ide-core` 和 `oxideterm-editor-*` |
 | 知识库工作区与 Markdown | `oxideterm-ai`（知识库存储与检索）、`oxideterm-gpui-ai/src/knowledge`（工作区视图）、`oxideterm-gpui-markdown`、`oxideterm-gpui-editor` |
 | 设置和提权凭据 | `oxideterm-settings`, `oxideterm-settings-model`, `oxideterm-gpui-settings-view`, 应用凭据感知边界 |
 | AI、RAG、MCP 客户端、推理和工具策略 | `oxideterm-ai`、`oxideterm-ai-tasks`、`oxideterm-skills` 和 `oxideterm-gpui-ai` 侧栏 |
 | ACP 智能体会话和主机工具 | `oxideterm-acp-host-tools`、`workspace/acp_workspace.rs`、`workspace/acp_plugins.rs`；Codex 和 Claude Code 适配器在插件仓库中独立打包 |
-| 面向外部客户端的 Public MCP | `oxideterm-public-mcp` 提供传输、客户端授权和审批策略；`oxideterm-public-mcp-host` 分发领域操作，并将窗口请求交给桌面端桥接 |
+| 面向外部客户端的 Public MCP | `oxideterm-public-mcp` 提供传输、客户端授权和审批策略；`oxideterm-public-mcp-host` 分发领域操作，并将窗口请求交给桌面端桥接；`oxideterm-gpui-public-mcp` 渲染客户端管理与审批视图 |
 | 插件 | `oxideterm-plugin-manifest`、`oxideterm-plugin-registry`、`oxideterm-plugin-protocol`、`oxideterm-plugin-host-api`、`oxideterm-plugin-wasm-runtime` 和桌面端插件实体 |
 | 云同步 v3 和便携运行时 | `oxideterm-cloud-sync/src/sync_v3/`、`oxideterm-gpui-cloud-sync`、`oxideterm-portable-runtime` |
 | 审计、通知与更新 | `oxideterm-audit`、`oxideterm-gpui-audit`、`oxideterm-notification-center`、`oxideterm-update` |

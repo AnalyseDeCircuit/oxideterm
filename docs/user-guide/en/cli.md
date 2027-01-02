@@ -46,7 +46,7 @@ oxideterm open 'vnc://desktop.example.com:5901'
 oxideterm open 'spice://vm.example.com:5900'
 ```
 
-`ssh --name` labels a temporary SSH connection without changing its username, host, port or authentication. The title defaults to `user@host` if the name is omitted, blank, longer than 512 UTF-8 bytes, or contains any control character. These checks run before trimming surrounding spaces. Use a non-sensitive label: it appears in the sidebar and CLI output.
+`ssh --name` labels a temporary SSH connection (for both `user@host` and `ssh://` targets) without changing its username, host, port or authentication. The title defaults to `user@host` if the name is omitted, blank, longer than 512 UTF-8 bytes, or contains any control character. These checks run before trimming surrounding spaces. Use a non-sensitive label: it appears in the sidebar and CLI output.
 
 Without `--cwd`, a local terminal starts in the calling shell’s working directory. To run a program in the new tab, put it and its arguments after `--`. To use shell syntax such as a pipeline, invoke a shell explicitly, for example `-- /bin/sh -lc 'git log --oneline | head'`.
 
@@ -93,7 +93,7 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-Connections and credentials match by exact ID first, then by full name ignoring ASCII case. Use an ID for duplicate names. `connections open` opens the saved profile in the desktop app.
+Connections and credentials match by exact ID first, then by full name ignoring ASCII case. Use an ID for duplicate names. `connections open` opens the saved profile in the desktop app. `connections edit` checks the saved profile revision before writing so concurrent edits are not silently overwritten, while preserving per-profile options such as remote environment detection and OpenSSH identity restrictions.
 
 Without `--auth`, `create` defaults to `agent` and `edit` keeps the current method. A shared login stays bound even if you change the host, port, or username. Switch methods (for example, `--auth agent`) to unbind it. Use `--auth empty-password` for an empty password.
 

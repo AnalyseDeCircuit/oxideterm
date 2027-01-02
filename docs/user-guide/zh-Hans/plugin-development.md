@@ -591,7 +591,7 @@ sequenceDiagram
 - `contributes.tabs` 或 `contributes.sidebarPanels` 必须声明界面 id。
 - 运行时注册必须使用相同的 `tabId` 或 `panelId`。
 - `registration.pluginId` 必须匹配清单 `id`。
-- `metadata.schema.kind` 应该是 `form`。
+- `metadata.schema.kind` 应该是 `form` 或 `workbench`。
 - `button`、`text`、`password`、`number`、`checkbox`、`select` 等可交互控件需要稳定的 `id`。
 
 如果独立活动栏动作没有出现或无法执行：
@@ -958,16 +958,20 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 }
 ```
 
-可选的连接元数据字段：
+可选的活动会话与工作台元数据字段：
 
 - `badge`：活动会话侧边栏中展示的协议徽章文本（1–16 个可见字符，如 `"PG"`、`"MySQL"`、`"MQTT"`）。
+- `category`：新建连接协议栏中的可选分组类别（例如 `"database"`）。
+- `workbench`：`"declarative"`（默认）或 `"database"`（v2.7.0+），后者用于挂载 OxideTerm 的原生数据库工作台而非自定义声明式界面结构。
+- `supportsSshTunnel`（默认 `false`）：为 `"database"` 工作台启用宿主托管的临时 SSH 隧道。
+- `database`：可选数据库驱动配置 `{ protocolVersion?: 1, defaultPort?: number, commandPrefix?: string }`，在 `workbench: "database"` 时使用。
 - `supportsReconnect`（默认 `true`）：断开或失败后是否在活动会话侧边栏和工作台页头显示一键重连操作。
 - `keepAliveInSidebar`（默认 `true`）：关闭工作台标签页时是否保留活动会话在侧边栏中运行（再次点击可重新打开工作台，显式点击“断开连接”才触发 `connection.close`）。
 
-正式插件应提供完整的语言词典。表单复用宿主声明式 Native 控件（不支持 `textWorkbench`、`dataGrid` 和 `data-grid`），
+正式插件应提供完整的 16 语言词典（`de`、`en`、`es-ES`、`fr-FR`、`id`、`it`、`ja`、`ko`、`pl`、`pt-BR`、`ru`、`tr`、`uk`、`vi`、`zh-CN`、`zh-TW`）。表单复用宿主声明式 Native 控件（不支持 `textWorkbench`、`dataGrid` 和 `data-grid`），
 可直接组合 `text`、`password`、`number`、`searchBar`、`textarea`、`codeEditor`、`checkbox`、
-`switch`、`select`、`radioGroup`、`segmentedControl`、`slider`、`collapsible`、`card`、
-`tabs`、`split`、`stack`、`row`、`columns`、`divider`、`alert`、`markdown` 等控件。
+`switch`、`select`（可选 `optionsSource: "sshConnections"` 以追加宿主已保存/活动 SSH 连接目录）、`radioGroup`、`segmentedControl`、`slider`、`collapsible`、`card`、
+`tabs`、`split`、`stack`、`row`、`columns`、`grid`、`scroll`、`divider`、`alert`、`markdown` 等控件。
 名称和分组由宿主提供。区段、字段标识不得包含 `/`，`__profile` 为宿主保留区段。
 配置键采用 `sectionId/controlId`，顶层控件的区段为 `root`。数值输入框提交其文本表示。
 
@@ -1031,6 +1035,61 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 生命周期命令须在五秒内回复；传输超时或清理失败时，宿主停止整个提供方进程及其终端消费者。
 停用、更新插件同样会停止运行实例，但保留配置。迟到的结果和界面更新不能重新打开已关闭的实例。
 
+### 原生数据库工作台（`workbench: "database"`）
+
+从 OxideTerm v2.7.0 起，进程连接提供方可以直接接入 OxideTerm 的原生数据库工作台（`oxideterm-db-core` / `oxideterm-gpui-database`），无需自行拼装声明式界面结构。只需在连接类型上声明 `workbench: "database"`（以及可选的 `supportsSshTunnel: true` 和 `database`）：
+
+```json
+{
+  "connections": [{
+    "id": "postgres",
+    "title": "PostgreSQL",
+    "icon": "database",
+    "badge": "PG",
+    "category": "database",
+    "workbench": "database",
+    "supportsSshTunnel": true,
+    "database": {
+      "protocolVersion": 1,
+      "defaultPort": 5432,
+      "commandPrefix": "db"
+    },
+    "form": {
+      "controls": [
+        {"kind": "text", "id": "host", "label": "@host"},
+        {"kind": "number", "id": "port", "label": "@port"},
+        {"kind": "select", "id": "sshNodeId", "label": "@sshTunnel", "optionsSource": "sshConnections"},
+        {"kind": "password", "id": "password", "label": "@password"}
+      ]
+    }
+  }]
+}
+```
+
+仅设置 `category: "database"` 会保留原有的声明式行为；只有声明 `workbench: "database"` 才会启用原生数据库工作台。
+
+- **宿主托管 SSH 隧道：**当 `supportsSshTunnel` 为 `true` 且非敏感表单字段提供 `sshNodeId`（或 `parentNodeId`）、`host` 和 `port`（缺省回退至 `database.defaultPort`）时，宿主会在调用 `<prefix>.connect` 前在该已连接 SSH 节点上打开临时端口转发隧道。连接参数会附带 `"tunnel": { "localHost": "127.0.0.1", "localPort": <port> }`；会话关闭或连接失败时，宿主自动释放隧道租约。
+- **凭据清零：**宿主会在 `<prefix>.connect` 中通过 `"fields"` 传入非敏感字段与已授权的敏感字段（`{ connectionTypeId, readOnly, tunnel?, fields }`），在所有退出路径上清零内存中的参数缓冲区，并对 `<prefix>.connect` 返回的驱动错误信息做脱敏处理，防止回显的 DSN 或密码泄漏到通知或日志中。
+- **驱动命令协议（`<prefix>.*`，默认 `db`）：**`connect` 之后的每条命令都携带 `"sessionId"`（驱动操作超时 60 秒；`query.cancel` 与 `disconnect` 生命周期超时 5 秒）：
+
+| 命令 | 用途 |
+|---|---|
+| `<prefix>.connect` | 打开驱动会话；返回 `{ sessionId, capabilities, overview? }`，其中 `capabilities` 遵循 `DbCapabilities`（`engineId`、`engineName`、`readOnly`、`hasCatalogs`、`hasSchemas`、`lazySchemaTree`、`inlineEdit`、`insertRow`、`deleteRow`、`ddlEdit`、`sqlConsole`、`multiStatement`、`explain`、`cancelQuery`、`erDiagram`、`importExport`、`transactions`、`dialect`、`maintenanceActions`） |
+| `<prefix>.schema.list` | 列出目录、模式、表、视图、索引或触发器（`{ sessionId, parent }`） |
+| `<prefix>.table.structure` | 返回列、主键、外键、索引和约束（`{ sessionId, table }`） |
+| `<prefix>.table.browse` | 返回带类型 `DbValue` 单元格的分页 `DbResultSet`（`{ sessionId, ...DbTableBrowseRequest }`） |
+| `<prefix>.cell.read` | 按需读取 `Deferred` 大文本或 BLOB 单元格的完整内容（`{ sessionId, table, identity, column, token }`） |
+| `<prefix>.query.execute` | 使用宿主生成的 `requestId` 执行 SQL（`{ sessionId, requestId, ...DbQueryRequest }`）；每个会话同一时间只运行一条查询 |
+| `<prefix>.query.cancel` | 按 `requestId` 取消当前活动查询（`{ sessionId, requestId }`），不排队等待该查询执行完毕 |
+| `<prefix>.rows.mutate` | 以事务批次应用插入、更新或删除变更（`{ sessionId, ...DbMutationBatch }`） |
+| `<prefix>.explain` | 返回结构化查询执行计划行（`{ sessionId, sql }`） |
+| `<prefix>.action.run` | 运行能力声明的维护动作（`{ sessionId, actionId, params }`） |
+| `<prefix>.overview` | 返回概览页展示的键值引擎指标（`{ sessionId }`） |
+| `<prefix>.disconnect` | 关闭会话并释放驱动连接（`{ sessionId }`） |
+
+- **类型化单元格与 `Deferred` 延迟加载：**结果单元格使用带标签的 `DbValue` 对象（`null`、`bool`、`integer`、`real`、`decimal`、`text`、`json`、`temporal`、Base64 `blob` 及 `deferred`）。超大文本或 BLOB 字段应返回 `{"kind": "deferred", "value": {"bytes": 1048576, "blob": true, "preview": "...", "token": "..."}}`，确保表格分页保持流畅，仅在用户查看时通过 `<prefix>.cell.read` 加载完整内容。
+- **结构化错误码：**返回 `DbError`（`{ code, message, line?, column? }`），错误码支持 `AUTH_FAILED`、`CONNECTION_LOST`、`CANCELLED`、`READ_ONLY`、`CONFLICT`、`UNSUPPORTED`、`SYNTAX_ERROR` 或 `INTERNAL`。以 `{ "error": { ... } }` 作为命令返回值可为 SQL 编辑器保留 `line` 和 `column` 语法报错坐标。
+
 ## 声明式 Native 界面
 
 ### 持续更新与消息工作台
@@ -1075,9 +1134,9 @@ Home、End 选择。`rowKey` 指定行对象中的字段名，每行必须提供
 它复用原生文本编辑器的输入法、选择、撤销、复制粘贴和滚动行为，编辑后发送
 `ui.event`（`type: "input"`，`value` 为完整文本）。无关界面刷新保留正在编辑的草稿；
 插件显式改变 `value` 时替换文本。`disabled` 禁止编辑。关闭所属页面后释放编辑器状态。
-`label`、`placeholder` 等文案继续使用插件的 11 语言翻译词典。
+`label`、`placeholder` 等文案继续使用插件的 16 语言翻译词典。
 
-Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数据并接收事件；
+Native 插件通过带版本的结构选择 OxideTerm 组件。将 `kind` 设为 `"form"`（默认）可用于可滚动的表单/区段布局，设为 `"workbench"`（v2.7.0+）则可挂载铺满可用标签画布、不带外层表单包装的全高自适应声明式工作台。插件提供数据并接收事件；
 宿主提供真正的共享组件、主题令牌、密度、字体、焦点、输入法行为、无障碍语义
 和响应式布局。插件运行时不会获得原始 GPUI 对象，也不能注入 HTML、CSS、
 闭包或自绘代码。
@@ -1121,15 +1180,18 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 
 | 类型 | 说明 |
 |---|---|
-| `stack`, `row`, `card`, `toolbar` | 布局组件，以宿主布局渲染嵌套 `children`；`card` 支持内建标题和说明，`row` / `toolbar` 自动自适应并底边对齐同行表单项 |
-| `columns`, `split` | `columns` 为等宽自动换行分栏；`split` 支持横向/纵向非均分分栏（`direction`、`sidebarWidth` 或 `ratio`） |
+| `stack`, `row`, `card`, `toolbar` | 布局组件，以宿主布局渲染嵌套 `children`；`card` 支持内建标题和说明（`variant`：`panel` \| `inset` \| `inspector`），`row` / `toolbar` 自动自适应并底边对齐同行表单项。控件还接受可选的 `width`、`maxWidth`、`flexGrow`、`align` 和 `justify` 尺寸与对齐属性（v2.7.0+） |
+| `columns`, `grid`, `scroll`, `split` | `columns` 为等宽自动换行分栏；`grid`（v2.7.0+）为响应式多列网格（`minColWidth`、`colSpan`、`gap`）；`scroll`（v2.7.0+）包装溢出子项（`direction`：`horizontal` \| `vertical` \| `both`）；`split` 支持横向/纵向非均分分栏（`direction`、`sidebarWidth` 或 `ratio`，v2.7.0+ 支持 `resizable: true` 及 `minSize` / `maxSize`，拖动时发出带 `{ size }` 的 `resize` 事件） |
 | `collapsible`, `disclosure` | 可折叠分组容器（`collapsed` 控制初始状态），展开/收起发出 `toggle` 事件，需要稳定的 `id` |
 | `tabs` | 共享工作台内部标签栏，需要稳定的 `id`；支持 `change` 事件，提供 `children` 时可按当前标签值在客户端切换内容 |
 | `actionRow` | 首个子项占用剩余宽度，其余操作靠右对齐；首项为按钮时填满该区域 |
 | `text`, `password`, `number`, `searchBar`, `search-bar`, `textarea`, `codeEditor`, `code-editor` | 共享文本/搜索/代码编辑组件，需要稳定的 `id`；`codeEditor` 与 `textarea` 支持 `language` 语法高亮、`lineNumbers` 与 `size`/`height` |
-| `checkbox`, `switch`, `select` | 共享布尔与下拉选择组件，需要稳定的 `id`；`select` 允许空 `options`（空时自动呈现占位与禁用态） |
+| `checkbox`, `switch`, `select` | 共享布尔与下拉选择组件，需要稳定的 `id`；`select` 允许空 `options`（空时自动呈现占位与禁用态），在连接表单中还支持 `optionsSource: "sshConnections"`（v2.7.0+） |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | 共享选择/范围组件，需要稳定的 `id` |
 | `button`, `iconButton`, `icon-button` | 共享动作组件；有 `id`、未禁用且未加载时可操作；图标按钮还需要 `icon` 和 `label` |
+| `menuButton`, `menu-button`, `contextMenu`, `context-menu` | 声明式 UI 2.0（v2.7.0+）宿主渲染的下拉菜单与右键菜单；需要稳定的 `id` 和 `menuItems`（`id`、`label`、`icon?`、`shortcut?`、`tone?`、`disabled?`、`divider?`）；`contextMenu` 包装其 `children` 目标；触发时发出带 `{ itemId }` 的 `menuAction` / `contextAction`（附着在表格行上时附带 `rowKey`） |
+| `modal`, `drawer` | 声明式 UI 2.0（v2.7.0+）宿主渲染的浮层；需要稳定的 `id`，通过 `open: true` 控制显隐（`drawer` 还接受 `side: "left" \| "right"`、`width`、`maxWidth`）；渲染嵌套 `children`，关闭时发出 `close` 事件 |
+| `chart` | 声明式 UI 2.0（v2.7.0+）原生图表组件（`variant`：`line` \| `bar` \| `sparkline`）；需要 `series`（`[{ label, tone?, values }]`），并接受可选的 `categories`、`unit` 和 `height` |
 | `alert` | 带语义色调、可选图标、标题和说明的宿主提示 |
 | `markdown` | 使用 OxideTerm 的 Markdown 渲染器解析；禁用后台图片和本地文件链接 |
 | `code`, `codeBlock`, `code-block` | 代码块 |
@@ -1160,7 +1222,7 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 ```
 
 按钮发出 `click`，文本字段发出 `input`，选择、开关、标签页和范围组件发出 `change`，
-`collapsible` 与 `tree` 节点展开/收起发出 `toggle`。
+`collapsible` 与 `tree` 节点展开/收起发出 `toggle`，`menuButton`/`contextMenu` 菜单项发出带 `{ itemId }` 的 `menuAction`/`contextAction`，`modal`/`drawer` 浮层发出 `close`，可调整大小的 `split` 分栏发出带 `{ size }` 的 `resize`。
 密码草稿由宿主清零。没有明确获批的 `credentials.raw.read` 能力时，密码事件
 只包含 `{ "present": boolean, "redacted": true }`；只有敏感内容权限获批后，
 原文才会发给拥有该界面的插件。密码组件不能声明初始 `value`，因此凭据不会
@@ -1226,7 +1288,7 @@ WASM 插件可以注册带稳定 `id` 的 `textWorkbench` 控件。`options` 中
 控件的 `value` 提供 `input`、`output`、`execute`、`working`、`copy`、`useInput`、
 `clear`、`limit`、`failed`、`line`、`column` 及插件错误码对应的翻译文案。
 界面结构可携带 `translations: { "en": { key: text }, "zh-CN": { key: text }, ... }`，
-以 `@` 开头的字符串会从该词典翻译，覆盖页面头部和工具选项。插件应包含全部 11 种语言，
+以 `@` 开头的字符串会从该词典翻译，覆盖页面头部和工具选项。插件应包含全部 16 种语言，
 且键集合一致。此能力要求 2.2.0 之后的宿主。
 
 宿主持有输入和只读结果编辑器，处理选择、复制和草稿生命周期。点击执行时截取当前输入，
@@ -1260,7 +1322,7 @@ WASM 插件可以注册带稳定 `id` 的 `textWorkbench` 控件。`options` 中
 宿主限制解码后的图片不超过 800 万像素，并通过 GPUI 显示。预览实例只返回页面结果，
 不要从中注册界面或调用宿主 API。
 
-SQLite 插件注册 `application/vnd.sqlite3`，也可注册 `application/x-sqlite3`。
+SQLite 预览说明（v2.7.0+）：从 OxideTerm v2.7.0 起，本地、SFTP 和 Remote IDE 中对 `.sqlite`、`.sqlite3` 以及经文件头验证的 `.db` / `.db3` 文件的预览会直接在 OxideTerm 内置只读 SQLite 工作台中打开（复用 SFTP 安全的 `SnapshotDir` 以及传输前后的 WAL/日志一致性校验），取代了官方 `SQLite Preview` 插件（上限为 `<2.7.0`）。为兼容旧版宿主，外部 SQLite 插件注册 `application/vnd.sqlite3`，也可注册 `application/x-sqlite3`。
 请求额外携带 `table: string | null` 和 `snapshot: boolean`。只有宿主管理的临时下载副本
 会设置 `snapshot: true`，插件将其作为不可变文件打开，避免生成 WAL/SHM 辅助文件；
 本地文件使用普通 SQLite 只读访问。返回结构为
@@ -1318,6 +1380,7 @@ rows: (string | null)[][], rowCount, page, pageCount }`。每页 50 行，末页
 | `sftp` | 通过节点拥有的 SFTP 列出、读取、写入远端文件 |
 | `scp` | 在 SFTP 不可用时，通过节点拥有的传统 SCP 传输文件 |
 | `forward` | 列出、创建、停止转发 |
+| `sshStream` | 通过现有 SSH 节点打开、读取、写入并关闭受控直连 TCP 流（v2.7.0+） |
 | `transfers` | 观察传输状态 |
 | `profiler` | 读取节点指标 |
 | `hostTools` | 读取缓存宿主状态、采集类型化数据集并执行已验证动作 |
@@ -1360,6 +1423,7 @@ rows: (string | null)[][], rowCount, page, pageCount }`。每页 50 行，末页
 | `filesystem.delete` | 通过已批准宿主 API 删除文件或目录树 |
 | `network.forward.read` | 读取保存和活动的转发规则 |
 | `network.forward` | 创建或管理转发/网络桥接行为 |
+| `network.ssh.stream` | 通过现有 SSH 节点打开并在受控直连 TCP 流上传输字节（`sshStream.*`，v2.7.0+） |
 | `app.settings.read` | 读取宿主设置分类 |
 | `app.sync.refresh` | 外部同步后刷新宿主状态 |
 | `connections.read` | 读取完整的保存连接和端点投影 |
@@ -1541,6 +1605,7 @@ interface NativePluginContributes {
   tabs?: NativePluginTabDef[];
   sidebarPanels?: NativePluginSidebarDef[];
   activityBarItems?: NativePluginActivityBarItemDef[];
+  connections?: NativePluginConnectionDef[];
   settings?: NativePluginSettingDef[];
   terminalHooks?: NativePluginTerminalHooksDef;
   terminalTransports?: string[];
@@ -1548,6 +1613,25 @@ interface NativePluginContributes {
   aiTools?: NativePluginAiToolDef[];
   apiCommands?: string[];
   hostMonitors?: NativePluginHostMonitorDef[];
+}
+
+interface NativePluginConnectionDef {
+  id: string;
+  title: string;
+  icon: string;
+  badge?: string;
+  category?: string;
+  workbench?: 'declarative' | 'database';
+  supportsSshTunnel?: boolean;
+  database?: {
+    protocolVersion?: number;
+    defaultPort?: number;
+    commandPrefix?: string;
+  };
+  supportsReconnect?: boolean;
+  keepAliveInSidebar?: boolean;
+  form: NativePluginDeclarativeUiSchema;
+  terminalEntry?: string;
 }
 
 interface NativePluginHostMonitorDef {
@@ -1725,7 +1809,7 @@ interface PluginRegistration {
 interface NativePluginDeclarativeUiSchema {
   translations?: Record<string, Record<string, string>>;
   componentVersion?: 1;
-  kind?: 'form';
+  kind?: 'form' | 'workbench';
   title?: string;
   description?: string;
   sections?: NativePluginDeclarativeUiSection[];
@@ -1762,9 +1846,17 @@ interface NativePluginDeclarativeUiControl {
     | 'button'
     | 'iconButton'
     | 'icon-button'
+    | 'menuButton'
+    | 'menu-button'
+    | 'contextMenu'
+    | 'context-menu'
+    | 'modal'
+    | 'drawer'
     | 'stack'
     | 'row'
     | 'columns'
+    | 'grid'
+    | 'scroll'
     | 'split'
     | 'actionRow'
     | 'card'
@@ -1780,6 +1872,7 @@ interface NativePluginDeclarativeUiControl {
     | 'status-badge'
     | 'badge'
     | 'progress'
+    | 'chart'
     | 'table'
     | 'dataGrid'
     | 'data-grid'
@@ -1800,7 +1893,7 @@ interface NativePluginDeclarativeUiControl {
   placeholder?: string;
   icon?: string;
   tooltip?: string;
-  variant?: 'default' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'link' | 'panel' | 'inset' | 'inspector';
+  variant?: 'default' | 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'danger' | 'link' | 'panel' | 'inset' | 'inspector' | 'line' | 'bar' | 'sparkline';
   tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'error' | 'info';
   size?: 'small' | 'compact' | 'default' | 'large' | 'fill' | 'icon';
   gap?: 'none' | 'compact' | 'normal' | 'spacious';
@@ -1808,6 +1901,7 @@ interface NativePluginDeclarativeUiControl {
   text?: string;
   language?: string;
   options?: Array<{ label: string; value: unknown }>;
+  optionsSource?: 'sshConnections';
   rows?: unknown[];
   nodes?: Array<{
     id: string;
@@ -1835,10 +1929,38 @@ interface NativePluginDeclarativeUiControl {
   sortDir?: 'asc' | 'desc';
   showRowNumbers?: boolean;
   children?: NativePluginDeclarativeUiControl[];
-  direction?: 'horizontal' | 'vertical';
+  direction?: 'horizontal' | 'vertical' | 'both';
   ratio?: number;
   sidebarWidth?: number;
   height?: number;
+  width?: number;
+  maxWidth?: number;
+  flexGrow?: number;
+  align?: string;
+  justify?: string;
+  resizable?: boolean;
+  minSize?: number;
+  maxSize?: number;
+  minColWidth?: number;
+  colSpan?: number;
+  open?: boolean;
+  side?: 'left' | 'right';
+  menuItems?: Array<{
+    id: string;
+    label: string;
+    icon?: string;
+    shortcut?: string;
+    tone?: string;
+    disabled?: boolean;
+    divider?: boolean;
+  }>;
+  series?: Array<{
+    label: string;
+    tone?: string;
+    values: number[];
+  }>;
+  categories?: string[];
+  unit?: string;
   lineNumbers?: boolean;
   collapsed?: boolean;
   min?: number;
@@ -1853,7 +1975,7 @@ interface NativePluginDeclarativeUiControl {
 
 所有交互组件都需要稳定的 `id`：`text`、`textarea`、`codeEditor`、`searchBar`、`password`、
 `number`、`checkbox`、`switch`、`select`、单选组、分段选择、`tabs`、`collapsible`、`tree`、
-`dataGrid` / `data-grid`、滑块、按钮和图标按钮。按钮只有在
+`dataGrid` / `data-grid`、滑块、按钮、图标按钮、`menuButton` / `menu-button`、`contextMenu` / `context-menu`、`modal` 和 `drawer`。按钮只有在
 `disabled` 和 `loading` 均为 `false` 时可操作。为兼容旧结构，
 `componentVersion` 省略时默认为 `1`，但插件应明确声明它，以便将来协商组件变化。
 
@@ -2178,6 +2300,17 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `forward.stopAll` | `network.forward` | `{ nodeId?: string }` | 全部停止结果 |
 | `forward.getStats` | 只读 | `{}` | 转发统计 |
 
+### 受控 SSH 流（`sshStream`，v2.7.0+）
+
+进程插件如果需要经由现有已连接的 SSH 节点直接访问 TCP，而不想另起不受管理的 SSH 客户端或绑定本地端口，可以使用 `sshStream.*`（需要 `network.ssh.stream` 能力）。stdio 之间只传递不透明的 `streamId` 句柄；宿主持有 `direct-tcpip` 通道与节点租约，强制限制每个插件最多 16 条并发流、每次读写数据块上限 256 KiB，清零临时字节缓冲区，并在插件退出或停用时自动关闭全部流。
+
+| 宿主 API | 能力 | 参数 | 返回 |
+|---|---|---|---|
+| `sshStream.open` | `network.ssh.stream` | `{ nodeId: string, host: string, port: number, timeoutMs?: number }` | `{ streamId }`；`timeoutMs` 默认 10,000 ms（上限 30,000 ms） |
+| `sshStream.write` | `network.ssh.stream` | `{ streamId: string, dataBase64: string }` | `{ streamId, bytesWritten }`；解码后载荷上限 256 KiB，写入超时 30 秒 |
+| `sshStream.read` | `network.ssh.stream` | `{ streamId: string, maxBytes?: number, timeoutMs?: number }` | `{ streamId, dataBase64, eof, timedOut }`；`maxBytes` 默认 64 KiB（上限 256 KiB），`timeoutMs` 默认 5,000 ms（上限 30,000 ms） |
+| `sshStream.close` | `network.ssh.stream` | `{ streamId: string }` | `{ streamId, closed }`；释放 SSH 节点租约并中断挂起的 I/O |
+
 ### 同步、存储、凭据
 
 | 宿主 API | 参数 | 返回 |
@@ -2299,7 +2432,7 @@ macOS 为这次请求发起设备所有者验证时，原进程的 stdin 会收�
 
 - `contributes.tabs` 或 `contributes.sidebarPanels` 声明了页面 id。
 - 运行时注册使用相同的 `tabId` 或 `panelId`。
-- 界面结构的 `kind` 是 `form`。
+- 界面结构的 `kind` 是 `form` 或 `workbench`。
 - 界面结构至少包含一个 section 或顶层控件。
 - 需要 id 的控件已经设置 `id`。
 

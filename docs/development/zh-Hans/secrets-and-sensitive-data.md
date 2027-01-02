@@ -10,10 +10,14 @@
 
 | 边界 | 从这里入手 | 保持的约定 |
 | --- | --- | --- |
-| 表单或交互式提示 | [`SecretString`](../../../crates/connection/oxideterm-connections/src/secret.rs)与 [SSH 传输认证](../../../crates/connection/oxideterm-ssh/src/transport/auth.rs) | 移交时转换由 UI 持有的输入。移交成功、取消、替换或销毁后清除旧草稿。键盘交互式应答和 MFA 的备用方式遵循与密码相同的生命周期规则。 |
+| 表单或交互式提示 | [`SecretString`](../../../crates/connection/oxideterm-connections/src/secret.rs)、[SSH 传输认证](../../../crates/connection/oxideterm-ssh/src/transport/auth.rs)、[认证回执](../../../crates/connection/oxideterm-gpui-connections/src/launch.rs)与[确认后凭据持久化](../../../crates/app/oxideterm-gpui-app/src/workspace/new_connection/password_prompt.rs) | 移交时转换由 UI 持有的输入。移交成功、取消、替换或销毁后清除旧草稿。键盘交互式应答和 MFA 的备用方式遵循与密码相同的生命周期规则。输入的 SSH 凭据须延迟到与匹配的已验证传输尝试绑定后再保存（`AuthReceipt::same_attempt` / `SavedAuthSaveTarget::persist_confirmed_auth`）。 |
 | 启动或派生任务 | [共享启动参数解析器](../../../crates/connection/oxideterm-ssh-launch/src/lib.rs)与 [CLI URI 适配器](../../../crates/app/oxideterm-cli/src/uri.rs) | 在支持的 URI 中若明确提供了凭据，就用于对应连接。CLI 将 URI 保存在自动清零的缓冲区中，并对调试输出脱敏。不得回显带凭据的 URI，也不得留在应用历史中。异步任务只接管必要的敏感值，并由运行时所有者管理。 |
 | CLI 凭据设置命令 | [`secrets` 参数](../../../crates/app/oxideterm-cli/src/args/secrets.rs)与[云同步凭据入口](../../../crates/app/oxideterm-cli/src/cloud_sync_secrets.rs) | 专用设置命令通过标准输入或明确支持的环境变量接收值；`argv` 中使用变量名，不放变量值。启动子进程时保留参数边界，绝不能在失败时改用 Shell 执行插值后的文本。 |
-| 持久化凭据 | 通过领域所有者访问 [NativeSecretStore](../../../crates/security/oxideterm-secret-store/src/lib.rs) 或[便携密钥库](../../../crates/app/oxideterm-portable-runtime/src/keystore.rs) | 受保护的值留在指定存储中。普通 JSON 只保存稳定的账户引用与安全配置；先准备新引用，再移除旧凭据。区分槽位不存在和存储不可用或被锁定。 |
+| 持久化凭据 | 通过领域所有者访问 [NativeSecretStore](../../../crates/security/oxideterm-secret-store/src/lib.rs)、[macOS 钥匙串认证](../../../crates/security/oxideterm-secret-store/src/macos_auth.rs)或[便携密钥库](../../../crates/app/oxideterm-portable-runtime/src/keystore.rs) | 受保护的值留在指定存储中。普通 JSON 只保存稳定的账户引用与安全配置；先准备新引用，再移除旧凭据。区分槽位不存在和存储不可用或被锁定。为 macOS 钥匙串提示设置时限（`120s` 超时）；Windows 凭据管理器按 1 KiB UTF-8 分块写入新代次，在更新清单前可回滚未发布分块；便携密钥库变更采用原子发布（`oxideterm_atomic_file`），不通过克隆整个密钥库实现回滚。 |
+| AI 提供方自定义请求头 | [提供方请求头存储](../../../crates/ai/oxideterm-ai/src/provider_headers.rs)与[请求头运行时解析](../../../crates/ai/oxideterm-ai/src/provider_headers/runtime.rs) | 设置中仅持久化请求头名称；加密后的请求头值存放在本地密钥库中，并在对话、子代理、嵌入和模型发现等路径中按提供方严格隔离。 |
+| 数据库插件（`db.*`）会话 | [宿主调用敏感度](../../../crates/plugin/oxideterm-plugin-protocol/src/sensitive.rs)与 [`PluginDatabaseBackend`](../../../crates/plugin/oxideterm-gpui-plugins/src/database_backend.rs) | 将 `db.connect`（及自定义前缀的连接命令）归类为敏感操作，释放时通过 `zeroize_json_value` 清零嵌套 JSON 参数，并在连接失败时清零和清洗驱动错误文案，避免回显的 DSN 或凭据出现在界面或日志中。 |
+| 凭据导入（WindTerm） | [WindTerm 导入器](../../../crates/connection/oxideterm-connections/src/connection_import/windterm.rs) | 在 `Zeroizing` 密钥材料和明文缓冲区内解密保存的用户名、密码和私钥口令（`PBKDF2-HMAC-SHA3-512` + `AES-256-CBC`）。导入的机密仅写入机密存储，不进入序列化 JSON 或 `Debug` 输出；受保护配置档案保持锁定时允许仅导入主机信息。 |
+| 远端 PEM 文件预览 | [远端 IDE 预览加载器](../../../crates/editor/oxideterm-ide-fs/src/agent/preview.rs) | 将下载的候选 PEM 数据保留在 `Zeroizing<Vec<u8>>` 缓冲区中，仅提取证书块（`extract_pem_certificates_only`），在将内容交给预览插件前剥离私钥。 |
 | 工作区锁 | [`AppLockStore`](../../../crates/security/oxideterm-app-lock/src/lib.rs) | 将 Argon2id 验证值保存在原生机密存储或便携密钥库中。通过元数据检查是否已配置，避免打开设置时弹出存储访问提示。 |
 | SSH 安全密钥签名 | [FIDO 提供方客户端与协议](../../../crates/security/oxideterm-security-key/src/lib.rs) | 在内部签名路径中将 PIN 与密钥句柄放在自动清零的缓冲区内，不写入诊断信息。 |
 | 导出或同步 | [归档传输](../../../crates/connection/oxideterm-connections/src/oxide_file/transfer)与[云同步 v3](cloud-sync-v3.md#合并范围) | 只让所选内容跨越加密边界。受管密钥、密钥口令和便携凭据有明确的纳入规则。归档、云同步与便携密钥库的密码各有所有者。 |
@@ -22,7 +26,19 @@
 
 ## 在每个输出边界脱敏
 
-记录操作、安全标识和结果。不要记录令牌、带凭据的 URI、由敏感输入派生的命令、认证头、提示应答或原始终端文本。生成待发送载荷之前就要脱敏：AI 工具结果、导出的审计记录、支持包和追踪事件各有自己的输出边界。可从 CLI [报告收集器](../../../crates/app/oxideterm-cli/src/report.rs)中的安全摘要和[审计集成](audit-integration.md)中的受保护录制策略入手；不要格式化整个请求对象，也不要把已加密的录制当作不含敏感信息。
+记录操作、安全标识和结果。不要记录令牌、带凭据的 URI、由敏感输入派生的命令、认证头、提示应答或原始终端文本。生成待发送载荷之前就要脱敏：AI 工具结果、导出的审计记录、支持包和追踪事件各有自己的输出边界。在[桌面日志](../../../crates/app/oxideterm-gpui-app/src/logging.rs)中，日志行、span 字段、飞行记录器条目和崩溃报告在进入有界异步写入队列**之前**就会通过 `oxideterm_audit::redact` / `redact_owned` 脱敏，超长行会安全丢弃，不会在凭据边界处截断拆分。可从 CLI [报告收集器](../../../crates/app/oxideterm-cli/src/report.rs)中的安全摘要和[审计集成](audit-integration.md)中的受保护录制策略入手；不要格式化整个请求对象，也不要把已加密的录制当作不含敏感信息。
+
+## 三层隐私保护
+
+桌面运行时隐私模式在凭据存储与输出脱敏之上叠加了展示层防护：
+
+| 层级 | 实现 | 保护范围 |
+| --- | --- | --- |
+| 操作系统防截屏保护 | [`screen_capture.rs`](../../../crates/ui/oxideterm-gpui-platform/src/screen_capture.rs) | 在保持本地可见的同时将原生窗口排除出屏幕捕获：macOS 使用 `NSWindowSharingType::None`，Windows 使用 `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)`；其他平台明确返回 `Unsupported`。 |
+| 隐私幕布 | [工作区渲染](../../../crates/app/oxideterm-gpui-app/src/workspace/root/render.rs)与[标题栏胶囊](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs) | 支持悬停窥视的磨砂遮罩层，可通过常驻标题栏隐私胶囊或命令面板切换，并提供一键关闭所有已启用隐私层级的入口。 |
+| 实时脱敏与工作区遮罩 | [`privacy.rs`](../../../crates/ui/oxideterm-gpui-ui/src/privacy.rs)、[终端行渲染](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/rows.rs)与[脱敏复制](../../../crates/terminal/oxideterm-gpui-terminal/src/app/interactions.rs) | 在不修改 PTY 字节流的前提下，对渲染后的终端行和脱敏复制中的机密、令牌及 IP/端点模式进行脱敏，并对动态 OSC 标题、轻提示、审计、主机工具、远程桌面、已知主机、AI 运行手册/审批卡片、数据库网格/检查器以及 SFTP/本地文件管理器路径中的敏感端点与文本进行遮罩。 |
+
+隐私模式属于展示与复制边界的防护，不能替代机密清零、加密存储或入队前日志脱敏。
 
 ## Public MCP 凭据
 

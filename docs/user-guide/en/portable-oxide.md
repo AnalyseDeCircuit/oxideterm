@@ -29,7 +29,9 @@ Encrypted `.oxide` bundles move selected OxideTerm settings, connections, and cr
 
 3. Enter and confirm an encryption password, optionally add a description, then click **Export** and choose where to save the file.
 
-An exported SSH, Mosh, or standalone SFTP profile includes the shared SSH login credentials used by its endpoints and jump hosts. A credential used by multiple profiles appears once. The password and key options above control its secret material. On import, a matching local credential ID is kept separate so the import cannot change other profiles that use it. Dynamic discovery sources and their credential selections stay on the source device.
+An exported SSH, Mosh, or standalone SFTP profile includes the shared SSH login credentials used by its endpoints and jump hosts. A credential used by multiple profiles appears once. The password and key options above control its secret material. On import, a matching local credential ID is kept separate so the import cannot change other profiles that use it. Dynamic discovery sources, their credential selections, and SSH **Login actions (Expect / Send)** stay on the source device and are not included in `.oxide` exports.
+
+When importing third-party **WindTerm** profiles (`Settings → Connections → Import` with a profile folder or `user.sessions` + `user.config`), decrypted SSH usernames, passwords, and private-key passphrases are held in zeroized buffers and written directly to the active system credential store or portable `keystore.vault` (or skipped for a host-only import). Those credentials only enter a `.oxide` bundle if you later opt into the corresponding credential export options above.
 
 ## Managed SSH Keys
 
@@ -54,10 +56,10 @@ Cloud Sync uploads encrypted snapshots according to its selected scope. Password
    ```
 
    `dataDir` must stay inside the portable folder: absolute paths and `.` or `..` path components are rejected. `portable.json` takes precedence over the empty marker.
-4. Launch OxideTerm and follow the password setup or unlock prompt. Open **Settings → Portable Runtime** to check the active data directory and keystore status. Use **Import Portable Bundle** there to bring in existing profiles and settings.
+4. Launch OxideTerm and follow the password setup or unlock prompt (long portable data-directory paths wrap cleanly on the unlock screen, with single-row unlock and biometrics in Modern UI). Open **Settings → Portable Runtime** to check the active data directory and keystore status. Use **Import Portable Bundle** there to bring in existing profiles and settings.
 5. After unlocking, use **Change Portable Password** to change the keystore password, **Remember Unlock on This Device** for automatic unlock, or **Enable Biometric Unlock** if supported by your device.
 
-To move the whole portable installation, quit OxideTerm, then copy the app, marker or configuration file, and complete data directory, including `keystore.vault`. Keep the portable password for the new device. See [OpenSSH configuration](connections-and-forwards.md#openssh-configuration) for SSH settings in portable mode.
+Portable vault mutations to `keystore.vault` are published atomically and coordinated with graceful app exit and locked-startup lifecycles so interrupted operations do not leave a partially written vault. To move the whole portable installation, quit OxideTerm, then copy the app, marker or configuration file, and complete data directory, including `keystore.vault`. Keep the portable password for the new device. See [OpenSSH configuration](connections-and-forwards.md#openssh-configuration) for SSH settings in portable mode.
 
 ## Back up the data directory
 

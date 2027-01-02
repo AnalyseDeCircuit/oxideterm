@@ -7,10 +7,10 @@
 | 调用方 | 入口 | 权限依据 |
 | --- | --- | --- |
 | OxideSens 原生父 Agent 或子 Agent | [共享工具循环](../../../crates/ai/oxideterm-ai/src/tool_loop/)、[桌面工具适配器](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/ai/actions/tools.rs) | 对话的安全模式、已启用的工具和限定范围的运行时句柄 |
-| 调用已配置 MCP 服务器的 OxideSens | [出站 MCP 注册表](../../../crates/ai/oxideterm-ai/src/mcp.rs)、[提供商设置与操作](../../../crates/app/oxideterm-gpui-app/src/workspace/settings/ai/mcp.rs) | 已配置的服务器、各工具的策略以及原生工具审批 |
+| 调用已配置 MCP 服务器的 OxideSens | [出站 MCP 注册表](../../../crates/ai/oxideterm-ai/src/mcp.rs)、[进程与协议处理器](../../../crates/ai/oxideterm-ai/src/mcp/process.rs)、[提供商设置与操作](../../../crates/app/oxideterm-gpui-app/src/workspace/settings/ai/mcp.rs) | 已配置的服务器、单服务器请求超时（`5–300s`，默认 `30s`）、各工具的策略以及原生工具审批 |
 | 调用 OxideTerm 的外部客户端 | [Public MCP 服务器](../../../crates/ai/oxideterm-public-mcp/src/service.rs)、[宿主 crate](../../../crates/ai/oxideterm-public-mcp-host/src/lib.rs)、[工作区桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs) | 各客户端的 Bearer 凭据、工具组、审批模式和不透明引用 |
 
-ACP Agent 会话使用自己的[宿主桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/acp_workspace.rs)，不为原生子 Agent 运行提供后端。浏览器不托管原生子 Agent 或本地 MCP 服务器进程。
+ACP Agent 会话使用自己的[宿主桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/acp_workspace.rs)和 [ACP 运行时](../../../crates/ai/oxideterm-ai/src/acp/runtime.rs)，不为原生子 Agent 运行提供后端。协议调用绑定到显式的 `turn_id` 以防迟到响应跨轮次串扰，协议应答与诊断输出分走独立的有序通道，且诊断与技能读取均有界（仅暴露诊断类型而不泄露私有工作区文本）。浏览器不托管原生子 Agent 或本地 MCP 服务器进程。
 
 ## 原生运行的所有权与委派
 
@@ -23,7 +23,11 @@ ACP Agent 会话使用自己的[宿主桥接](../../../crates/app/oxideterm-gpui
 
 ## 原生审批、终端控制与历史记录
 
-Default、ReadOnly、Auto 和 Bypass 是原生工具策略模式。ReadOnly 拒绝写入；已禁用的工具在任何模式下都不可用。即使处于 Bypass，涉及敏感凭据的操作仍须审批。工具结果可以附带受限的 PNG、JPEG 或 WebP 图片；共享循环在把结果交给支持图像输入的模型前，会把图片与文本分开。
+Default、ReadOnly、Auto 和 Bypass 是原生工具策略模式。ReadOnly 拒绝写入；已禁用的工具在任何模式下都不可用。即使处于 Bypass，涉及敏感凭据的操作仍须审批。通过 `select_chat_safety_mode`（[`state/message_actions.rs`](../../../crates/ai/oxideterm-gpui-ai/src/state/message_actions.rs)）切换安全模式时，会立即生效于当前活动运行以及 [`conversation_queue.rs`](../../../crates/ai/oxideterm-gpui-ai/src/state/conversation_queue.rs) 中已排队的轮次。工具结果可以附带受限的 PNG、JPEG 或 WebP 图片；共享循环在把结果交给支持图像输入的模型前，会把图片与文本分开。
+
+- **对话工作台、大纲与统一工作日志：** [`conversation_workbench.rs`](../../../crates/ai/oxideterm-ai/src/conversation_workbench.rs) 与 [`sidebar/transcript/workbench.rs`](../../../crates/ai/oxideterm-gpui-ai/src/sidebar/transcript/workbench.rs) 提供覆盖标题和消息正文的全文搜索、主机/活跃/归档筛选以及批量多选归档与删除。[`sidebar/transcript/outline.rs`](../../../crates/ai/oxideterm-gpui-ai/src/sidebar/transcript/outline.rs) 增加可切换的对话大纲栏/浮层，[`sidebar/transcript/message.rs`](../../../crates/ai/oxideterm-gpui-ai/src/sidebar/transcript/message.rs) 将多轮 Agent 思考与工具步骤合并为一个可折叠的统一工作日志，同时将警告、错误与护栏提醒保留在折叠托盘之外。
+- **提供商请求头与知识库整合：** 按提供商配置的自定义 HTTP 请求头（[`provider_headers.rs`](../../../crates/ai/oxideterm-ai/src/provider_headers.rs)、[设置界面](../../../crates/settings/oxideterm-gpui-settings-view/src/ai/providers/headers.rs)）在设置中仅持久化请求头名称，将值加密存入本地密钥库，拒绝受保护的传输/认证请求头，并在对话、子 Agent、嵌入与模型发现中按提供商严格隔离。知识库设置已整合到**设置 → AI**（[`knowledge_page.rs`](../../../crates/settings/oxideterm-gpui-settings-view/src/knowledge_page.rs)），[`rag/bm25.rs`](../../../crates/ai/oxideterm-ai/src/rag/bm25.rs) 使用按查询采集的集合快照批量重建 BM25 索引，防止旧快照覆盖新索引。
+- **出站 MCP 超时与会话复用：** [`mcp/model.rs`](../../../crates/ai/oxideterm-ai/src/mcp/model.rs) 与 [`mcp/registry_protocol.rs`](../../../crates/ai/oxideterm-ai/src/mcp/registry_protocol.rs) 在初始化、发现、SSE 和工具调用全流程中强制执行单服务器 `request_timeout_secs`（`5–300s`，默认 `30s`），复用已协商的 MCP `session_id`，并将工具输出上限限制在 8,192 个字符。在 stdio 传输上，[`mcp/process.rs`](../../../crates/ai/oxideterm-ai/src/mcp/process.rs) 通过 `McpStdioRequestGuard` 清理并取消单次超时请求，同时保持健康的 stdio 服务进程存活以继续处理后续调用。
 
 [运行时上下文桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/ai_runtime_context/mod.rs)将句柄解析为现有所有者。交互式终端上的命令通过租约串行执行。超时或屏幕不再变化都不能证明命令已完成：租约持续到命令边界结束且输出读完，或者用户接管或连接断开。持有租约的运行可以继续发送交互输入，无须先释放租约。用户输入优先，广播目的地也不例外。接管会使先前排队的操作失效，但不一定能停止状态不明的远程命令。
 
@@ -33,7 +37,7 @@ Default、ReadOnly、Auto 和 Bypass 是原生工具策略模式。ReadOnly 拒�
 
 ## Public MCP：从请求入口追踪到实际所有者
 
-1. **监听器与凭据。** [协议运行时](../../../crates/ai/oxideterm-public-mcp/src/runtime.rs)在 IPv4 环回地址的 `/mcp` 上提供 Streamable HTTP 服务，明确限制 Host 和 Origin。[宿主端点](../../../crates/ai/oxideterm-public-mcp-host/src/endpoint.rs)负责启动、端口选择和替换。如果原端口被占用，自动模式可另选端口；显式指定的端口必须按配置绑定。`public-mcp-endpoint.json` 记录端口；客户端注册表 `public-mcp-clients.json` 持久化的是凭据摘要，而非 Bearer 令牌。两个文件都与设置文件在同一目录。注册、轮换或撤销客户端凭据，以及设置工具组或切换模式，都在 [Public MCP 设置页](../../../crates/settings/oxideterm-gpui-settings-view/src/mcp_page.rs)进行。
+1. **监听器与凭据。** [协议运行时](../../../crates/ai/oxideterm-public-mcp/src/runtime.rs)在 IPv4 环回地址的 `/mcp` 上提供 Streamable HTTP 服务，明确限制 Host 和 Origin。[宿主端点](../../../crates/ai/oxideterm-public-mcp-host/src/endpoint.rs)负责启动、端口选择和替换。如果原端口被占用，自动模式可另选端口；显式指定的端口必须按配置绑定。`public-mcp-endpoint.json` 记录端口；客户端注册表 `public-mcp-clients.json` 持久化的是凭据摘要，而非 Bearer 令牌。两个文件都与设置文件在同一目录。注册、重命名、复制权限、轮换或撤销客户端凭据，以及设置工具组或切换模式（完整支持输入法），都在 [Public MCP 设置页](../../../crates/settings/oxideterm-gpui-settings-view/src/mcp_page.rs)进行。
 2. **目录与准入。** [服务](../../../crates/ai/oxideterm-public-mcp/src/service.rs)验证客户端身份并按组筛选可见工具；执行时再次校验所有必需的组。参数和结果使用带类型的调用和封装结构。传入不透明的公开引用，不要传入内部节点、标签页或窗格 ID。宿主在正确的客户端和运行时范围内解析引用；能列出引用不代表有权使用工具组。
 3. **审批与执行。** 标准模式等待适用的应用内审批，并在原调用中返回业务结果。无人值守模式只对已启用的工具组跳过提示，身份验证、应用锁、资源范围、秘密数据边界和审计仍然适用。[审批状态](../../../crates/ai/oxideterm-public-mcp/src/approval.rs)和[业务请求代理](../../../crates/ai/oxideterm-public-mcp/src/broker.rs)跟踪请求 ID 和取消。[工作区桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs)把调用交给仍在运行的所有者；客户端权限发生变化时，[宿主策略](../../../crates/ai/oxideterm-public-mcp-host/src/policy.rs)会使受影响的操作失效。不要因为请求已经审批，就在桥接层重复实现命令，或跳过所有者处的重新校验。
 

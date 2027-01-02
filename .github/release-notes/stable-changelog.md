@@ -10,6 +10,8 @@ corresponding GitHub Release.
 
 v2.7.0 is OxideTerm's largest stable release to date (over 450 commits since v2.6.0), introducing the new Modern UI (OxideSens) shell, 74 built-in themes and cross-platform frosted glass, a built-in SQLite workbench with an open database plugin protocol and Declarative UI 2.0, an upgraded AI conversation workbench with toggleable terminal and conversation outlines, per-user sudo multiplexer switching, a zero-copy remote desktop GPU pipeline, three-layer privacy and screen-capture protection, quick commands in both suggestion menus and shell-free command folding, 16 UI languages with CLDR plural rules, and 100+ full-stack performance and reliability improvements.
 
+![OxideTerm 2.7.0 Modern UI (OxideSens) light frosted workspace](https://analysedecircuit.github.io/oxideterm-media/screenshots/2.7.0/modern-ui-light.png)
+
 #### ✨ Key Highlights
 
 - **Modern UI Shell, 74 Built-In Themes & Cross-Platform Frosted Glass**: Added the Modern shell alongside Classic (default for new profiles, switchable anytime), expanded built-in themes to 74 with dual light/dark slots and an HSV color picker, upgraded macOS blur to native window blur radius with a unified cross-page frosted-glass budget (PR [#1076](https://github.com/AnalyseDeCircuit/oxideterm/pull/1076), PR [#1077](https://github.com/AnalyseDeCircuit/oxideterm/pull/1077)), and extended translucent workspaces and glass preference gating across Windows and Linux (PR [#1078](https://github.com/AnalyseDeCircuit/oxideterm/pull/1078)).

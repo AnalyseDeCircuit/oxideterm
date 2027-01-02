@@ -12,7 +12,7 @@
 cargo run -p oxideterm-gpui-app --bin oxideterm-native
 ```
 
-这条启动命令用于手动验证桌面应用，不用于单纯检查编译。若需在同一次构建上重复观察，直接运行现有的 `target/debug/oxideterm-native`（Windows 上带 `.exe` 后缀）。如果只需确认能否编译，使用 `cargo check -p <owning-crate>`；例如，修改 `oxideterm-gpui-ui` 内的组件无需链接桌面应用。工作区清单中的共享 dev profile 已启用增量构建、行号表调试信息，并为部分渲染和解析依赖提高优化级别。相关工作使用同一 target/profile；`cargo clean` 会丢弃可复用的构建产物。
+这条启动命令用于手动验证桌面应用，不用于单纯检查编译。若需在同一次构建上重复观察，直接运行现有的 `target/debug/oxideterm-native`（Windows 上带 `.exe` 后缀）。如果只需确认能否编译，使用 `cargo check -p <owning-crate>`；例如，修改 `oxideterm-gpui-ui` 内的组件、数据库工作台（`oxideterm-db-core`、`oxideterm-gpui-database`、`oxideterm-gpui-datagrid`）、远程桌面共享表面（`oxideterm-remote-surface`）、受限正则匹配（`oxideterm-user-regex`）或终端镜头解析（`oxideterm-terminal-lens`）都无需链接桌面应用。工作区清单中的共享 dev profile 已启用增量构建、行号表调试信息，并为部分渲染和解析依赖提高优化级别；同时内部 `oxideterm-*` crate 保持固定版本 `0.1.0`（由 [`audit_crate_versions.py`](../../../scripts/quality/audit_crate_versions.py) 校验），避免发布升级版本号时使本地编译缓存失效。相关工作使用同一 target/profile；`cargo clean` 会丢弃可复用的构建产物。
 
 CLI 二进制名为 `oxideterm`，由 [`oxideterm-cli`](../../../crates/app/oxideterm-cli/Cargo.toml)维护。用它检查独立的测试夹具：
 
@@ -45,6 +45,8 @@ cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 
 如果普通配置下启动或渲染失败，用同一二进制设置 `OXIDETERM_RENDER_PROFILE=compatibility` 做对照。记录哪些现象改变；兼容模式有助于定位渲染问题所在的边界。按[调试与复现](debugging.md)记下准确环境和操作顺序。
 
+桌面应用通过 [`bundled_fonts.rs`](../../../crates/app/oxideterm-gpui-app/src/bundled_fonts.rs)（`crates/app/oxideterm-gpui-app/resources/fonts/JetBrainsMono/`）内嵌经过子集化的 `JetBrainsMono NF` 字体族。Meslo 不再随包内嵌；如需针对它进行测试，请在宿主机操作系统中自行安装。
+
 ### 在 Windows 上放置 ConPTY 运行时
 
 [PTY 加载器](../../../crates/terminal/oxideterm-pty/src/tty/windows/conpty.rs)在可执行文件旁查找 `resources/conpty`，不会从 `PATH` 任意加载 DLL。安装包和便携包会自动放置此资源。标准 x64 开发构建使用：
@@ -61,4 +63,4 @@ ARM64 使用 `aarch64-pc-windows-msvc`。指定 Cargo `--target` 或使用 relea
 
 ## 隔离开发数据
 
-使用临时测试夹具目录和合成凭据。不要把正在使用的连接目录、秘密存储或终端记录复制到仓库。若本地改动不涉及代码或依赖，直接验证改动的文档、语言包或脚本，无需重新构建 Rust。
+使用临时测试夹具目录和合成凭据。不要把正在使用的连接目录、秘密存储或终端记录复制到仓库。若本地改动不涉及代码或依赖，或执行零编译静态检查（如 [`audit_ui.py`](../../../scripts/quality/audit_ui.py)、[`audit_i18n.py`](../../../scripts/quality/audit_i18n.py) 和 [`audit_tests.py`](../../../scripts/quality/audit_tests.py)），直接验证改动的文档、语言包、UI 规则或脚本即可，无需重新构建 Rust。

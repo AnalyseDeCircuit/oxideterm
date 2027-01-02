@@ -1,8 +1,8 @@
-# 主机工具：容器与 Redis
+# 主机工具：监控、复用器、容器与 Redis
 
 [English](../host-tools.md)
 
-主机工具在所选本地主机或活动 SSH 连接上执行操作。从该主机解析容器守护进程地址；Redis 的回环地址也指那台主机。排查功能可用性或执行修改前，先核对所选主机。
+主机工具在所选本地主机或活动 SSH 连接上执行操作。从该主机解析容器守护进程地址；Redis 的回环地址也指那台主机。排查功能可用性或执行修改前，先核对所选主机。右侧主机工具导航栏（[`rail.rs`](../../../crates/connection/oxideterm-gpui-host-tools/src/rail.rs)）将 12 项工具划分为监控 / 运维 / 工具分组，支持悬停固定、真正隐藏与自定义分组，不改变工具所有权或后端订阅。
 
 ## 所有权与采集
 
@@ -12,7 +12,20 @@
 | 功能 | [`HostToolsEntity`](../../../crates/connection/oxideterm-gpui-host-tools/src/entity.rs)、[生命周期](../../../crates/connection/oxideterm-gpui-host-tools/src/lifecycle.rs)、[投递](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs) | 主机选择、面板状态、对话框、有界的请求和投递、取消与局部刷新 |
 | 运行时桥接 | [采集约定](../../../crates/connection/oxideterm-gpui-host-tools/src/bridge.rs)、[桌面命令目标](../../../crates/connection/oxideterm-gpui-host-tools/src/exec.rs)、[工作区挂载](../../../crates/app/oxideterm-gpui-app/src/workspace/root/init.rs) | 通过本地子进程或指定 SSH 连接采集命令输出；共享连接与窗口集成仍由工作区负责 |
 
-采集应绑定主机，并限制时间和输出量。生成的命令在本地进程或独立的 [SSH 命令通道](ssh-command-channels.md)中运行，不依赖用户的交互式 Shell。所有者结束时取消采集，不要断开共享节点。直接打开容器终端是另一项明确操作。请求应携带主机标识，主机、实例或端点已经切换时，拒绝旧结果。例如切换主机会清空原有容器清单及操作对话框，并取消旧主机上的发现探测。
+采集应绑定主机，并限制时间和输出量。生成的命令在本地进程或独立的 [SSH 命令通道](ssh-command-channels.md)中运行，不依赖用户的交互式 Shell。容器、日志、软件包、端口与服务等大规模探测使用[有界流式运行器](../../../crates/connection/oxideterm-connection-monitor/src/bounded.rs)，让标准输出直接流式进入记录读取器，同时限制诊断输出与退出状态上限。所有者结束时取消采集，不要断开共享节点。直接打开容器终端是另一项明确操作。请求应携带主机标识，主机、实例或端点已经切换时，拒绝旧结果。例如切换主机会清空原有容器清单及操作对话框，并取消旧主机上的发现探测。
+
+## 主机监控、快捷监控与共享采样
+
+- **主机监控与 SSH 快捷监控：** 重新设计的[主机监控面板](../../../crates/connection/oxideterm-gpui-host-tools/src/health/monitor.rs)使用齐平细线分区呈现架构/RTT 徽章、CPU/内存迷你折线图、每核心网格、双序列网络图、存储/GPU 卡片以及比例进程条。终端栏中嵌入了按主机作用域划分的[快捷监控](../../../crates/connection/oxideterm-gpui-host-tools/src/entity/quick_monitor.rs)，通过 [`host_tools_bridge.rs`](../../../crates/app/oxideterm-gpui-app/src/workspace/connection_monitor/host_tools_bridge.rs) 桥接，共用同一套连接级采样器与采样间隔配置。
+- **共享采样与虚拟化面板：** `profiler_registry` 在各主机工具面板与[拓扑图](../../../crates/connection/oxideterm-gpui-host-tools/src/topology/graph.rs)之间共享实时系统采样（拓扑图会缓存画布布局并剔除视口外的卡片与连线）。服务清单在 [`health/services.rs`](../../../crates/connection/oxideterm-gpui-host-tools/src/health/services.rs) 与 [`health/logs.rs`](../../../crates/connection/oxideterm-gpui-host-tools/src/health/logs.rs) 中按 ID 合并 systemd/service 单元，并使用虚拟化快照与日志视图。
+
+## 按用户 `sudo` 切换复用器（Tmux、Zellij、Herdr）
+
+[复用器面板](../../../crates/connection/oxideterm-gpui-host-tools/src/multiplexer.rs)与[用户切换控制器](../../../crates/connection/oxideterm-gpui-host-tools/src/entity/mux_user.rs)基于 [`mux_user.rs`](../../../crates/connection/oxideterm-connection-monitor/src/mux_user.rs) 支持通过 `sudo` 查看并附加其他用户的 Tmux、Zellij 与 Herdr 会话：
+
+- 用户名先经 `validate_mux_sudo_user`（与 SFTP 的 `validate_sudo_user` 边界一致）校验，再由 `wrap_mux_sudo_command` 包装为 `env LC_ALL=C sudo -n -H -u <user>` 或 `sudo -S`。
+- 非交互式采集优先尝试免密或已缓存的 `sudo -n`，并在回退到独立的按用户 [sudo 密码对话框](../../../crates/connection/oxideterm-gpui-host-tools/src/dialogs/sudo.rs)前重新校验已保存凭据。密码仅作为 `Zeroizing` 标准输入载荷（`mux_sudo_stdin_payload`）经由 `capture_host_input` 传递，绝不经过命令行参数或 PTY；交互式终端附加使用 `wrap_mux_sudo_terminal_command`，由 `sudo` 直接在用户的 PTY 上提示认证。
+- 按用户 `sudo` 切换的作用域严格限定在主机工具的复用器面板内；OxideSens / AI 终端与主机工具始终绑定 SSH 登录账号，绝不继承面板所选的提权用户。
 
 ## 容器引擎、实例与操作
 
@@ -25,7 +38,7 @@
 | `nerdctl` | 实际列出容器以确认 containerd 可达；发现不带额外配置的 CLI，并探测查看清单、磁盘用量、导入和导出等可选子命令。不要仅凭类似 Docker 的语法或输出的客户端版本推断支持情况。 |
 | WSL 容器 CLI（`wslc`） | 作为 CLI 实例发现。使用自己的输出格式和命令动词；没有守护进程套接字与 TCP 切换、Pod、镜像仓库认证标签页或暂停与恢复。 |
 
-根据[引擎能力](../../../crates/connection/oxideterm-connection-monitor/src/container/engine.rs)与所选实例的发现结果启用操作。引号处理、参数标志和平台适配保留在[命令构建器](../../../crates/connection/oxideterm-connection-monitor/src/container/command.rs)，清单规范化放在[快照解析](../../../crates/connection/oxideterm-connection-monitor/src/container/parse.rs)，交互式执行、日志和传输的启动放在[终端命令构建器](../../../crates/connection/oxideterm-connection-monitor/src/container/terminal.rs)。确认破坏性操作时，绑定发起操作的主机与实例，保留请求的确切范围，例如仅清理悬空镜像，还是清理全部未使用镜像。不要复用对另一个实例的确认。
+根据[引擎能力](../../../crates/connection/oxideterm-connection-monitor/src/container/engine.rs)与所选实例的发现结果启用操作。引号处理、参数标志和平台适配保留在[命令构建器](../../../crates/connection/oxideterm-connection-monitor/src/container/command.rs)，清单规范化放在[快照解析](../../../crates/connection/oxideterm-connection-monitor/src/container/parse.rs)，交互式执行、日志和传输的启动放在[终端命令构建器](../../../crates/connection/oxideterm-connection-monitor/src/container/terminal.rs)。容器清单通过共享虚拟列表（`tauri_virtual_list`）渲染，[`oxideterm-docker/src/list.rs`](../../../crates/connection/oxideterm-docker/src/list.rs) 中的 Kubernetes Pod/命名空间列表采用分页 API 响应（`limit(256)` 配合 `continue_` 游标），避免拉取无界集群全量数据。确认破坏性操作时，绑定发起操作的主机与实例，保留请求的确切范围，例如仅清理悬空镜像，还是清理全部未使用镜像。不要复用对另一个实例的确认。
 
 如果某个引擎未出现，分别检查所选主机上的 CLI 是否可用、守护进程是否可达、上下文和权限是否正确，以及是否只有某项可选操作缺失。一个引擎能成功取回清单，不代表另一个引擎受到支持。
 

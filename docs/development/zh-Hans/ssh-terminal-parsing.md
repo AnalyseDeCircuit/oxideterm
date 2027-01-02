@@ -10,11 +10,18 @@
 | --- | --- |
 | 实际传输与终端租约 | [SSH 连接注册表与路由](runtime-ownership.md)；[SSH 传输](../../../crates/connection/oxideterm-ssh/src/transport.rs)按序发布原始数据块。 |
 | 启动、控制与取消 | [`SshPtySession` 后台任务](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs)负责把操作按序执行；[`SshPtyCore`](../../../crates/terminal/oxideterm-terminal/src/session/ssh_pty.rs)持有启动状态、消费者、接收器和消费了一部分的输出。 |
-| 字节流协议与显示 | [`SshParser`](../../../crates/terminal/oxideterm-terminal/src/session/ssh_parser.rs)驱动解码、modem/trzsz、VT 处理器、私有 OSC 过滤、图形、触发器、提示和 tmux。 |
+| 字节流协议与显示 | [`SshParser`](../../../crates/terminal/oxideterm-terminal/src/session/ssh_parser.rs)驱动解码、modem/trzsz、OxideTerm 自研批量字节解析器（经由 [`oxideterm-terminal-engine`](../../../crates/terminal/oxideterm-terminal-engine/src/lib.rs) 调用 [`TerminalParser` / `ByteParser`](../../../crates/terminal/oxideterm-terminal-engine/core/src/parser.rs)）、私有 OSC 过滤、图形、触发器、提示和 tmux。 |
 | 录制交付 | [录制输出路径](../../../crates/terminal/oxideterm-terminal/src/recording_output.rs)独立于绘制处理录制压力。 |
 | 快照与显示 | [后台任务的快照接口](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs)同时采集网格、图形、模式与选区；[终端前端](../../../crates/terminal/oxideterm-gpui-terminal/src/app.rs)负责交互、提示和绘制决策。 |
 
 传输可以批量交付，但会保留原始字节。modem 与 trzsz 在文本转换前收到这些字节；只有文本路径会缓存不完整的 UTF-8。若传输 CRC 的末尾看起来像未完成的 UTF-8 序列，它仍须立即到达传输消费者，不能等下一包。录制会过滤私有 OSC 内容，并且只在消费者请求时发布输出事件。
+
+工作区已停用外部 `vte` 和 `vt100` crate，统一改用 [`oxideterm-terminal-engine-core`](../../../crates/terminal/oxideterm-terminal-engine/core/src/parser.rs) 中的自研批量字节解析器（契约见 [`PARSER_CONTRACT.md`](../../../crates/terminal/oxideterm-terminal-engine/PARSER_CONTRACT.md)，并与 Mosh 共享）。连续的普通字符与 SGR 区间按批处理，避免逐字节开销，空闲的同步输出缓冲区也可在突发输出间隙释放。
+
+- **惰性行、ASCII 回滚历史与写入时间戳：** [`grid/row.rs`](../../../crates/terminal/oxideterm-terminal-engine/core/src/grid/row.rs) 与 [`history/text.rs`](../../../crates/terminal/oxideterm-terminal-engine/core/src/history/text.rs) 保持屏幕行与压缩历史行的紧凑表示，只读访问时不物化空白行，为未变更的纯 ASCII 回滚历史走快速路径（`plain_ascii` / `ascii_prefix`），并通过同步的线程局部 `OutputBatch` 时钟为行打上本地毫秒级写入时间戳，使空闲或仅含控制序列的批次无需读取系统挂钟。
+- **命令大纲与无 Shell 集成的边界推断：** [`oxideterm-terminal-lens`](../../../crates/terminal/oxideterm-terminal-lens/src/lib.rs) 负责命令族解析与可切换的[命令大纲](../../../crates/terminal/oxideterm-gpui-terminal/src/app/command_outline.rs)。当缺少 Shell 集成（`OSC 133`/`633`）时，[`shell_integration/inference.rs`](../../../crates/terminal/oxideterm-terminal/src/shell_integration/inference.rs) 通过匹配经核验的网格回显（`LiteralEcho`）提供可选的命令边界推断与折叠，不保留原始按键记录。
+- **OSC 界面能力：** 按 [`CONTROL_SEQUENCES.md`](../../../crates/terminal/oxideterm-terminal-engine/CONTROL_SEQUENCES.md) 规范，解析器与前端支持 `OSC 7501` 和 `OSC 9;4` 任务/进度活动胶囊（程序未发送 `7501` 时回退到 `OSC 133`/`633` 的 C/D 标记）、仅限手动打开的本地 PTY 使用的 `OSC 7577` 令牌核验程序恢复（[`resume.rs`](../../../crates/terminal/oxideterm-terminal/src/resume.rs)）、`OSC 8` 超链接悬停预览、`OSC 3008` 纯展示上下文胶囊（上限 32 层），以及带限流的 `OSC 9` / `99` / `777` 后台标签页高亮与通知。
+- **统一键盘协议与 tmux 隔离：** Kitty 键盘协议、CSI-u 与 Win32 输入模式在 [`app/interactions.rs`](../../../crates/terminal/oxideterm-gpui-terminal/src/app/interactions.rs) 中共用统一的按键路由与编码路径，并以 DEC 备用屏焦点交接替代手动维护的 TUI 白名单。tmux 控制模式按窗格隔离状态、延迟隐藏窗格的捕获、恢复外层焦点，并通过 [`tmux/recording.rs`](../../../crates/terminal/oxideterm-terminal/src/tmux/recording.rs) 将合成后的增量屏幕行与图形放置记录为常规 cast 录制输出，而非原始 tmux 控制流量。
 
 调整尺寸、切换编码、录制或清屏等影响解析的控制请求，在获准入队时记录输出发布序号。后台任务必须先消费到该序号为止的有限前缀，再应用变更；如果一个数据块已读取一部分，也要处理其余所有分片。字节流持续到来不会改变已经记录的边界。启动前的控制请求在解析启动输出之前应用。延迟启动 Shell 和连接后输入仍须满足各自的布局和 Shell 启动前置条件。
 
