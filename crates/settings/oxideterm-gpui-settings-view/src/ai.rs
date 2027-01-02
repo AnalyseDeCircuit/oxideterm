@@ -574,14 +574,16 @@ pub fn settings_ai_tool_policy_group(
                 )
                 .child(div().flex_none().child(control)),
         )
-        .child(
-            div()
-                .mt(px(4.0))
-                .text_size(px(tokens.metrics.ui_text_xs))
-                .line_height(px(18.0))
-                .text_color(rgb(tokens.ui.text_muted))
-                .child(description),
-        )
+        .when(!description.is_empty(), |group| {
+            group.child(
+                div()
+                    .mt(px(4.0))
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .line_height(px(18.0))
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .child(description),
+            )
+        })
         .child(
             div()
                 .mt(px(6.0))

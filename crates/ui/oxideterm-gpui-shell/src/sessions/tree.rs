@@ -175,6 +175,7 @@ pub fn node_hover_action_button(
     let hover_bg = oxideterm_gpui_ui::control_soft_hover_color(tokens);
     div()
         .id(id)
+        .group("session-hover-action-btn")
         .size(px(18.0))
         .flex_none()
         .flex()
@@ -195,9 +196,16 @@ pub fn node_hover_action_button(
             )
         })
         .cursor_pointer()
-        .text_color(rgb(theme.text_muted))
-        .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text_heading)))
-        .child(svg().path(icon.path()).size(px(12.0)))
+        .hover(move |style| style.bg(hover_bg))
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(12.0))
+                .text_color(rgb(theme.text_muted))
+                .group_hover("session-hover-action-btn", move |style| {
+                    style.text_color(rgb(theme.text_heading))
+                }),
+        )
         .on_mouse_down(MouseButton::Left, on_press)
         .on_click(|_, _, cx| cx.stop_propagation())
         .into_any_element()

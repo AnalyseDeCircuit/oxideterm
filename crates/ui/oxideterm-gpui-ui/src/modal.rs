@@ -518,6 +518,7 @@ pub fn dialog_footer(tokens: &ThemeTokens) -> Div {
     let theme = tokens.ui;
     let modern = tokens.is_modern_shell();
     div()
+        .flex_none()
         .h(px(tokens.metrics.modal_footer_height))
         .px(px(tokens.metrics.modal_footer_padding_x))
         .flex()

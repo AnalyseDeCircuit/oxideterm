@@ -409,33 +409,47 @@ impl McpSettingsPage<'_> {
 
     fn approval_mode_segmented_picker<F>(
         &self,
+        id: &'static str,
         current: ClientApprovalMode,
         on_select: impl Fn(ClientApprovalMode) -> F,
     ) -> AnyElement
     where
         F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     {
-        let mut picker = div().flex().flex_wrap().gap(px(4.0));
-        for (value, label) in [
+        let entries = [
             (
                 ClientApprovalMode::Standard,
-                "settings_view.network.client_mode_standard",
+                self.i18n.t("settings_view.network.client_mode_standard"),
             ),
             (
                 ClientApprovalMode::Unattended,
-                "settings_view.network.client_mode_full",
+                self.i18n.t("settings_view.network.client_mode_full"),
             ),
-        ] {
-            picker = picker.child(
-                oxideterm_gpui_ui::segmented_control_item(
-                    &self.tokens,
-                    self.i18n.t(label),
-                    current == value,
-                )
-                .on_mouse_down(MouseButton::Left, on_select(value)),
-            );
-        }
-        picker.into_any_element()
+        ];
+        let active_index = usize::from(current == ClientApprovalMode::Unattended);
+        let width = oxideterm_gpui_ui::estimate_segmented_control_width(
+            &self.tokens,
+            176.0,
+            280.0,
+            false,
+            entries.iter().map(|(_, label)| (label.as_str(), None)),
+        );
+        let items = entries
+            .into_iter()
+            .map(|(value, label)| {
+                oxideterm_gpui_ui::segmented_control_item(&self.tokens, label, current == value)
+                    .on_mouse_down(MouseButton::Left, on_select(value))
+                    .into_any_element()
+            })
+            .collect();
+        oxideterm_gpui_ui::segmented_control(
+            &self.tokens,
+            id,
+            oxideterm_gpui_ui::SegmentedControlOptions::new(active_index, active_index, 2)
+                .compact(width),
+            items,
+        )
+        .into_any_element()
     }
 
     fn public_mcp_create_client_controls(&self, cx: &App) -> AnyElement {
@@ -448,7 +462,9 @@ impl McpSettingsPage<'_> {
             cx,
         );
         let mode_picker =
-            self.approval_mode_segmented_picker(mode, |value| self.select_mode(value));
+            self.approval_mode_segmented_picker("mcp-new-client-approval-mode", mode, |value| {
+                self.select_mode(value)
+            });
         div()
             .w_full()
             .min_w_0()
@@ -1081,19 +1097,69 @@ impl McpSettingsPage<'_> {
         } else {
             "settings_view.network.enable_client"
         };
-        let editor_mode_picker = self
-            .approval_mode_segmented_picker(client.approval_mode, |mode| {
-                self.press(McpSettingsRequest::SetMode(id.clone(), mode))
-            });
+        let editor_mode_picker = self.approval_mode_segmented_picker(
+            "mcp-edit-client-approval-mode",
+            client.approval_mode,
+            |mode| self.press(McpSettingsRequest::SetMode(id.clone(), mode)),
+        );
 
-        let mut families = div().w_full().min_w_0().flex().flex_wrap();
+        let group_border = oxideterm_gpui_ui::control_border_color(&self.tokens);
+        let group_bg = oxideterm_gpui_ui::control_soft_fill_color(&self.tokens);
+        let row_divider = oxideterm_gpui_ui::hairline_divider_color(&self.tokens, false);
+        let mut families = div().w_full().min_w_0().flex().flex_wrap().gap(px(12.0));
         for (title_key, groups) in public_mcp_permission_sections() {
             let selected = groups
                 .iter()
                 .filter(|group| client.tool_groups.contains(group))
                 .count();
-            let mut items = Vec::new();
-            for &tool_group in groups {
+            let mut card = div()
+                .flex_grow(1.0)
+                .flex_basis(px(260.0))
+                .min_w(px(240.0))
+                .max_w_full()
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(group_border)
+                .bg(group_bg)
+                .px(px(12.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .pb(px(8.0))
+                        .mb(px(2.0))
+                        .border_b_1()
+                        .border_color(row_divider)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(self.tokens.ui.text_heading))
+                                .child(self.i18n.t(title_key)),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(oxideterm_gpui_ui::control_soft_hover_color(&self.tokens))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(format!("{selected}/{}", groups.len())),
+                        ),
+                );
+            let total_rows = groups.len();
+            for (row_idx, &tool_group) in groups.iter().enumerate() {
                 let checked = client.tool_groups.contains(&tool_group);
                 let client_ref = client.client_ref.clone();
                 let control = checkbox(
@@ -1107,38 +1173,37 @@ impl McpSettingsPage<'_> {
                     self.press(McpSettingsRequest::SetToolGroup(
                         client_ref, tool_group, !checked,
                     )),
-                )
-                .into_any_element();
-                items.push(settings_ai_tool_policy_item(
-                    &self.tokens,
-                    self.i18n.t(public_mcp_tool_group_label_key(tool_group)),
-                    control,
-                ));
-            }
-            families = families.child(
-                div()
-                    .flex_basis(gpui::relative(0.5))
-                    .flex_grow(1.0)
-                    .min_w(px(280.0))
-                    .max_w_full()
-                    .pr(px(12.0))
-                    .pb(px(12.0))
-                    .child(settings_ai_tool_policy_group(
-                        &self.tokens,
-                        self.i18n.t(title_key),
-                        String::new(),
+                );
+                card =
+                    card.child(
                         div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .py(px(6.0))
+                            .when(row_idx + 1 < total_rows, |row| {
+                                row.border_b_1().border_color(row_divider)
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
                             .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(format!("{selected}/{}", groups.len()))
-                            .into_any_element(),
-                        items,
-                    )),
-            );
+                            .line_height(px(18.0))
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(
+                                div().min_w(px(0.0)).flex_1().truncate().child(
+                                    self.i18n.t(public_mcp_tool_group_label_key(tool_group)),
+                                ),
+                            )
+                            .child(div().flex_none().child(control)),
+                    );
+            }
+            families = families.child(card);
         }
 
         let body_content = div()
             .w_full()
+            .flex_none()
             .min_w(px(0.0))
             .flex()
             .flex_col()
@@ -1223,18 +1288,31 @@ impl McpSettingsPage<'_> {
                 self.i18n.t("settings_view.network.external_clients_hint"),
             )))
             .child(
-                oxideterm_gpui_ui::modal::modal_body(&self.tokens)
-                    .id("public-mcp-client-editor-body")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
                     .min_w(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(self.scroll)
-                    .vertical_scrollbar(self.scroll)
-                    .child(body_content),
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(
+                        oxideterm_gpui_ui::modal::modal_body(&self.tokens)
+                            .id("public-mcp-client-editor-body")
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .w_full()
+                            .overflow_y_scroll()
+                            .track_scroll(self.scroll)
+                            .child(body_content),
+                    )
+                    .vertical_scrollbar(self.scroll),
             )
             .child(
                 dialog_footer(&self.tokens)
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
                     .child(self.workspace_toolbar_action_button(
                         self.i18n.t(toggle_key),
                         None,
@@ -1287,7 +1365,7 @@ impl McpSettingsPage<'_> {
             .child(oxideterm_gpui_ui::modal::dialog_enter(
                 &self.tokens,
                 "settings-mcp-client-dialog",
-                dialog,
+                oxideterm_gpui_ui::modal::overlay_content_boundary(dialog),
             ))
             .into_any_element()
     }

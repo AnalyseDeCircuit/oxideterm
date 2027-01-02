@@ -272,7 +272,6 @@ impl HighlightPage<'_> {
             .max_h(px(720.0))
             .min_h(px(0.0))
             .overflow_hidden()
-            .flex_1()
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -280,7 +279,7 @@ impl HighlightPage<'_> {
             })
             .child(
                 dialog_header(&self.tokens)
-                    .flex_shrink_0()
+                    .flex_none()
                     .child(dialog_title(&self.tokens, scheme.name.clone()))
                     .child(dialog_description(
                         &self.tokens,
@@ -290,12 +289,15 @@ impl HighlightPage<'_> {
             )
             .child(
                 div()
-                    .flex_shrink_0()
+                    .flex_none()
                     .w_full()
                     .px(px(20.0))
                     .py(px(12.0))
                     .border_b_1()
-                    .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                    .border_color(oxideterm_gpui_ui::hairline_divider_color(
+                        &self.tokens,
+                        false,
+                    ))
                     .child(self.semantic_scheme_preview(&semantic_scheme)),
             )
             .child(
@@ -303,25 +305,27 @@ impl HighlightPage<'_> {
                     .relative()
                     .flex_1()
                     .min_h(px(0.0))
+                    .min_w(px(0.0))
                     .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
                     .child(
-                        div()
+                        oxideterm_gpui_ui::modal::modal_body(&self.tokens)
                             .id("semantic-scheme-editor-modal-scroll")
-                            .size_full()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .w_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.state.semantic_scroll)
-                            .px(px(20.0))
-                            .py(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.0))
                             .child(self.semantic_scheme_editor(scheme, cx)),
                     )
                     .vertical_scrollbar(&self.state.semantic_scroll),
             )
             .child(
                 dialog_footer(&self.tokens)
-                    .flex_shrink_0()
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
                     .justify_end()
                     .child(self.workspace_toolbar_action_button(
                         self.i18n.t("settings_view.terminal.command_specs_close"),
@@ -370,7 +374,6 @@ impl HighlightPage<'_> {
             .max_h(px(720.0))
             .min_h(px(0.0))
             .overflow_hidden()
-            .flex_1()
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -378,7 +381,7 @@ impl HighlightPage<'_> {
             })
             .child(
                 dialog_header(&self.tokens)
-                    .flex_shrink_0()
+                    .flex_none()
                     .child(dialog_title(&self.tokens, title))
                     .child(dialog_description(
                         &self.tokens,
@@ -391,18 +394,20 @@ impl HighlightPage<'_> {
                     .relative()
                     .flex_1()
                     .min_h(px(0.0))
+                    .min_w(px(0.0))
                     .w_full()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
                     .child(
-                        div()
+                        oxideterm_gpui_ui::modal::modal_body(&self.tokens)
                             .id("highlight-rule-editor-modal-scroll")
-                            .size_full()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .w_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.state.rule_scroll)
-                            .px(px(20.0))
-                            .py(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.0))
                             .child(self.highlight_rule_form(index, rule, cx))
                             .child(self.card_separator())
                             .child(self.highlight_preview(std::slice::from_ref(rule))),
@@ -411,7 +416,7 @@ impl HighlightPage<'_> {
             )
             .child(
                 dialog_footer(&self.tokens)
-                    .flex_shrink_0()
+                    .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
                     .justify_end()
                     .child(self.workspace_toolbar_action_button(
                         self.i18n.t("settings_view.terminal.command_specs_close"),
@@ -728,8 +733,8 @@ impl HighlightPage<'_> {
             .w_full()
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+            .border_color(oxideterm_gpui_ui::control_border_color(&self.tokens))
+            .bg(oxideterm_gpui_ui::control_soft_fill_color(&self.tokens))
             .p(px(12.0))
             .flex()
             .flex_row()
@@ -811,6 +816,7 @@ impl HighlightPage<'_> {
 
         div()
             .w_full()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(16.0))
