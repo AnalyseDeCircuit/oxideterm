@@ -7937,6 +7937,7 @@ name = "oxideterm-gpui-command-sender"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "oxideterm-editor-syntax",
  "oxideterm-environment",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-ui",

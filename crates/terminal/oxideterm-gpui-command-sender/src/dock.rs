@@ -359,7 +359,9 @@ impl SenderLayout {
                 modern || panel_height < TERMINAL_SENDER_MIN_HEIGHT,
                 |panel| panel.overflow_hidden(),
             )
-            .when(modern, |panel| panel.rounded_b(px(inner_radius)))
+            .when(modern, |panel| {
+                panel.rounded_b(px(inner_radius)).clip_rounded()
+            })
             .flex_none()
             .h(px(panel_height))
             .min_h(px(0.0))

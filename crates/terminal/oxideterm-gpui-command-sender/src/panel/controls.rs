@@ -1,9 +1,31 @@
 use super::*;
+use oxideterm_editor_syntax::LanguageId;
+use oxideterm_gpui_editor::EditorLanguagePlugins;
+
+const BUILTIN_SENDER_SYNTAX_LANGUAGES: &[LanguageId] = &[
+    LanguageId::Bash,
+    LanguageId::Zsh,
+    LanguageId::Fish,
+    LanguageId::Powershell,
+    LanguageId::Python,
+    LanguageId::Sql,
+    LanguageId::Json,
+    LanguageId::Yaml,
+    LanguageId::Toml,
+    LanguageId::Lua,
+    LanguageId::Dockerfile,
+    LanguageId::Make,
+    LanguageId::CMake,
+    LanguageId::Diff,
+    LanguageId::Markdown,
+];
+
 impl ExpandedView {
     pub(super) fn render_terminal_command_sender_controls(
         &self,
         snapshot: &TerminalCommandSenderDocumentSnapshot,
         targets: &[(PaneId, String)],
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sender_id = snapshot.id;
@@ -69,7 +91,12 @@ impl ExpandedView {
                     });
                 },
                 cx,
-            ));
+            ))
+            .when(
+                !cfg!(target_family = "wasm")
+                    && snapshot.input_mode == TerminalSenderInputMode::Text,
+                |row| row.child(self.render_terminal_sender_syntax_control(snapshot, window, cx)),
+            );
 
         let target_context = (snapshot.target_scope == TerminalCommandSenderTargetScope::Current)
             .then(|| {
@@ -257,7 +284,7 @@ impl ExpandedView {
             .h_full()
             .px(px(10.0))
             .rounded(px(if modern {
-                6.0
+                oxideterm_theme::UiRadii::modern_concentric(self.frame.tokens.radii.md, 2.0)
             } else {
                 (self.frame.tokens.radii.sm - 1.0).max(2.0)
             }))
@@ -312,6 +339,10 @@ impl ExpandedView {
                             this.terminal_command_sender.update(cx, |sender, cx| {
                                 sender.set_input_mode(sender_id, mode, cx);
                             });
+                            if mode != TerminalSenderInputMode::Text && this.syntax_menu_open {
+                                this.syntax_menu_open = false;
+                                cx.notify();
+                            }
                             cx.stop_propagation();
                         }),
                     )
@@ -513,6 +544,184 @@ impl ExpandedView {
             .into_any_element()
     }
 
+    fn render_terminal_sender_syntax_control(
+        &self,
+        snapshot: &TerminalCommandSenderDocumentSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sender_id = snapshot.id;
+        let tokens = self.frame.tokens;
+        let theme = tokens.ui;
+        let modern = tokens.is_modern_shell();
+        let divider = if modern {
+            oxideterm_gpui_ui::hairline_divider_color(&tokens, self.frame.has_background)
+        } else {
+            self.frame.divider
+        };
+        let hover_bg = if modern {
+            oxideterm_gpui_ui::control_soft_hover_color(&tokens)
+        } else {
+            rgb(theme.bg_hover)
+        };
+        let plain_label = self.i18n.t("terminal.session_log.mode_plain");
+        let current_label = snapshot
+            .syntax_language
+            .as_ref()
+            .map(|language| EditorLanguagePlugins::language_display_name(language, cx))
+            .unwrap_or_else(|| plain_label.clone());
+        let was_open = self.syntax_menu_open;
+        let trigger = div()
+            .id("terminal-sender-syntax-trigger")
+            .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
+            .px(px(8.0))
+            .rounded(px(if modern {
+                tokens.radii.md
+            } else {
+                tokens.radii.sm
+            }))
+            .border_1()
+            .border_color(if was_open {
+                rgb(theme.accent)
+            } else if modern {
+                oxideterm_gpui_ui::control_border_color(&tokens)
+            } else {
+                divider
+            })
+            .bg(if modern {
+                oxideterm_gpui_ui::control_field_fill_color(&tokens)
+            } else {
+                rgba((theme.bg_sunken << 8) | 0xa6)
+            })
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .track_focus(&self.syntax_menu_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.syntax_menu_open && event.keystroke.key == "escape" {
+                    this.syntax_menu_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if !was_open {
+                        this.syntax_menu_open = true;
+                        window.focus(&this.syntax_menu_focus, cx);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .child(Self::render_lucide_icon(
+                LucideIcon::Code,
+                12.0,
+                rgb(if snapshot.syntax_language.is_some() {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                }),
+            ))
+            .child(
+                div()
+                    .max_w(px(110.0))
+                    .truncate()
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text))
+                    .child(current_label),
+            )
+            .child(Self::render_lucide_icon(
+                LucideIcon::ChevronDown,
+                11.0,
+                rgb(theme.text_muted),
+            ));
+
+        let popup = was_open.then(|| {
+            let max_height = (f32::from(window.viewport_size().height) - 16.0).min(240.0);
+            let mut options: Vec<(Option<LanguageId>, String)> =
+                Vec::with_capacity(1 + BUILTIN_SENDER_SYNTAX_LANGUAGES.len());
+            options.push((None, plain_label));
+            for language in BUILTIN_SENDER_SYNTAX_LANGUAGES {
+                options.push((Some(language.clone()), language.display_name().to_string()));
+            }
+            for (language, label) in EditorLanguagePlugins::available_plugin_languages(cx) {
+                if !options
+                    .iter()
+                    .any(|(existing, _)| existing.as_ref() == Some(&language))
+                {
+                    options.push((Some(language), label));
+                }
+            }
+
+            let mut menu = oxideterm_gpui_ui::select::select_overlay_popup_with_max_height(
+                &tokens, 168.0, max_height,
+            )
+            .id("terminal-sender-syntax-menu")
+            .occlude()
+            .track_scroll(&self.syntax_menu_scroll)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.syntax_menu_open = false;
+                cx.notify();
+            }));
+
+            for (index, (language, label)) in options.into_iter().enumerate() {
+                let selected = snapshot.syntax_language == language;
+                let choice = language;
+                menu = menu.child(
+                    oxideterm_gpui_ui::select::select_option(&tokens, label, selected)
+                        .id(("terminal-sender-syntax-option", index))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.syntax_menu_open = false;
+                                this.terminal_command_sender.update(cx, |sender, cx| {
+                                    sender.set_syntax_language(sender_id, choice.clone(), cx);
+                                });
+                                (this.dispatch)(SenderAction::FocusEditor(sender_id), window, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+
+            div()
+                .absolute()
+                .left_0()
+                .bottom(px(TERMINAL_SENDER_CONTROL_HEIGHT + 4.0))
+                .child(deferred(
+                    anchored()
+                        .anchor(Corner::BottomLeft)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                            &tokens,
+                            "terminal-sender-syntax-menu-enter",
+                            div().child(oxideterm_gpui_ui::modal::overlay_content_boundary(menu)),
+                            4.0,
+                            point(0.0, 1.0),
+                        )),
+                ))
+        });
+
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text_muted))
+                    .child(self.i18n.t("terminal.highlight_override.title")),
+            )
+            .child(div().relative().flex_none().child(trigger).children(popup))
+            .into_any_element()
+    }
+
     fn render_terminal_sender_stepper(
         &self,
         label: String,
@@ -567,6 +776,7 @@ impl ExpandedView {
                     .flex()
                     .items_center()
                     .overflow_hidden()
+                    .clip_rounded()
                     .child(
                         div()
                             .h_full()

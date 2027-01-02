@@ -73,6 +73,9 @@ struct ExpandedView {
     frame: SenderPanelFrame,
     i18n: I18n,
     dispatch: Dispatch,
+    syntax_menu_open: bool,
+    syntax_menu_scroll: ScrollHandle,
+    syntax_menu_focus: FocusHandle,
     _changes: Subscription,
 }
 
@@ -95,6 +98,9 @@ impl RenderOnce for ExpandedSender {
                     frame: frame.take().unwrap(),
                     i18n: i18n.clone(),
                     dispatch: dispatch.clone(),
+                    syntax_menu_open: false,
+                    syntax_menu_scroll: ScrollHandle::new(),
+                    syntax_menu_focus: cx.focus_handle(),
                     _changes: changes,
                 }
             },
@@ -140,8 +146,6 @@ impl Render for ExpandedView {
                     .bg(rgba(
                         (theme.bg_sunken << 8) | if has_background { 0x6b } else { 0xff },
                     ))
-                    .px(px(TERMINAL_SENDER_PANEL_PADDING))
-                    .py(px(8.0))
                     .overflow_hidden()
                     .cursor_text()
                     .capture_any_mouse_down(cx.listener(
@@ -161,7 +165,12 @@ impl Render for ExpandedView {
                     )
                     .child(active.editor.clone())
             })
-            .child(self.render_terminal_command_sender_controls(&active, &self.frame.targets, cx))
+            .child(self.render_terminal_command_sender_controls(
+                &active,
+                &self.frame.targets,
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }

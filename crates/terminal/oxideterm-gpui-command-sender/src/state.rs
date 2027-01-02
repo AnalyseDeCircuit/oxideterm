@@ -13,6 +13,7 @@ use std::{cell::Cell, rc::Rc};
 use web_time::Instant;
 
 use gpui::{AppContext, Context, Entity, Task};
+use oxideterm_editor_syntax::LanguageId;
 use oxideterm_gpui_editor::{
     EditorContextMenuLabels, EditorPresentation, EditorSettings, TextEditorView,
 };
@@ -123,8 +124,29 @@ impl TerminalCommandSenderLayout {
     }
 
     fn editor_presentation(self) -> EditorPresentation {
-        let _ = self;
-        EditorPresentation::Inline
+        match self {
+            Self::Expanded => EditorPresentation::Document,
+            Self::Hidden | Self::Compact => EditorPresentation::Inline,
+        }
+    }
+
+    fn editor_language(
+        self,
+        input_mode: TerminalSenderInputMode,
+        language: Option<LanguageId>,
+    ) -> Option<LanguageId> {
+        match (self, input_mode) {
+            (Self::Expanded, TerminalSenderInputMode::Text) => language,
+            _ => None,
+        }
+    }
+}
+
+fn default_sender_syntax_language() -> Option<LanguageId> {
+    if cfg!(target_family = "wasm") {
+        None
+    } else {
+        Some(LanguageId::Bash)
     }
 }
 
@@ -145,6 +167,7 @@ pub struct TerminalCommandSenderDocumentSnapshot {
     pub id: TerminalCommandSenderId,
     pub editor: Entity<TextEditorView>,
     pub input_mode: TerminalSenderInputMode,
+    pub syntax_language: Option<LanguageId>,
     pub pacing: TerminalSenderPacing,
     pub interval_ms: u64,
     pub repeat_count: u32,
@@ -165,6 +188,7 @@ struct TerminalCommandSenderDocument {
     compact_draft: Zeroizing<String>,
     compact_viewport: TextInputViewport,
     input_mode: TerminalSenderInputMode,
+    syntax_language: Option<LanguageId>,
     pacing: TerminalSenderPacing,
     interval_ms: u64,
     repeat_count: u32,
@@ -187,6 +211,7 @@ impl TerminalCommandSenderDocument {
             id: self.id,
             editor: self.editor.clone(),
             input_mode: self.input_mode,
+            syntax_language: self.syntax_language.clone(),
             pacing: self.pacing,
             interval_ms: self.interval_ms,
             repeat_count: self.repeat_count,
@@ -256,12 +281,16 @@ impl TerminalCommandSenderEntity {
         cx: &mut Context<Self>,
     ) -> Self {
         let first_id = TerminalCommandSenderId(1);
+        let default_language = default_sender_syntax_language();
         let first = Self::new_document(
             first_id,
             tokens,
             &compact_editor_placeholder,
             &editor_context_menu_labels,
             TerminalCommandSenderLayout::Compact.editor_presentation(),
+            default_language.clone(),
+            TerminalCommandSenderLayout::Compact
+                .editor_language(TerminalSenderInputMode::Text, default_language),
             cx,
         );
         Self {
@@ -290,6 +319,8 @@ impl TerminalCommandSenderEntity {
         placeholder: &str,
         context_menu_labels: &EditorContextMenuLabels,
         presentation: EditorPresentation,
+        syntax_language: Option<LanguageId>,
+        editor_language: Option<LanguageId>,
         cx: &mut Context<Self>,
     ) -> TerminalCommandSenderDocument {
         let placeholder = placeholder.to_string();
@@ -300,13 +331,14 @@ impl TerminalCommandSenderEntity {
                 soft_wrap: false,
                 indentation_markers: false,
                 highlight_special_chars: false,
-                highlight_current_line: false,
+                highlight_current_line: true,
                 placeholder: Some(placeholder),
                 ..EditorSettings::default()
             };
             editor.set_settings(settings, cx);
             editor.set_border_visible(false);
             editor.set_presentation(presentation, cx);
+            editor.set_language(editor_language, cx);
             editor.set_context_menu_labels(context_menu_labels);
             editor
         });
@@ -316,6 +348,7 @@ impl TerminalCommandSenderEntity {
             compact_draft: Zeroizing::new(String::new()),
             compact_viewport: TextInputViewport::default(),
             input_mode: TerminalSenderInputMode::Text,
+            syntax_language,
             pacing: TerminalSenderPacing::Line,
             interval_ms: 1_000,
             repeat_count: 1,
@@ -604,6 +637,13 @@ impl TerminalCommandSenderEntity {
     pub fn add_document(&mut self, cx: &mut Context<Self>) -> TerminalCommandSenderId {
         let sender_id = TerminalCommandSenderId(self.next_document_id);
         self.next_document_id = self.next_document_id.wrapping_add(1).max(1);
+        let syntax_language = self
+            .document(self.active_document_id)
+            .map(|document| document.syntax_language.clone())
+            .unwrap_or_else(default_sender_syntax_language);
+        let editor_language = self
+            .layout
+            .editor_language(TerminalSenderInputMode::Text, syntax_language.clone());
         self.documents.push(Self::new_document(
             sender_id,
             self.editor_tokens,
@@ -614,6 +654,8 @@ impl TerminalCommandSenderEntity {
             },
             &self.editor_context_menu_labels,
             self.layout.editor_presentation(),
+            syntax_language,
+            editor_language,
             cx,
         ));
         self.active_document_id = sender_id;
@@ -658,12 +700,39 @@ impl TerminalCommandSenderEntity {
         {
             return;
         }
+        let layout = self.layout;
         if let Some(document) = self.document_mut(sender_id)
             && document.input_mode != mode
         {
             document.input_mode = mode;
             document.failure = None;
+            let language = layout.editor_language(mode, document.syntax_language.clone());
+            let editor = document.editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_language(language, cx);
+            });
             self.dismiss_compact_suggestions();
+            cx.notify();
+        }
+    }
+
+    pub fn set_syntax_language(
+        &mut self,
+        sender_id: TerminalCommandSenderId,
+        syntax_language: Option<LanguageId>,
+        cx: &mut Context<Self>,
+    ) {
+        let layout = self.layout;
+        if let Some(document) = self.document_mut(sender_id)
+            && document.syntax_language != syntax_language
+        {
+            document.syntax_language = syntax_language;
+            let language =
+                layout.editor_language(document.input_mode, document.syntax_language.clone());
+            let editor = document.editor.clone();
+            editor.update(cx, |editor, cx| {
+                editor.set_language(language, cx);
+            });
             cx.notify();
         }
     }
@@ -966,10 +1035,14 @@ impl TerminalCommandSenderEntity {
         } else {
             self.compact_editor_placeholder.clone()
         };
-        let presentation = self.layout.editor_presentation();
+        let layout = self.layout;
+        let presentation = layout.editor_presentation();
         for document in &self.documents {
+            let language =
+                layout.editor_language(document.input_mode, document.syntax_language.clone());
             document.editor.update(cx, |editor, cx| {
                 editor.set_presentation(presentation, cx);
+                editor.set_language(language, cx);
                 editor.set_placeholder(Some(placeholder.clone()), cx);
             });
         }

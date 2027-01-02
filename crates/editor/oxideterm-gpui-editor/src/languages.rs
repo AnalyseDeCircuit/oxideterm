@@ -240,6 +240,34 @@ impl EditorLanguagePlugins {
             state.dismiss_label = dismiss;
         });
     }
+
+    /// Returns currently loaded, non-failed plugin languages sorted by display name.
+    pub fn available_plugin_languages(cx: &App) -> Vec<(LanguageId, String)> {
+        let Some(plugins) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        let mut items: Vec<(LanguageId, String)> = plugins
+            .grammars
+            .iter()
+            .filter(|(_, grammar)| !grammar.failed())
+            .map(|(id, _)| (id.clone(), Self::language_display_name(id, cx)))
+            .collect();
+        items.sort_by(|left, right| {
+            left.1
+                .to_ascii_lowercase()
+                .cmp(&right.1.to_ascii_lowercase())
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        items
+    }
+
+    /// Resolves the UI display name for either a built-in or plugin language.
+    pub fn language_display_name(language: &LanguageId, cx: &App) -> String {
+        cx.try_global::<Self>()
+            .and_then(|plugins| plugins.definitions.get(language))
+            .and_then(|entry| entry.definition.display_name.clone())
+            .unwrap_or_else(|| language.display_name().to_string())
+    }
 }
 
 #[cfg(test)]
