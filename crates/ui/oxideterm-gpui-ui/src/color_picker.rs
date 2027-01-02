@@ -249,12 +249,13 @@ impl RenderOnce for ColorPickerSwatch {
                 .bg(rgb(self.color))
                 .cursor(CursorStyle::PointingHand)
                 .hover(|style| style.border_color(rgb(theme.accent)))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     toggle_state.update(cx, |s, cx| {
                         s.open = !s.open;
                         s.dragging = None;
                         cx.notify();
                     });
+                    window.refresh();
                     cx.stop_propagation();
                 }),
         );
@@ -418,6 +419,7 @@ fn render_color_picker_popover(
                 if let Some(rgb24) = next {
                     sv_down_cb(format_rgb24_hex(rgb24), window, cx);
                 }
+                window.refresh();
                 cx.stop_propagation();
             },
         )
@@ -433,6 +435,7 @@ fn render_color_picker_popover(
                 if let Some(rgb24) = next {
                     sv_move_cb(format_rgb24_hex(rgb24), window, cx);
                 }
+                window.refresh();
                 cx.stop_propagation();
             }
         })
@@ -515,6 +518,7 @@ fn render_color_picker_popover(
                 if let Some(rgb24) = next {
                     hue_down_cb(format_rgb24_hex(rgb24), window, cx);
                 }
+                window.refresh();
                 cx.stop_propagation();
             },
         )
@@ -530,6 +534,7 @@ fn render_color_picker_popover(
                 if let Some(rgb24) = next {
                     hue_move_cb(format_rgb24_hex(rgb24), window, cx);
                 }
+                window.refresh();
                 cx.stop_propagation();
             }
         })
@@ -573,6 +578,7 @@ fn render_color_picker_popover(
                     if let Some(rgb24) = next {
                         preset_cb(format_rgb24_hex(rgb24), window, cx);
                     }
+                    window.refresh();
                     cx.stop_propagation();
                 }),
         );
@@ -623,7 +629,7 @@ fn render_color_picker_popover(
         .on_mouse_up(MouseButton::Left, move |_, _, cx| {
             up_state.update(cx, |s, _| s.dragging = None);
         })
-        .on_mouse_down_out(move |_, _, cx| {
+        .on_mouse_down_out(move |_, window, cx| {
             close_state.update(cx, |s, cx| {
                 if s.open {
                     s.open = false;
@@ -631,6 +637,7 @@ fn render_color_picker_popover(
                     cx.notify();
                 }
             });
+            window.refresh();
         })
         .child(sv_box)
         .child(hue_bar)

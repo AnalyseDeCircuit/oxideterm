@@ -212,22 +212,50 @@ pub enum FileManagerDialog {
 }
 
 pub(super) const BOOKMARK_ICON_OPTIONS: &[(&str, LucideIcon)] = &[
+    // Folders & favorites
     ("folder", LucideIcon::Folder),
+    ("folder-open", LucideIcon::FolderOpen),
+    ("folder-archive", LucideIcon::FolderArchive),
+    ("folder-sync", LucideIcon::FolderSync),
     ("star", LucideIcon::Star),
     ("bookmark", LucideIcon::Bookmark),
     ("home", LucideIcon::Home),
+    ("pin", LucideIcon::Pin),
+    // Dev & engineering
     ("code", LucideIcon::Code2),
+    ("square-code", LucideIcon::SquareCode),
     ("terminal", LucideIcon::Terminal),
-    ("file-text", LucideIcon::FileText),
-    ("image", LucideIcon::Image),
-    ("archive", LucideIcon::Archive),
+    ("braces", LucideIcon::Braces),
+    ("git-fork", LucideIcon::GitFork),
     ("database", LucideIcon::Database),
     ("server", LucideIcon::Server),
+    ("cpu", LucideIcon::Cpu),
+    // Cloud, infra & workspace
+    ("hard-drive", LucideIcon::HardDrive),
+    ("cloud", LucideIcon::Cloud),
+    ("docker", LucideIcon::Docker),
+    ("container", LucideIcon::Container),
+    ("network", LucideIcon::Network),
+    ("monitor", LucideIcon::Monitor),
+    ("layers", LucideIcon::Layers),
     ("package", LucideIcon::Package),
+    // Documents, media & utilities
+    ("file-text", LucideIcon::FileText),
+    ("book-open", LucideIcon::BookOpen),
+    ("image", LucideIcon::Image),
+    ("file-video", LucideIcon::FileVideo),
+    ("file-audio", LucideIcon::FileAudio),
+    ("archive", LucideIcon::Archive),
     ("download", LucideIcon::Download),
     ("lock", LucideIcon::Lock),
-    ("book-open", LucideIcon::BookOpen),
+    ("shield", LucideIcon::Shield),
+    ("key", LucideIcon::Key),
+    ("wrench", LucideIcon::Wrench),
+    ("rocket", LucideIcon::Rocket),
+    ("zap", LucideIcon::Zap),
     ("sparkles", LucideIcon::Sparkles),
+    ("inbox", LucideIcon::Inbox),
+    ("user", LucideIcon::UserRound),
 ];
 
 pub(super) const BOOKMARK_COLOR_PRESETS: &[u32] = &[

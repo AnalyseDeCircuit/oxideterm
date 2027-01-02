@@ -1079,7 +1079,7 @@ impl FileManagerView {
                         .id(SharedString::from(format!(
                             "file-manager-bookmark-icon-{icon_id}"
                         )))
-                        .size(px(32.0))
+                        .size(px(30.0))
                         .rounded(px(chip_radius))
                         .border_1()
                         .border_color(border_color)
@@ -1105,7 +1105,7 @@ impl FileManagerView {
                         )
                         .child(Self::render_lucide_icon(
                             lucide,
-                            15.0,
+                            14.0,
                             rgb(if active {
                                 resolved_color
                             } else {
@@ -1124,7 +1124,7 @@ impl FileManagerView {
                 "file-manager-bookmark-color-picker",
                 &self.tokens,
                 resolved_color,
-                26.0,
+                28.0,
                 chip_radius,
                 move |hex, _window, cx| {
                     let _ = picker_view.update(cx, |this, cx| {
@@ -1139,6 +1139,17 @@ impl FileManagerView {
                     });
                 },
             ))
+            .child(
+                div()
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .bg(file_manager_bg(theme.bg_sunken, has_background))
+                    .font_family(self.mono_font_family.clone())
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_secondary))
+                    .child(oxideterm_gpui_ui::format_rgb24_hex(resolved_color)),
+            )
             .children(BOOKMARK_COLOR_PRESETS.iter().map(|&preset| {
                 let active = parsed_color == Some(preset);
                 let hex = oxideterm_gpui_ui::format_rgb24_hex(preset);
