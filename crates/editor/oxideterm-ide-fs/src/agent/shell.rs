@@ -762,7 +762,10 @@ finally:
                     let path = asset.path().to_path_buf();
                     assert_eq!(std::fs::read(&path).unwrap(), pdf_bytes);
                     drop(asset);
-                    assert!(!path.exists(), "owned temp preview file must be deleted on drop");
+                    assert!(
+                        !path.exists(),
+                        "owned temp preview file must be deleted on drop"
+                    );
                 }
                 other => panic!("expected inline PDF preview, got {other:?}"),
             }

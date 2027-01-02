@@ -231,13 +231,17 @@ fn shell_extra_args_bypass_integration(shell: &ShellInfo) -> bool {
             .iter()
             .any(|arg| matches!(arg.as_str(), "-c" | "--")),
         "fish" => shell.extra_args.iter().any(|arg| {
-            matches!(arg.as_str(), "-c" | "--command" | "-C" | "--init-command" | "--")
-                || arg.starts_with("--command=")
+            matches!(
+                arg.as_str(),
+                "-c" | "--command" | "-C" | "--init-command" | "--"
+            ) || arg.starts_with("--command=")
                 || arg.starts_with("--init-command=")
         }),
         "nu" | "nu.exe" => shell.extra_args.iter().any(|arg| {
-            matches!(arg.as_str(), "-c" | "--commands" | "--config" | "-e" | "--execute" | "--")
-                || arg.starts_with("--commands=")
+            matches!(
+                arg.as_str(),
+                "-c" | "--commands" | "--config" | "-e" | "--execute" | "--"
+            ) || arg.starts_with("--commands=")
                 || arg.starts_with("--config=")
                 || arg.starts_with("--execute=")
         }),

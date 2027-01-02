@@ -332,12 +332,14 @@ impl CatalogView {
                     cx.stop_propagation();
                 }),
             )
-            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    on_key(this, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        on_key(this, window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .into_any_element()
     }
 

@@ -313,33 +313,34 @@ fn compute(
             .syntax
             .as_ref()
             .is_some_and(|syntax| syntax.language_id() == request.language);
-        let change =
-            if !request.reset && same_language && state.version == Some(request.version) {
-                None
-            } else if !request.reset
-                && same_language
-                && state.version == Some(request.base_version)
-                && let Some(edit) = request.edit
-            {
-                Some(state.syntax.as_mut().unwrap().apply_edit_controlled(
-                    text,
-                    edit,
-                    Some(work),
-                )?)
+        let change = if !request.reset && same_language && state.version == Some(request.version) {
+            None
+        } else if !request.reset
+            && same_language
+            && state.version == Some(request.base_version)
+            && let Some(edit) = request.edit
+        {
+            Some(
+                state
+                    .syntax
+                    .as_mut()
+                    .unwrap()
+                    .apply_edit_controlled(text, edit, Some(work))?,
+            )
+        } else {
+            // A full parse cannot reuse the old tree or its owner-bound indexes.
+            // Release them on this worker before allocating the replacement state.
+            *state = SyntaxState::default();
+            state.syntax = Some(if let Some(grammar) = &request.grammar {
+                SyntaxSession::parse_plugin(grammar, text, Some(work))?
             } else {
-                // A full parse cannot reuse the old tree or its owner-bound indexes.
-                // Release them on this worker before allocating the replacement state.
-                *state = SyntaxState::default();
-                state.syntax = Some(if let Some(grammar) = &request.grammar {
-                    SyntaxSession::parse_plugin(grammar, text, Some(work))?
-                } else {
-                    let mut session =
-                        SyntaxSession::parse_controlled(request.language.clone(), text, Some(work))?;
-                    session.set_embedded_grammars(request.embedded_grammars.clone());
-                    session
-                });
-                None
-            };
+                let mut session =
+                    SyntaxSession::parse_controlled(request.language.clone(), text, Some(work))?;
+                session.set_embedded_grammars(request.embedded_grammars.clone());
+                session
+            });
+            None
+        };
         if let Some(syntax) = state.syntax.as_mut() {
             syntax.set_embedded_grammars(request.embedded_grammars.clone());
         }

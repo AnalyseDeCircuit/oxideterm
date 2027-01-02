@@ -315,22 +315,24 @@ impl AiProviderSettingsView {
                             cx.stop_propagation();
                         }),
                     )
-                    .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            this.edit_settings(
-                                move |settings| {
-                                    ai_update_provider(settings, index, |provider| {
-                                        provider.insert(
-                                            "apiProtocol".into(),
-                                            serde_json::json!(protocol),
-                                        );
-                                    });
-                                },
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }
-                    }))
+                    .on_key_down(cx.listener(
+                        move |this, event: &gpui::KeyDownEvent, _window, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                this.edit_settings(
+                                    move |settings| {
+                                        ai_update_provider(settings, index, |provider| {
+                                            provider.insert(
+                                                "apiProtocol".into(),
+                                                serde_json::json!(protocol),
+                                            );
+                                        });
+                                    },
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
                     .into_any_element()
                 })
                 .collect(),

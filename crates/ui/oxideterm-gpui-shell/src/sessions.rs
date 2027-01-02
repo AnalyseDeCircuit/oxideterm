@@ -459,7 +459,11 @@ pub fn search(
     )
 }
 
-pub fn empty(_tokens: &ThemeTokens, _title: AnyElement, _subtitle: Option<AnyElement>) -> AnyElement {
+pub fn empty(
+    _tokens: &ThemeTokens,
+    _title: AnyElement,
+    _subtitle: Option<AnyElement>,
+) -> AnyElement {
     // Keep the empty sidebar intentionally blank so the header and main workspace stay calm.
     div().flex_1().min_h(px(0.0)).w_full().into_any_element()
 }

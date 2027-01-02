@@ -443,8 +443,8 @@ fn ai_composer_rim_canvas(
                 let t1 = (seg + 1) as f32 / SEGMENTS as f32;
                 let t_mid = (t0 + t1) * 0.5;
                 // Soft bell-tapered tail so neither end cuts abruptly.
-                let envelope = (t_mid * std::f32::consts::PI).sin().powf(1.35)
-                    * (0.35 + 0.65 * t_mid);
+                let envelope =
+                    (t_mid * std::f32::consts::PI).sin().powf(1.35) * (0.35 + 0.65 * t_mid);
                 let alpha = (peak_alpha * envelope).clamp(0.0, 1.0);
                 if alpha < 0.01 {
                     continue;
