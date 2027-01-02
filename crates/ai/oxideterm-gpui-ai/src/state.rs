@@ -148,6 +148,7 @@ pub enum AiChatPopover {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AiChatConfirmKind {
     ClearAll,
+    DeleteConversation { conversation_id: Arc<str> },
     DeleteMessage { message_id: Arc<str> },
 }
 
@@ -161,6 +162,7 @@ pub struct AiChatConfirmSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AiChatConfirmEffect {
     ClearAll,
+    DeleteConversation { conversation_id: Arc<str> },
     DeleteMessage { message_id: Arc<str> },
 }
 
@@ -174,6 +176,7 @@ pub enum AiChatConfirmKeyAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AiChatConfirmOwnerKind {
     ClearAll,
+    DeleteConversation,
     DeleteMessage,
 }
 
@@ -2437,6 +2440,9 @@ impl AiWorkspaceEntity {
             .map(|confirm| AiChatConfirmOwnerSnapshot {
                 kind: match confirm {
                     AiChatConfirmKind::ClearAll => AiChatConfirmOwnerKind::ClearAll,
+                    AiChatConfirmKind::DeleteConversation { .. } => {
+                        AiChatConfirmOwnerKind::DeleteConversation
+                    }
                     AiChatConfirmKind::DeleteMessage { .. } => {
                         AiChatConfirmOwnerKind::DeleteMessage
                     }
@@ -2503,6 +2509,11 @@ impl AiWorkspaceEntity {
         let effect = if confirmed {
             Some(match confirm {
                 AiChatConfirmKind::ClearAll => AiChatConfirmEffect::ClearAll,
+                AiChatConfirmKind::DeleteConversation { conversation_id } => {
+                    AiChatConfirmEffect::DeleteConversation {
+                        conversation_id: conversation_id.clone(),
+                    }
+                }
                 AiChatConfirmKind::DeleteMessage { message_id } => {
                     AiChatConfirmEffect::DeleteMessage {
                         message_id: message_id.clone(),

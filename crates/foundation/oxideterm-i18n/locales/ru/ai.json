@@ -128,6 +128,7 @@
       "start_conversation": "Начать диалог",
       "start_conversation_hint": "Задавайте вопросы о командах Shell, скриптах или работе с терминалом.",
       "delete_conversation": "Удалить диалог",
+      "delete_conversation_confirm": "Удалить этот диалог?",
       "rename_conversation": "Переименовать диалог",
       "save_conversation_title": "Сохранить название",
       "turns_count_one": "{{count}} раунд",

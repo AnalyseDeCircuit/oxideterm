@@ -410,6 +410,7 @@ impl Assistant {
                             AiTranscriptRequest::Stop => a.stop(cx),
                             AiTranscriptRequest::NewConversation => a.new_chat(cx),
                             AiTranscriptRequest::ConfirmClearAll(yes)
+                            | AiTranscriptRequest::ConfirmDeleteConversation(yes)
                             | AiTranscriptRequest::ConfirmDeleteMessage(yes) => {
                                 a.confirm_chat(yes, cx)
                             }
@@ -445,14 +446,6 @@ impl Assistant {
                             }
                             AiTranscriptRequest::SaveRename => {
                                 a.state.update(cx, |s, cx| s.save_conversation_rename(cx));
-                            }
-                            AiTranscriptRequest::DeleteConversation(id) => {
-                                a.state.update(cx, |s, cx| {
-                                    s.cancel_chat_stream_for(&id);
-                                    s.delete_conversation(&id);
-                                    s.persist_chat_state();
-                                    cx.notify();
-                                });
                             }
                             AiTranscriptRequest::BatchDeleteConversations(ids) => {
                                 a.state.update(cx, |s, cx| {

@@ -68,6 +68,9 @@ impl Render for ChatLayers {
         if let Some(confirm) = state.chat_confirm_owner_snapshot() {
             let layer = match confirm.kind {
                 AiChatConfirmOwnerKind::ClearAll => AiSidebarLayerKind::ClearAllConfirm,
+                AiChatConfirmOwnerKind::DeleteConversation => {
+                    AiSidebarLayerKind::DeleteConversationConfirm
+                }
                 AiChatConfirmOwnerKind::DeleteMessage => AiSidebarLayerKind::DeleteMessageConfirm,
             };
             return AiSidebarLayer::new(&self.transcript, layer).into_any_element();
@@ -148,6 +151,11 @@ impl Assistant {
         );
         self.state.update(cx, |s, cx| {
             match s.begin_chat_confirm_exit(confirmed, delay, cx).1 {
+                Some(AiChatConfirmEffect::DeleteConversation { conversation_id }) => {
+                    s.cancel_chat_stream_for(&conversation_id);
+                    s.delete_conversation(&conversation_id);
+                    s.persist_chat_state();
+                }
                 Some(AiChatConfirmEffect::DeleteMessage { message_id }) => {
                     s.delete_ai_message(&message_id, cx)
                 }

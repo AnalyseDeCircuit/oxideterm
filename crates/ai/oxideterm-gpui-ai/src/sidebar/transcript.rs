@@ -245,7 +245,6 @@ pub enum AiTranscriptRequest {
     ConversationSearchDrag(gpui::MouseMoveEvent),
     ClearConversationSearch,
     ConversationSearchSync,
-    DeleteConversation(String),
     BatchDeleteConversations(Vec<String>),
     ExportConversationMarkdown(String),
     SafetyDefault,
@@ -255,6 +254,7 @@ pub enum AiTranscriptRequest {
     ConfirmSafety(bool),
     ConfirmSummary(bool),
     ConfirmClearAll(bool),
+    ConfirmDeleteConversation(bool),
     ConfirmDeleteMessage(bool),
     Autocomplete(AiAutocompleteCandidate),
     SelectReasoning(String, String, String, AiReasoningLevel),
@@ -983,6 +983,7 @@ pub enum AiSidebarLayerKind {
     SafetyConfirm,
     SummaryConfirm,
     ClearAllConfirm,
+    DeleteConversationConfirm,
     DeleteMessageConfirm,
     ImagePreview,
 }
@@ -1021,6 +1022,9 @@ impl gpui::RenderOnce for AiSidebarLayer {
                 AiSidebarLayerKind::SafetyConfirm => view.render_ai_safety_confirm_dialog(cx),
                 AiSidebarLayerKind::SummaryConfirm => view.render_ai_summarize_confirm_dialog(cx),
                 AiSidebarLayerKind::ClearAllConfirm => view.render_ai_clear_all_confirm_dialog(cx),
+                AiSidebarLayerKind::DeleteConversationConfirm => {
+                    view.render_ai_delete_conversation_confirm_dialog(cx)
+                }
                 AiSidebarLayerKind::DeleteMessageConfirm => {
                     view.render_ai_delete_message_confirm_dialog(cx)
                 }

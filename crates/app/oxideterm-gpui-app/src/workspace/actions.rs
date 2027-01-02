@@ -809,6 +809,14 @@ impl WorkspaceApp {
         self.begin_ai_chat_confirm_exit(confirmed, cx)
     }
 
+    pub(in crate::workspace) fn begin_ai_delete_conversation_confirm_exit(
+        &mut self,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.begin_ai_chat_confirm_exit(confirmed, cx)
+    }
+
     pub(in crate::workspace) fn begin_ai_delete_message_confirm_exit(
         &mut self,
         confirmed: bool,
@@ -828,6 +836,9 @@ impl WorkspaceApp {
         if let Some(effect) = effect {
             match effect {
                 ai_state::AiChatConfirmEffect::ClearAll => self.clear_ai_conversations(cx),
+                ai_state::AiChatConfirmEffect::DeleteConversation { conversation_id } => {
+                    self.delete_ai_conversation(&conversation_id, cx);
+                }
                 ai_state::AiChatConfirmEffect::DeleteMessage { message_id } => {
                     self.delete_ai_message(&message_id, cx);
                 }

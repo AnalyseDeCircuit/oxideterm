@@ -1417,11 +1417,14 @@ impl AiAssistantSidebarView {
                     tokens.ui.error,
                     self.i18n.t("ai.chat.delete_conversation"),
                     Box::new(move |this, _, _, cx| {
-                        (this.bindings.request)(
-                            AiTranscriptRequest::DeleteConversation(delete_id.to_string()),
-                            None,
-                            cx,
-                        );
+                        this.state.update(cx, |ai, cx| {
+                            ai.open_chat_confirm(
+                                crate::state::AiChatConfirmKind::DeleteConversation {
+                                    conversation_id: Arc::from(delete_id.as_ref()),
+                                },
+                                cx,
+                            );
+                        });
                     }),
                     cx,
                 ))

@@ -122,6 +122,7 @@
       "start_conversation": "Sohbet başlat",
       "start_conversation_hint": "Kabuk komutları, betikler hakkında soru sorun veya terminal işlemleri için yardım alın.",
       "delete_conversation": "Sohbeti sil",
+      "delete_conversation_confirm": "Bu sohbet silinsin mi?",
       "rename_conversation": "Sohbeti yeniden adlandır",
       "save_conversation_title": "Başlığı kaydet",
       "turns_count": "{{count}} tur",

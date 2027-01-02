@@ -125,6 +125,7 @@
       "start_conversation": "Start a conversation",
       "start_conversation_hint": "Ask questions about shell commands, scripts, or get help with terminal operations.",
       "delete_conversation": "Delete conversation",
+      "delete_conversation_confirm": "Delete this conversation?",
       "rename_conversation": "Rename conversation",
       "save_conversation_title": "Save title",
       "turns_count_one": "{{count}} turn",

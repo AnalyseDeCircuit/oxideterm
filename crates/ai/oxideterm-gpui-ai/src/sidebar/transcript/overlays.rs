@@ -1081,6 +1081,65 @@ impl AiAssistantSidebarView {
         )
     }
 
+    pub fn render_ai_delete_conversation_confirm_dialog(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(snapshot) = self.state.read(cx).chat_confirm_snapshot() else {
+            return div().into_any_element();
+        };
+        if !matches!(
+            snapshot.kind,
+            crate::state::AiChatConfirmKind::DeleteConversation { .. }
+        ) {
+            return div().into_any_element();
+        }
+        oxideterm_gpui_ui::confirm::confirm_dialog_with_focus_motion(
+            &self.tokens,
+            "ai-delete-conversation-confirm-motion",
+            snapshot.phase,
+            ConfirmDialogView {
+                variant: ConfirmDialogVariant::Danger,
+                title: div()
+                    .child(self.render_display_text_with_role(
+                        SelectableTextRole::PlainDocument,
+                        "ai-delete-conversation-confirm",
+                        "title",
+                        self.i18n.t("ai.chat.delete_conversation_confirm"),
+                        self.tokens.ui.text_heading,
+                        cx,
+                    ))
+                    .into_any_element(),
+                description: None,
+                cancel_label: div()
+                    .child(self.i18n.t("common.actions.cancel"))
+                    .into_any_element(),
+                confirm_label: div()
+                    .child(self.i18n.t("common.actions.delete"))
+                    .into_any_element(),
+            },
+            snapshot.focused_action,
+            cx.listener(|this, _event, _window, cx| {
+                (this.bindings.request)(
+                    AiTranscriptRequest::ConfirmDeleteConversation(false),
+                    None,
+                    cx,
+                );
+                cx.stop_propagation();
+                cx.notify();
+            }),
+            cx.listener(|this, _event, _window, cx| {
+                (this.bindings.request)(
+                    AiTranscriptRequest::ConfirmDeleteConversation(true),
+                    None,
+                    cx,
+                );
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+    }
+
     pub fn render_ai_delete_message_confirm_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = self.state.read(cx).chat_confirm_snapshot() else {
             return div().into_any_element();

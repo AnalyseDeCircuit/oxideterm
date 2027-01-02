@@ -204,9 +204,6 @@ impl WorkspaceApp {
                         AiTranscriptRequest::ConversationSearchSync => {
                             app.sync_ai_conversation_search(cx);
                         }
-                        AiTranscriptRequest::DeleteConversation(id) => {
-                            app.delete_ai_conversation(&id, cx)
-                        }
                         AiTranscriptRequest::BatchDeleteConversations(ids) => {
                             app.batch_delete_ai_conversations(ids, cx);
                         }
@@ -229,6 +226,9 @@ impl WorkspaceApp {
                         }
                         AiTranscriptRequest::ConfirmClearAll(confirmed) => {
                             app.begin_ai_clear_all_confirm_exit(confirmed, cx);
+                        }
+                        AiTranscriptRequest::ConfirmDeleteConversation(confirmed) => {
+                            app.begin_ai_delete_conversation_confirm_exit(confirmed, cx);
                         }
                         AiTranscriptRequest::ConfirmDeleteMessage(confirmed) => {
                             app.begin_ai_delete_message_confirm_exit(confirmed, cx);

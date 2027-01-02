@@ -122,6 +122,7 @@
       "start_conversation": "Mulai percakapan",
       "start_conversation_hint": "Ajukan pertanyaan tentang perintah shell, skrip, atau dapatkan bantuan operasi terminal.",
       "delete_conversation": "Hapus percakapan",
+      "delete_conversation_confirm": "Hapus percakapan ini?",
       "rename_conversation": "Ubah nama percakapan",
       "save_conversation_title": "Simpan judul",
       "turns_count": "{{count}} giliran",

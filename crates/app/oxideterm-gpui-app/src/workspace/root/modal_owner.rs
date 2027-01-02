@@ -83,6 +83,9 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     AiClearAll {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
+    AiDeleteConversation {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
     AiDeleteMessage {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -204,6 +207,7 @@ pub(super) enum DesktopPortal {
     AiSafety,
     AiSummarize,
     AiClearAll,
+    AiDeleteConversation,
     AiDeleteMessage,
     SettingsReset,
     SettingsDataDirectory,
@@ -273,6 +277,7 @@ impl ActiveWindowModalOwner {
             Self::AiSafety { .. } => DesktopPortal::AiSafety,
             Self::AiSummarize { .. } => DesktopPortal::AiSummarize,
             Self::AiClearAll { .. } => DesktopPortal::AiClearAll,
+            Self::AiDeleteConversation { .. } => DesktopPortal::AiDeleteConversation,
             Self::AiDeleteMessage { .. } => DesktopPortal::AiDeleteMessage,
             Self::SettingsReset { .. } => DesktopPortal::SettingsReset,
             // Shares the SettingsReset overlay slot; the two cannot be open
@@ -346,6 +351,7 @@ impl ActiveWindowModalOwner {
             | Self::AiSafety { phase }
             | Self::AiSummarize { phase }
             | Self::AiClearAll { phase }
+            | Self::AiDeleteConversation { phase }
             | Self::AiDeleteMessage { phase }
             | Self::SettingsReset { phase }
             | Self::CommandHistoryClear { phase }
@@ -572,6 +578,11 @@ impl ActiveWindowModalProjection {
             ai_state::AiChatConfirmOwnerKind::ClearAll => ActiveWindowModalOwner::AiClearAll {
                 phase: snapshot.phase,
             },
+            ai_state::AiChatConfirmOwnerKind::DeleteConversation => {
+                ActiveWindowModalOwner::AiDeleteConversation {
+                    phase: snapshot.phase,
+                }
+            }
             ai_state::AiChatConfirmOwnerKind::DeleteMessage => {
                 ActiveWindowModalOwner::AiDeleteMessage {
                     phase: snapshot.phase,
@@ -1455,6 +1466,7 @@ impl WorkspaceApp {
                 let _ = self.handle_ai_summarize_confirm_key(event, cx);
             }
             ActiveWindowModalOwner::AiClearAll { .. }
+            | ActiveWindowModalOwner::AiDeleteConversation { .. }
             | ActiveWindowModalOwner::AiDeleteMessage { .. } => {
                 let _ = self.handle_ai_chat_confirm_key(event, cx);
             }

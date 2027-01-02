@@ -1680,6 +1680,16 @@ impl WorkspaceApp {
                 }),
                 |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::ClearAllConfirm)),
             )
+            .at(DesktopPortal::AiDeleteConversation as u16)
+            .when(
+                ai_chat_confirm_snapshot.as_ref().is_some_and(|snapshot| {
+                    matches!(
+                        &snapshot.kind,
+                        ai_state::AiChatConfirmKind::DeleteConversation { .. }
+                    )
+                }),
+                |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::DeleteConversationConfirm)),
+            )
             .at(DesktopPortal::AiDeleteMessage as u16)
             .when(
                 ai_chat_confirm_snapshot.as_ref().is_some_and(|snapshot| {

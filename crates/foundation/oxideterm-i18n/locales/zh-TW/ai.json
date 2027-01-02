@@ -122,6 +122,7 @@
       "start_conversation": "開始對話",
       "start_conversation_hint": "詢問有關 shell 命令、腳本或獲取終端機操作的幫助。",
       "delete_conversation": "刪除對話",
+      "delete_conversation_confirm": "刪除此對話？",
       "rename_conversation": "重新命名對話",
       "save_conversation_title": "儲存標題",
       "turns_count": "{{count}} 輪對話",

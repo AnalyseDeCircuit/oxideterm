@@ -128,6 +128,7 @@
       "start_conversation": "Rozpocznij rozmowę",
       "start_conversation_hint": "Zadawaj pytania dotyczące poleceń powłoki, skryptów lub operacji w terminalu.",
       "delete_conversation": "Usuń rozmowę",
+      "delete_conversation_confirm": "Usunąć tę rozmowę?",
       "rename_conversation": "Zmień nazwę rozmowy",
       "save_conversation_title": "Zapisz tytuł",
       "turns_count_one": "{{count}} tura",

@@ -122,6 +122,7 @@
       "start_conversation": "Bắt đầu cuộc trò chuyện",
       "start_conversation_hint": "Đặt câu hỏi về lệnh shell, script hoặc các thao tác terminal.",
       "delete_conversation": "Xóa cuộc trò chuyện",
+      "delete_conversation_confirm": "Xóa cuộc trò chuyện này?",
       "rename_conversation": "Đổi tên cuộc trò chuyện",
       "save_conversation_title": "Lưu tiêu đề",
       "turns_count": "{{count}} lượt",
