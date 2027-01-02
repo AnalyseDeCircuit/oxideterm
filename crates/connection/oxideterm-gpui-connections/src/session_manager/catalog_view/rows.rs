@@ -277,33 +277,42 @@ impl CatalogView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .pb(px(32.0))
-            .gap(px(10.0))
+            .py_4()
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             })
-            .child(Self::render_lucide_icon(
-                LucideIcon::Server,
-                28.0,
-                rgba((theme.text_muted << 8) | 0x52),
-            ))
+            // Place the empty state at the upper golden-ratio point (38.2% / 61.8%).
+            .child(div().flex_basis(px(0.0)).flex_grow(1.0))
             .child(
                 div()
-                    .text_size(px(MANAGER_ROW_TEXT_SIZE))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .opacity(0.74)
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::Server,
+                        28.0,
+                        rgba((theme.text_muted << 8) | 0x52),
+                    ))
                     .child(
-                        if self.session_manager.read(cx).search_query.trim().is_empty() {
-                            self.i18n.t_ref("sessionManager.table.no_connections")
-                        } else {
-                            self.i18n.t_ref("sessionManager.table.no_search_results")
-                        },
+                        div()
+                            .text_size(px(MANAGER_ROW_TEXT_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .opacity(0.74)
+                            .child(
+                                if self.session_manager.read(cx).search_query.trim().is_empty() {
+                                    self.i18n.t_ref("sessionManager.table.no_connections")
+                                } else {
+                                    self.i18n.t_ref("sessionManager.table.no_search_results")
+                                },
+                            ),
                     ),
             )
+            .child(div().flex_basis(px(0.0)).flex_grow(1.618))
     }
 
     pub(super) fn render_session_manager_grid_view(

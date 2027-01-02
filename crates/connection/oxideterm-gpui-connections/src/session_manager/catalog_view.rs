@@ -456,38 +456,48 @@ impl CatalogView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .pb(px(32.0))
             .px(px(metrics.empty_sidebar_padding_x))
-            .child(div().mb(px(10.0)).child(Self::render_lucide_icon(
-                icon,
-                22.0,
-                rgba((theme.text_muted << 8) | 0x52),
-            )))
+            .py_4()
+            // Place the empty state at the upper golden-ratio point (38.2% / 61.8%).
+            .child(div().flex_basis(px(0.0)).flex_grow(1.0))
             .child(
                 div()
-                    .id(title_id)
                     .w_full()
-                    .text_center()
-                    .text_size(px(metrics.ui_text_sm))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .opacity(0.74)
-                    .child(title),
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().mb(px(10.0)).child(Self::render_lucide_icon(
+                        icon,
+                        22.0,
+                        rgba((theme.text_muted << 8) | 0x52),
+                    )))
+                    .child(
+                        div()
+                            .id(title_id)
+                            .w_full()
+                            .text_center()
+                            .text_size(px(metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .opacity(0.74)
+                            .child(title),
+                    )
+                    .when_some(subtitle, |empty, (subtitle_id, subtitle)| {
+                        empty.child(
+                            div()
+                                .id(subtitle_id)
+                                .mt_1()
+                                .w_full()
+                                .text_center()
+                                .text_size(px(metrics.empty_sidebar_subtitle_font_size))
+                                .text_color(rgb(theme.text_muted))
+                                .opacity(0.68)
+                                .child(subtitle),
+                        )
+                    }),
             )
-            .when_some(subtitle, |empty, (subtitle_id, subtitle)| {
-                empty.child(
-                    div()
-                        .id(subtitle_id)
-                        .mt_1()
-                        .w_full()
-                        .text_center()
-                        .text_size(px(metrics.empty_sidebar_subtitle_font_size))
-                        .text_color(rgb(theme.text_muted))
-                        .opacity(0.68)
-                        .child(subtitle),
-                )
-            })
+            .child(div().flex_basis(px(0.0)).flex_grow(1.618))
             .into_any_element()
     }
 
