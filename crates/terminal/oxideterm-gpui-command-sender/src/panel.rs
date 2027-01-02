@@ -73,6 +73,7 @@ struct ExpandedView {
     frame: SenderPanelFrame,
     i18n: I18n,
     dispatch: Dispatch,
+    segmented_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
     syntax_menu_open: bool,
     syntax_menu_scroll: ScrollHandle,
     syntax_menu_focus: FocusHandle,
@@ -98,6 +99,8 @@ impl RenderOnce for ExpandedSender {
                     frame: frame.take().unwrap(),
                     i18n: i18n.clone(),
                     dispatch: dispatch.clone(),
+                    segmented_motion:
+                        oxideterm_gpui_ui::motion::UserSegmentedControlMotionState::default(),
                     syntax_menu_open: false,
                     syntax_menu_scroll: ScrollHandle::new(),
                     syntax_menu_focus: cx.focus_handle(),
@@ -175,6 +178,37 @@ impl Render for ExpandedView {
     }
 }
 impl ExpandedView {
+    fn begin_segmented_motion(
+        &mut self,
+        control_id: &'static str,
+        previous_index: usize,
+        target_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if previous_index == target_index {
+            return;
+        }
+        let Some(motion) = oxideterm_gpui_ui::segmented_control_motion(&self.frame.tokens) else {
+            self.segmented_motion.clear(control_id);
+            return;
+        };
+        let generation = self.segmented_motion.begin_with_previous_index(
+            control_id,
+            Some(previous_index),
+            target_index,
+            None,
+        );
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(motion.duration).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.segmented_motion.finish(control_id, generation) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         svg()
             .path(icon.path())

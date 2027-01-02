@@ -204,7 +204,7 @@ impl WebSender {
                 tokens,
                 family,
                 terminal.font_size as f32,
-                terminal.line_height as f32,
+                (terminal.resolved_ide_line_height() as f32).max(1.5),
                 false,
                 cx,
             )

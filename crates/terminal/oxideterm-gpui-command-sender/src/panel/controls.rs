@@ -231,17 +231,87 @@ impl ExpandedView {
             .into_any_element()
     }
 
-    fn render_terminal_sender_segmented_group(&self, items: Vec<AnyElement>) -> AnyElement {
+    fn render_terminal_sender_segmented_group(
+        &self,
+        control_id: &'static str,
+        sender_id: TerminalCommandSenderId,
+        active_index: usize,
+        labels: &[String],
+        items: Vec<AnyElement>,
+    ) -> AnyElement {
+        let theme = self.frame.tokens.ui;
         let modern = self.frame.tokens.is_modern_shell();
+        let item_count = items.len().max(1);
+        let active_index = active_index.min(item_count - 1);
+        let previous_index = self
+            .segmented_motion
+            .previous_index_for(control_id, active_index)
+            .unwrap_or(active_index)
+            .min(item_count - 1);
+        let animate = self
+            .segmented_motion
+            .is_active_for(control_id, active_index)
+            && previous_index != active_index;
+        let item_width = 1.0 / item_count as f32;
+        let active_left = active_index as f32 * item_width;
+        let previous_left = previous_index as f32 * item_width;
+        let outer_radius = if modern {
+            self.frame.tokens.radii.md
+        } else {
+            self.frame.tokens.radii.sm
+        };
+        let inner_radius = if modern {
+            oxideterm_theme::UiRadii::modern_concentric(outer_radius, 2.0)
+        } else {
+            (outer_radius - 1.0).max(2.0)
+        };
+        let active_bg = if modern {
+            if theme.is_light() {
+                rgb(theme.bg_card)
+            } else {
+                rgba(0xffffff16)
+            }
+        } else {
+            rgba((theme.accent << 8) | 0x1e)
+        };
+        let widest_cell = labels
+            .iter()
+            .map(|label| {
+                (oxideterm_gpui_ui::estimate_text_width(
+                    label,
+                    self.frame.tokens.metrics.ui_text_xs,
+                ) + 20.0)
+                    .ceil()
+            })
+            .fold(44.0_f32, f32::max);
+        // Reserve equal-width cells so the spring-gliding selection pill aligns
+        // cleanly with every localized label without clipping.
+        let group_width = (widest_cell * item_count as f32 + 6.0).ceil();
+        let indicator = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(relative(item_width))
+            .rounded(px(inner_radius))
+            .bg(active_bg)
+            .when(modern, |pill| {
+                pill.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.frame.tokens))
+            });
+        let indicator = oxideterm_gpui_ui::segmented_control::selection_indicator(
+            &self.frame.tokens,
+            (control_id, sender_id.0),
+            indicator,
+            previous_left,
+            active_left,
+            animate,
+        );
         div()
             .flex_none()
+            .w(px(group_width))
+            .max_w_full()
             .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
             .p(px(2.0))
-            .rounded(px(if modern {
-                self.frame.tokens.radii.md
-            } else {
-                self.frame.tokens.radii.sm
-            }))
+            .rounded(px(outer_radius))
             .border_1()
             .border_color(if modern {
                 oxideterm_gpui_ui::hairline_divider_color(
@@ -254,12 +324,18 @@ impl ExpandedView {
             .bg(if modern {
                 oxideterm_gpui_ui::control_soft_fill_color(&self.frame.tokens)
             } else {
-                rgba((self.frame.tokens.ui.bg_sunken << 8) | 0xa6)
+                rgba((theme.bg_sunken << 8) | 0xa6)
             })
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .children(items)
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .child(indicator)
+                    .children(items),
+            )
             .into_any_element()
     }
 
@@ -271,18 +347,12 @@ impl ExpandedView {
         } else {
             rgb(theme.bg_hover)
         };
-        let active_bg = if modern {
-            if theme.is_light() {
-                rgb(theme.bg_card)
-            } else {
-                rgba(0xffffff16)
-            }
-        } else {
-            rgba((theme.accent << 8) | 0x1e)
-        };
         div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
             .h_full()
-            .px(px(10.0))
+            .px(px(8.0))
             .rounded(px(if modern {
                 oxideterm_theme::UiRadii::modern_concentric(self.frame.tokens.radii.md, 2.0)
             } else {
@@ -298,10 +368,7 @@ impl ExpandedView {
             } else {
                 gpui::FontWeight::NORMAL
             })
-            .bg(if active { active_bg } else { rgba(0x00000000) })
-            .when(modern && active, |item| {
-                item.shadow(oxideterm_gpui_ui::modern_pill_shadow(&self.frame.tokens))
-            })
+            .bg(rgba(0x00000000))
             .text_color(if active {
                 rgb(if modern {
                     theme.text_heading
@@ -323,19 +390,32 @@ impl ExpandedView {
         snapshot: &TerminalCommandSenderDocumentSnapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const CONTROL_ID: &str = "terminal-sender-mode";
         let sender_id = snapshot.id;
-        let items = [TerminalSenderInputMode::Text, TerminalSenderInputMode::Hex]
-            .into_iter()
+        let modes = [TerminalSenderInputMode::Text, TerminalSenderInputMode::Hex];
+        let active_index = modes
+            .iter()
+            .position(|mode| *mode == snapshot.input_mode)
+            .unwrap_or(0);
+        let labels: Vec<String> = modes
+            .iter()
             .map(|mode| {
-                let active = snapshot.input_mode == mode;
-                let label = self.i18n.t(match mode {
+                self.i18n.t(match mode {
                     TerminalSenderInputMode::Text => "terminal.sender.text",
                     TerminalSenderInputMode::Hex => "terminal.sender.hex",
-                });
-                self.terminal_sender_segment_item(label, active)
+                })
+            })
+            .collect();
+        let items = modes
+            .into_iter()
+            .enumerate()
+            .map(|(index, mode)| {
+                let active = index == active_index;
+                self.terminal_sender_segment_item(labels[index].clone(), active)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _event, _window, cx| {
+                            this.begin_segmented_motion(CONTROL_ID, active_index, index, cx);
                             this.terminal_command_sender.update(cx, |sender, cx| {
                                 sender.set_input_mode(sender_id, mode, cx);
                             });
@@ -349,7 +429,13 @@ impl ExpandedView {
                     .into_any_element()
             })
             .collect();
-        self.render_terminal_sender_segmented_group(items)
+        self.render_terminal_sender_segmented_group(
+            CONTROL_ID,
+            sender_id,
+            active_index,
+            &labels,
+            items,
+        )
     }
 
     fn render_terminal_sender_pacing_control(
@@ -357,12 +443,17 @@ impl ExpandedView {
         snapshot: &TerminalCommandSenderDocumentSnapshot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const CONTROL_ID: &str = "terminal-sender-pacing";
         let sender_id = snapshot.id;
-        let items = [TerminalSenderPacing::Line, TerminalSenderPacing::Character]
-            .into_iter()
+        let pacings = [TerminalSenderPacing::Line, TerminalSenderPacing::Character];
+        let active_index = pacings
+            .iter()
+            .position(|pacing| *pacing == snapshot.pacing)
+            .unwrap_or(0);
+        let labels: Vec<String> = pacings
+            .iter()
             .map(|pacing| {
-                let active = snapshot.pacing == pacing;
-                let label = self.i18n.t(match pacing {
+                self.i18n.t(match pacing {
                     TerminalSenderPacing::Line => "terminal.sender.by_line",
                     TerminalSenderPacing::Character
                         if snapshot.input_mode == TerminalSenderInputMode::Hex =>
@@ -370,11 +461,19 @@ impl ExpandedView {
                         "terminal.sender.by_byte"
                     }
                     TerminalSenderPacing::Character => "terminal.sender.by_character",
-                });
-                self.terminal_sender_segment_item(label, active)
+                })
+            })
+            .collect();
+        let items = pacings
+            .into_iter()
+            .enumerate()
+            .map(|(index, pacing)| {
+                let active = index == active_index;
+                self.terminal_sender_segment_item(labels[index].clone(), active)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _event, _window, cx| {
+                            this.begin_segmented_motion(CONTROL_ID, active_index, index, cx);
                             this.terminal_command_sender.update(cx, |sender, cx| {
                                 sender.set_pacing(sender_id, pacing, cx);
                             });
@@ -384,7 +483,13 @@ impl ExpandedView {
                     .into_any_element()
             })
             .collect();
-        self.render_terminal_sender_segmented_group(items)
+        self.render_terminal_sender_segmented_group(
+            CONTROL_ID,
+            sender_id,
+            active_index,
+            &labels,
+            items,
+        )
     }
 
     fn render_terminal_sender_scope_control(
@@ -393,17 +498,21 @@ impl ExpandedView {
         selected_target_count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const CONTROL_ID: &str = "terminal-sender-scope";
         let sender_id = snapshot.id;
-        let items = [
+        let scopes = [
             TerminalCommandSenderTargetScope::Current,
             TerminalCommandSenderTargetScope::All,
             TerminalCommandSenderTargetScope::Selected,
             TerminalCommandSenderTargetScope::Group,
-        ]
-        .into_iter()
-        .map(|scope| {
-            let active = snapshot.target_scope == scope;
-            let label = match scope {
+        ];
+        let active_index = scopes
+            .iter()
+            .position(|scope| *scope == snapshot.target_scope)
+            .unwrap_or(0);
+        let labels: Vec<String> = scopes
+            .iter()
+            .map(|scope| match scope {
                 TerminalCommandSenderTargetScope::Current => self.i18n.t("terminal.sender.current"),
                 TerminalCommandSenderTargetScope::All => self.i18n.t("terminal.sender.all"),
                 TerminalCommandSenderTargetScope::Selected => format!(
@@ -414,21 +523,34 @@ impl ExpandedView {
                     "{} ({selected_target_count})",
                     self.i18n.t("terminal.sender.group")
                 ),
-            };
-            self.terminal_sender_segment_item(label, active)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.terminal_command_sender.update(cx, |sender, cx| {
-                            sender.set_target_scope(sender_id, scope, cx);
-                        });
-                        cx.stop_propagation();
-                    }),
-                )
-                .into_any_element()
-        })
-        .collect();
-        self.render_terminal_sender_segmented_group(items)
+            })
+            .collect();
+        let items = scopes
+            .into_iter()
+            .enumerate()
+            .map(|(index, scope)| {
+                let active = index == active_index;
+                self.terminal_sender_segment_item(labels[index].clone(), active)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.begin_segmented_motion(CONTROL_ID, active_index, index, cx);
+                            this.terminal_command_sender.update(cx, |sender, cx| {
+                                sender.set_target_scope(sender_id, scope, cx);
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        self.render_terminal_sender_segmented_group(
+            CONTROL_ID,
+            sender_id,
+            active_index,
+            &labels,
+            items,
+        )
     }
 
     fn render_terminal_sender_target_list(
@@ -573,6 +695,7 @@ impl ExpandedView {
         let was_open = self.syntax_menu_open;
         let trigger = div()
             .id("terminal-sender-syntax-trigger")
+            .debug_selector(|| "terminal-sender-syntax-trigger".into())
             .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
             .px(px(8.0))
             .rounded(px(if modern {
@@ -661,8 +784,17 @@ impl ExpandedView {
                 &tokens, 168.0, max_height,
             )
             .id("terminal-sender-syntax-menu")
+            .debug_selector(|| "terminal-sender-syntax-menu".into())
             .occlude()
+            .track_focus(&self.syntax_menu_focus)
             .track_scroll(&self.syntax_menu_scroll)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.syntax_menu_open && event.keystroke.key == "escape" {
+                    this.syntax_menu_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.syntax_menu_open = false;
                 cx.notify();
@@ -693,18 +825,21 @@ impl ExpandedView {
                 .absolute()
                 .left_0()
                 .bottom(px(TERMINAL_SENDER_CONTROL_HEIGHT + 4.0))
-                .child(deferred(
-                    anchored()
-                        .anchor(Corner::BottomLeft)
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                            &tokens,
-                            "terminal-sender-syntax-menu-enter",
-                            div().child(oxideterm_gpui_ui::modal::overlay_content_boundary(menu)),
-                            4.0,
-                            point(0.0, 1.0),
-                        )),
-                ))
+                .child(
+                    deferred(
+                        anchored()
+                            .anchor(Corner::BottomLeft)
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                                &tokens,
+                                "terminal-sender-syntax-menu-enter",
+                                div().child(menu),
+                                4.0,
+                                point(0.0, 1.0),
+                            )),
+                    )
+                    .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
+                )
         });
 
         div()
@@ -743,6 +878,19 @@ impl ExpandedView {
         } else {
             rgb(theme.bg_hover)
         };
+        let outer_radius = if modern {
+            self.frame.tokens.radii.md
+        } else {
+            self.frame.tokens.radii.sm
+        };
+        // Round the end caps concentrically instead of relying on `.clip_rounded()`:
+        // the expanded dock already nests inside the Modern sheet + dock clip layers,
+        // which hits GPUI's `MAX_FILTER_DEPTH` (2) and skips a third rounded clip pass.
+        let inner_radius = if modern {
+            oxideterm_theme::UiRadii::modern_concentric(outer_radius, 1.0)
+        } else {
+            (outer_radius - 1.0).max(0.0)
+        };
         div()
             .flex_none()
             .flex()
@@ -757,11 +905,7 @@ impl ExpandedView {
             .child(
                 div()
                     .h(px(TERMINAL_SENDER_CONTROL_HEIGHT))
-                    .rounded(px(if modern {
-                        self.frame.tokens.radii.md
-                    } else {
-                        self.frame.tokens.radii.sm
-                    }))
+                    .rounded(px(outer_radius))
                     .border_1()
                     .border_color(if modern {
                         oxideterm_gpui_ui::control_border_color(&self.frame.tokens)
@@ -775,12 +919,11 @@ impl ExpandedView {
                     })
                     .flex()
                     .items_center()
-                    .overflow_hidden()
-                    .clip_rounded()
                     .child(
                         div()
                             .h_full()
                             .w(px(22.0))
+                            .rounded_l(px(inner_radius))
                             .border_r_1()
                             .border_color(divider)
                             .flex()
@@ -816,6 +959,7 @@ impl ExpandedView {
                         div()
                             .h_full()
                             .w(px(22.0))
+                            .rounded_r(px(inner_radius))
                             .border_l_1()
                             .border_color(divider)
                             .flex()

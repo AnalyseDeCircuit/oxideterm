@@ -280,3 +280,153 @@ fn set_visible_toggles_visibility_without_collapsing_expanded_sender(cx: &mut Te
         assert!(!sender.is_visible());
     });
 }
+
+#[gpui::test]
+fn added_sender_document_inherits_synced_editor_appearance(cx: &mut TestAppContext) {
+    let sender = cx.new(|cx| {
+        TerminalCommandSenderEntity::new(
+            default_tokens(),
+            "Command".to_string(),
+            "Commands".to_string(),
+            test_context_menu_labels(),
+            cx,
+        )
+    });
+
+    sender.update(cx, |sender, cx| {
+        sender.sync_editor_appearance(
+            default_tokens(),
+            "JetBrains Mono".to_string(),
+            16.0,
+            1.5,
+            true,
+            cx,
+        );
+        sender.set_expanded(true, cx);
+        sender.add_document(cx);
+    });
+
+    let docs = sender.read_with(cx, |sender, _| sender.document_snapshots());
+    assert_eq!(docs.len(), 2);
+    let first_line_height = docs[0]
+        .editor
+        .read_with(cx, |editor, _| editor.line_height());
+    let second_line_height = docs[1]
+        .editor
+        .read_with(cx, |editor, _| editor.line_height());
+    assert!((first_line_height - 24.0).abs() < 0.01);
+    assert!((second_line_height - first_line_height).abs() < 0.01);
+}
+
+#[gpui::test]
+fn syntax_highlight_picker_opens_and_updates_active_sender(cx: &mut TestAppContext) {
+    use crate::dock::{DockGutterBackdrop, DockMeasurements, SenderLayout};
+    use crate::{ExpandedSender, SenderPanelFrame};
+    use gpui::{IntoElement, Render, Styled, Window, div, px, rgb};
+    struct Panel(Entity<TerminalCommandSenderEntity>, DockMeasurements);
+    impl Render for Panel {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut tokens = default_tokens();
+            tokens.apply_shell_style(oxideterm_theme::UiShellStyle::Modern);
+            let layout = SenderLayout::read(self.0.read(cx));
+            let frame = SenderPanelFrame {
+                tokens,
+                mono_font: "monospace".into(),
+                divider: rgb(0xaaaaaa),
+                has_background: false,
+                current: "test".into(),
+                targets: vec![],
+                groups: vec![],
+            };
+            let sender = layout.reveal(
+                tokens,
+                layout.expanded_panel(
+                    &tokens,
+                    rgb(0xaaaaaa),
+                    false,
+                    self.0.clone(),
+                    ExpandedSender::new(
+                        self.0.clone(),
+                        frame,
+                        oxideterm_i18n::I18n::default(),
+                        |_, _, _| {},
+                    )
+                    .into_any_element(),
+                    |_, _, _| {},
+                    |_, _, _| {},
+                ),
+            );
+            let bottom = self.1.stack(
+                &tokens,
+                DockGutterBackdrop::Opaque,
+                None,
+                div().h(px(30.)).into_any_element(),
+                div().into_any_element(),
+                sender,
+            );
+            self.1
+                .clone()
+                .wrap(div().size_full().bg(rgb(0x111111)), bottom, |el| el)
+        }
+    }
+    let model = cx.new(|cx| {
+        TerminalCommandSenderEntity::new(
+            default_tokens(),
+            "Input".into(),
+            "Commands".into(),
+            test_context_menu_labels(),
+            cx,
+        )
+    });
+    let dock = DockMeasurements::new(
+        Rc::new(Cell::new(500.0)),
+        model.read_with(cx, |m, _| m.available_height.clone()),
+    );
+    let (_, w) = cx.add_window_view(|_, _| Panel(model.clone(), dock));
+    w.simulate_resize(gpui::size(px(900.), px(600.)));
+    w.update(|w, app| w.draw(app).clear(app));
+    w.update(|_, app| model.update(app, |m, cx| m.set_expanded(true, cx)));
+    for _ in 0..30 {
+        w.executor().advance_clock(Duration::from_millis(32));
+        w.update(|w, app| w.draw(app).clear(app));
+    }
+    let trigger = w
+        .debug_bounds("terminal-sender-syntax-trigger")
+        .expect("syntax trigger bounds");
+    assert!(trigger.size.width > px(10.0) && trigger.size.height > px(10.0));
+    w.simulate_click(trigger.center(), Default::default());
+    for _ in 0..15 {
+        w.executor().advance_clock(Duration::from_millis(32));
+        w.update(|w, app| w.draw(app).clear(app));
+    }
+    let menu = w
+        .debug_bounds("terminal-sender-syntax-menu")
+        .expect("syntax menu bounds");
+    w.update(|w, _| {
+        let scene = w.rendered_scene();
+        let scale = w.scale_factor();
+        let menu_quads = scene
+            .quads
+            .iter()
+            .filter(|q| {
+                q.bounds.origin.x >= (menu.left() - px(4.)).scale(scale)
+                    && q.bounds.origin.y >= (menu.top() - px(4.)).scale(scale)
+                    && q.bounds.right() <= (menu.right() + px(4.)).scale(scale)
+                    && q.bounds.bottom() <= (menu.bottom() + px(4.)).scale(scale)
+            })
+            .count();
+        assert!(menu_quads > 0);
+    });
+    // Click the third option (Plain = 0, Bash = 1, Zsh = 2) inside the popup.
+    let option_point = gpui::point(menu.left() + px(40.0), menu.top() + px(70.0));
+    w.simulate_click(option_point, Default::default());
+    w.update(|w, app| w.draw(app).clear(app));
+    let lang = w.update(|_, app| {
+        model
+            .read(app)
+            .active_document_snapshot()
+            .and_then(|d| d.syntax_language)
+    });
+    assert_eq!(lang, Some(LanguageId::Zsh));
+    assert!(w.debug_bounds("terminal-sender-syntax-menu").is_none());
+}

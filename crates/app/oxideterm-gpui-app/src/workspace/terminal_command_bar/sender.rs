@@ -43,7 +43,7 @@ impl WorkspaceApp {
         layout.expanded_panel(
             &self.tokens,
             self.workspace_chrome_divider(),
-            self.window_background_preferences().is_some(),
+            self.window_background_preferences().is_some() || self.native_vibrancy_active(),
             self.terminal_command_sender.clone(),
             self.expanded_sender(cx),
             cx.listener(|this, event: &MouseMoveEvent, window, cx| {
@@ -156,7 +156,8 @@ impl WorkspaceApp {
             tokens: self.tokens,
             mono_font: settings_mono_font_family(self.settings_store.settings()),
             divider: self.workspace_chrome_divider(),
-            has_background: self.window_background_preferences().is_some(),
+            has_background: self.window_background_preferences().is_some()
+                || self.native_vibrancy_active(),
             current: {
                 let raw = self.terminal_command_active_target_label(cx);
                 if self.privacy_mode {
@@ -620,9 +621,18 @@ impl WorkspaceApp {
         let quick_commands_enabled = terminal_settings.command_bar.quick_commands_enabled;
         let font_family = settings_mono_font_family(self.settings_store.settings()).to_string();
         let font_size = terminal_settings.font_size as f32;
-        let line_height = terminal_settings.line_height as f32;
+        // `terminal.line_height` is a font-natural multiplier (default 0.9), whereas
+        // `TextEditorView` expects an em-based CSS line-height like the IDE editor.
+        let line_height = self
+            .settings_store
+            .settings()
+            .ide
+            .line_height
+            .map(|value| value as f32)
+            .unwrap_or_else(|| (terminal_settings.resolved_ide_line_height() as f32).max(1.5));
         let tokens = self.tokens;
-        let background_active = self.window_background_preferences().is_some();
+        let background_active =
+            self.window_background_preferences().is_some() || self.native_vibrancy_active();
         self.terminal_command_sender.update(cx, |sender, cx| {
             sender.sync_editor_appearance(
                 tokens,

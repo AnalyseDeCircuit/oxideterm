@@ -27,7 +27,7 @@ use oxideterm_workspace::PaneId;
 use zeroize::Zeroizing;
 
 pub const TERMINAL_SENDER_DEFAULT_HEIGHT: f32 = 280.0;
-pub const TERMINAL_SENDER_MIN_HEIGHT: f32 = 260.0;
+pub const TERMINAL_SENDER_MIN_HEIGHT: f32 = 180.0;
 pub const TERMINAL_SENDER_MAX_VIEWPORT_RATIO: f32 = 0.65;
 const TERMINAL_SENDER_MIN_TERMINAL_HEIGHT: f32 = 180.0;
 pub const TERMINAL_SENDER_RESIZE_HOTZONE_HEIGHT: f32 = 14.0;
@@ -182,6 +182,14 @@ pub struct TerminalCommandSenderDocumentSnapshot {
     pub skipped_writes: u64,
 }
 
+#[derive(Clone)]
+struct SenderEditorAppearance {
+    font_family: String,
+    font_size: f32,
+    line_height: f32,
+    background_active: bool,
+}
+
 struct TerminalCommandSenderDocument {
     id: TerminalCommandSenderId,
     editor: Entity<TextEditorView>,
@@ -253,6 +261,7 @@ pub struct TerminalCommandSenderEntity {
     expanded_editor_placeholder: String,
     editor_context_menu_labels: EditorContextMenuLabels,
     editor_tokens: ThemeTokens,
+    editor_appearance: Option<SenderEditorAppearance>,
 }
 
 #[derive(PartialEq)]
@@ -285,6 +294,7 @@ impl TerminalCommandSenderEntity {
         let first = Self::new_document(
             first_id,
             tokens,
+            None,
             &compact_editor_placeholder,
             &editor_context_menu_labels,
             TerminalCommandSenderLayout::Compact.editor_presentation(),
@@ -310,12 +320,15 @@ impl TerminalCommandSenderEntity {
             expanded_editor_placeholder,
             editor_context_menu_labels,
             editor_tokens: tokens,
+            editor_appearance: None,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_document(
         id: TerminalCommandSenderId,
         tokens: ThemeTokens,
+        appearance: Option<&SenderEditorAppearance>,
         placeholder: &str,
         context_menu_labels: &EditorContextMenuLabels,
         presentation: EditorPresentation,
@@ -325,6 +338,7 @@ impl TerminalCommandSenderEntity {
     ) -> TerminalCommandSenderDocument {
         let placeholder = placeholder.to_string();
         let context_menu_labels = context_menu_labels.clone();
+        let appearance = appearance.cloned();
         let editor = cx.new(|cx| {
             let mut editor = TextEditorView::new(String::new(), &tokens, cx);
             let settings = EditorSettings {
@@ -337,6 +351,17 @@ impl TerminalCommandSenderEntity {
             };
             editor.set_settings(settings, cx);
             editor.set_border_visible(false);
+            if let Some(appearance) = appearance {
+                editor.apply_runtime_settings(
+                    &tokens,
+                    appearance.font_family,
+                    appearance.font_size,
+                    appearance.line_height,
+                    false,
+                    appearance.background_active,
+                    cx,
+                );
+            }
             editor.set_presentation(presentation, cx);
             editor.set_language(editor_language, cx);
             editor.set_context_menu_labels(context_menu_labels);
@@ -647,6 +672,7 @@ impl TerminalCommandSenderEntity {
         self.documents.push(Self::new_document(
             sender_id,
             self.editor_tokens,
+            self.editor_appearance.as_ref(),
             if self.is_expanded() {
                 &self.expanded_editor_placeholder
             } else {
@@ -1014,6 +1040,12 @@ impl TerminalCommandSenderEntity {
         cx: &mut Context<Self>,
     ) {
         self.editor_tokens = tokens;
+        self.editor_appearance = Some(SenderEditorAppearance {
+            font_family: font_family.clone(),
+            font_size,
+            line_height,
+            background_active,
+        });
         for document in &self.documents {
             document.editor.update(cx, |editor, cx| {
                 editor.apply_runtime_settings(
