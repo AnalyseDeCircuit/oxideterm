@@ -137,9 +137,10 @@ impl CommandOutlineSnapshot {
                     })
                     .map(|lens| lens.id())
             });
+            let text = raw.or_else(|| mark.copyable_command()).unwrap_or_default();
             snapshot.items.push(CommandOutlineItem {
                 command_id: mark.command_id.clone(),
-                display_command: display_command(raw.unwrap_or_default(), options.privacy_mode),
+                display_command: display_command(text, options.privacy_mode),
                 status,
                 exit_code: mark.exit_code,
                 duration_ms: mark.duration_ms,
@@ -447,6 +448,29 @@ mod tests {
         assert!(snapshot.items[1].collapsed && snapshot.items[1].can_copy_output);
         assert!(!snapshot.items[0].can_copy_output);
         assert_eq!(snapshot.items[2].display_command, "");
+    }
+
+    #[test]
+    fn outline_displays_redacted_echo_without_shell_integration() {
+        let mut session =
+            oxideterm_terminal::TerminalSession::recording_playback(80, 8, Default::default(), 100);
+        session.feed_recording_output(b"$ ");
+        let mut input = session
+            .try_command_submission(|prompt| prompt == "$ ")
+            .unwrap();
+        input.observe(b"curl --token=example\r");
+        session.feed_recording_output(b"curl --token=example\r\nok\r\n$ ");
+        let (_, mark) = session
+            .try_observe_command(
+                &mut Some(input),
+                None,
+                0,
+                || "curl".into(),
+                |before, after, _| before == after,
+            )
+            .unwrap();
+        let snapshot = CommandOutlineSnapshot::from_marks(&[mark.unwrap()], &options(), |_| false);
+        assert_eq!(snapshot.items[0].display_command, "curl --token=••••");
     }
 
     #[test]
